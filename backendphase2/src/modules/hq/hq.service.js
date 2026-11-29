@@ -1699,9 +1699,9 @@ export const hqService = {
     return hqPortalService.getPortalOverview();
   },
 
-  async listAllCandidates(reqUser) {
+  async listAllCandidates(reqUser, params = {}) {
     assertPlatformProvisioner(reqUser);
-    return hqPortalService.listAllCandidates();
+    return hqPortalService.listAllCandidates(params);
   },
 
   async listKycInterviewers(reqUser) {

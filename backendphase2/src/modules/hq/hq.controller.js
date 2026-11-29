@@ -720,7 +720,13 @@ export const hqController = {
 
   async listAllCandidates(req, res) {
     try {
-      const result = await hqService.listAllCandidates(req.user);
+      const { cursor, limit, origin, search } = req.query || {};
+      const result = await hqService.listAllCandidates(req.user, {
+        cursor,
+        limit,
+        origin,
+        search,
+      });
       sendResponse(res, 200, 'OK', result);
     } catch (error) {
       sendError(res, 400, error.message, error);

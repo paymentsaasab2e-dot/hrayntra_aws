@@ -682,6 +682,8 @@ export type HqPortalCandidateRow = {
   personId?: string;
   kycVerified?: boolean;
   isInterviewer?: boolean;
+  /** Present when the row is served from the global_candidate_index (HQ_GCI_ENABLED). */
+  dedupeKey?: string;
 };
 
 export type HqPortalJobRow = {

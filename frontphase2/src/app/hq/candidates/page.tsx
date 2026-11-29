@@ -42,11 +42,18 @@ function formatDate(value: string | null) {
 }
 
 function OriginBadge({ origin }: { origin: HqPortalCandidateRow['origin'] }) {
-  const label = origin === 'phase1_common' ? 'Phase 1 common' : 'Phase 1 portal';
+  const label =
+    origin === 'phase1_common'
+      ? 'Phase 1 common'
+      : origin === 'phase2_crm'
+        ? 'Phase 2 tenant'
+        : 'Phase 1 portal';
   const style =
     origin === 'phase1_common'
       ? 'bg-amber-50 text-amber-800 ring-amber-200'
-      : 'bg-sky-50 text-sky-700 ring-sky-200';
+      : origin === 'phase2_crm'
+        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200'
+        : 'bg-sky-50 text-sky-700 ring-sky-200';
 
   return (
     <span
@@ -88,8 +95,12 @@ export default function HqCandidatesPage() {
       const result = await apiHqListCandidates();
       const d = result.data;
       // Keep Phase 1 only on the client as a safety net if older API still returns Phase 2.
+      // GCI-served rows carry dedupeKey — keep them even with a non-Phase-1 origin.
       const phase1Only = (Array.isArray(d?.candidates) ? d.candidates : []).filter(
-        (row) => row.origin === 'phase1_portal' || row.origin === 'phase1_common',
+        (row) =>
+          row.origin === 'phase1_portal' ||
+          row.origin === 'phase1_common' ||
+          Boolean(row.dedupeKey),
       );
       setCandidates(phase1Only);
       setStats({
@@ -276,7 +287,7 @@ export default function HqCandidatesPage() {
                 ) : (
                   filteredCandidates.map((row, index) => (
                     <tr
-                      key={`${row.origin}-${row.id}`}
+                      key={row.dedupeKey || `${row.origin}-${row.id}`}
                       onClick={() => setSelectedCandidate(row)}
                       className="cursor-pointer border-b border-slate-100 transition hover:bg-indigo-50/40"
                     >
