@@ -16,24 +16,25 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
 5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
 
-## Current state (2026-11-29, Phase 4 testing PASS)
+## Current state (2026-11-29, Phase 4 testing PASS after common extras)
 
 | Item | Value |
 |---|---|
-| TCD collection | `headquarters.tenant_candidate_directory` **54474** docs |
+| TCD collection | tes01 **20** tenant vis (crm); unassociated tes01 common copies dropped |
 | TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** |
 | TCD indexes | Phase 1 set unchanged |
-| `TCD_ENABLED` | **live unset** (legacy `getAll`) · **testing 1** (TCD list) |
-| TCD module | on `speed-proven-phase2` (not injected into live API) |
-| TCD backfill | **done** (Phase 2) |
-| `tcd-indexer` | **running** since `2026-11-29T18:07:42Z` (19:07 Africa/Lagos), poll 1000 ms |
+| `TCD_ENABLED` | **live 0** (legacy `getAll`, tes01 All=20) · **testing 1** (TCD list) |
+| TCD module | `28290f8f` on testing API; live API still 23 Nov image (no TCD) |
+| TCD backfill | Phase 2 + tes01 common-extras catchup (12 tenant upserts; 2787 flood copies dropped) |
+| `tcd-indexer` | **running** since `2026-11-29T18:37:49Z` (19:37 Africa/Lagos), sidecar labels `tcd-sidecar`, poll 1000 ms |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
 | Live GCI | **3986**, indexes unchanged, `gci-indexer` Up since `2026-11-29T02:12:00Z` |
 | Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
-| Live `mongodb` RestartCount | **17** (unchanged during Phase 3) |
+| Live `mongodb` RestartCount | **18** |
+| Live API started | `2026-11-29T18:26:45Z` (L1 rollback; not recreated this retry) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 testing | **PASS** 2026-11-29 19:09 Africa/Lagos (`a1aacce3` + dated watermark). Testing `TCD_ENABLED=1`. Live flag unset. |
+| TCD Phase 4 testing | **PASS** 2026-11-29 19:41 Africa/Lagos (`28290f8f`). tes01 All/Mine/search/NEW **20/2/1/18**. Live flag **0**. |
 | TCD Phase 4 live / 5 | **blocked** until GCI soak PASS (T+48h 2026-12-01T02:28:00Z) **and** a separate **go Phase 4 live** |
 | `main` merge | **blocked** |
 
@@ -321,3 +322,26 @@ Fixes on `a1aacce3`: Prisma create stamps `createdAt`/`updatedAt` and derives `n
 | GCI / Mongo | GCI **3986**, `gci-indexer` 02:12Z, RestartCount **17**, live API 02:28Z, live `TCD_ENABLED` unset |
 | Testing flag | `TCD_ENABLED=1` left on (PASS — no rollback) |
 | Verdict | **PASS**. Live waits 1 Dec GCI soak PASS + separate **go Phase 4 live**. |
+
+### Phase 4 live flip (2026-11-29, ~19:20 Africa/Lagos) — **FAIL**, L1 rolled back
+
+Injected TCD into live API, `TCD_ENABLED=1`. tes01 All **2** vs live legacy **20** (only crm-stamped job-linked tenant rows). Search `test` **0** vs **1**. stage=NEW **0** vs **18**. Mine MATCH 2=2. L1: `TCD_ENABLED=0`, live All restored to **20**. Live API `2026-11-29T18:26:45Z`. GCI soak intact.
+
+### Phase 4 testing retry — common extras (2026-11-29, 19:37–19:41 Africa/Lagos) — **PASS**
+
+Root cause of live FAIL: TCD missed tes01 tenant-visible common extras (12 rows only as `origin=common`; 6 unlinked phase1 tenant rows lacked `crm`). Fix on `28290f8f`: tenant origin always stamps `crm`; common origin stamps `common`; All visKeys `crm`+`common` (Mine stays tenant); personId/sourceId dedupe prefers tenant; general search also matches `searchKeys`; stage `New`→`NEW`. tes01 catchup upserted 12 tenant rows, dropped 12 shadowed commons + **2787** unassociated pool copies (so All stays 20, not ~2807). Testing API rebuilt only. Live API / live flag / GCI not touched.
+
+| Item | Value |
+|---|---|
+| Testing git | `28290f8f` |
+| tes01 All | **MATCH** TCD 20 = live legacy 20 (`storage.tcd`) |
+| tes01 Mine | **MATCH** TCD 2 = live legacy 2 |
+| tes01 search `test` | **MATCH** TCD 1 = live legacy 1 (`2eb82ad…` Test Candidate) |
+| tes01 filter `stage=NEW` | **MATCH** TCD 18 = live legacy 18 |
+| Create-then-refresh | POST **201** in 72.3 ms, All+Mine in **39.6 ms**, then deleted |
+| tes01 List HTTP p95 | **10.2 ms** (localhost :5011, 25 calls, min 8.1, median 8.9) |
+| Server `[candidates.list] tcd=1` totalMs | **4–6 ms** typical, warmup 18 ms (p95 well under 50 ms) |
+| Per-tenant | tes01 TCD tenant vis **20**=source vis; inf01 **23526** vs source vis **23527** (1 behind); adm03 **223**=source; ass02 tenant **0** |
+| GCI / Mongo | GCI **3986**, `gci-indexer` 02:12Z, RestartCount **18**, live API 18:26:45Z, live `TCD_ENABLED=0` |
+| Testing flag | `TCD_ENABLED=1` left on (PASS — no rollback) |
+| Verdict | **PASS**. Live waits a separate **go Phase 4 live**. |
