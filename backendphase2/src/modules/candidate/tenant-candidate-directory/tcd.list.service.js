@@ -28,6 +28,11 @@ export const tcdListService = {
     const jobId = String(req.query?.jobId || '').trim();
     const search = String(req.query?.search || '').trim().toLowerCase();
     if (mine && req.user?.id) extra.visibilityKeys = String(req.user.id);
+    const includeCommonPool =
+      req.query?.includeCommonPool === 'true' ||
+      req.query?.includeCommonPool === '1' ||
+      req.query?.includeCommonPool === true;
+    if (!includeCommonPool) extra.origin = 'tenant';
     if (assignedToId) extra.assignedToId = assignedToId;
     if (stage) extra.stage = stage;
     if (jobId) extra.jobIds = jobId;
@@ -59,7 +64,7 @@ export const tcdListService = {
     };
     const totalMs = Date.now() - t0;
     console.info(
-      `[candidates.list] tcd=1 mine=${mine ? 1 : 0} page=${page} limit=${limit} fetched=${data.length} total=${total} tenant=${tenantDbName} totalMs=${totalMs}`,
+      `[candidates.list] tcd=1 mine=${mine ? 1 : 0} common=${includeCommonPool ? 1 : 0} page=${page} limit=${limit} fetched=${data.length} total=${total} tenant=${tenantDbName} totalMs=${totalMs}`,
     );
     return payload;
   },
