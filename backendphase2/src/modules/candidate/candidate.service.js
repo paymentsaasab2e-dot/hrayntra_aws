@@ -6313,16 +6313,33 @@ export const candidateService = {
   },
 
   async create(data, createdByUserId, req = null) {
+    const rawName = String(data.name || '').trim();
+    let firstName = data.firstName;
+    let lastName = data.lastName;
+    if (!firstName && !lastName && rawName) {
+      const parts = rawName.split(/\s+/);
+      firstName = parts[0];
+      lastName = parts.slice(1).join(' ') || undefined;
+    }
+    const experienceNum =
+      data.experience == null || data.experience === ''
+        ? undefined
+        : Number.isFinite(Number(data.experience))
+          ? Math.round(Number(data.experience))
+          : undefined;
+    const notes =
+      Array.isArray(data.notes) ? data.notes.filter(Boolean).join('\n') || undefined : data.notes;
+    const now = new Date();
     const candidateData = {
-      firstName: data.firstName,
-      lastName: data.lastName,
-      ...buildCandidateNameSearchFields(data.firstName, data.lastName),
+      firstName,
+      lastName,
+      ...buildCandidateNameSearchFields(firstName, lastName),
       email: data.email,
       phone: data.phone,
       linkedIn: data.linkedIn,
       resume: data.resume,
       skills: data.skills || [],
-      experience: data.experience,
+      experience: experienceNum,
       currentTitle: data.currentTitle,
       currentCompany: data.currentCompany,
       location: data.location,
@@ -6333,14 +6350,11 @@ export const candidateService = {
       noticePeriod: data.noticePeriod,
       hotlist: data.hotlist || false,
       salary: data.salary,
-      dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
+      dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : undefined,
       gender: data.gender,
       address: data.address,
       city: data.city,
-      state: data.state,
-      zipCode: data.zipCode,
       country: data.country,
-      workAuthorization: data.workAuthorization,
       availability: data.availability,
       expectedSalary: data.expectedSalary,
       currentSalary: data.currentSalary,
@@ -6348,16 +6362,17 @@ export const candidateService = {
       certifications: data.certifications || [],
       languages: data.languages || [],
       portfolio: data.portfolio,
-      github: data.github,
       website: data.website,
-      notes: data.notes,
-      tags: data.tags || [],
+      notes,
       preferredLocation: data.preferredLocation,
-      willingToRelocate: data.willingToRelocate || false,
-      remoteWorkPreference: data.remoteWorkPreference,
       createdById: createdByUserId || undefined,
       participantIds: buildInitialParticipantIds(createdByUserId, data.assignedToId),
+      createdAt: now,
+      updatedAt: now,
     };
+    for (const key of Object.keys(candidateData)) {
+      if (candidateData[key] === undefined) delete candidateData[key];
+    }
 
     const writeOrgUnitId = await resolveWriteOrgUnitId(req);
     if (writeOrgUnitId) candidateData.orgUnitId = writeOrgUnitId;
@@ -6369,9 +6384,21 @@ export const candidateService = {
     // Log data being stored
     dbLogger.logCreate('CANDIDATE', candidateData);
 
-    const candidate = await prisma.candidate.create({
-      data: candidateData,
-    });
+    let candidate;
+    try {
+      candidate = await prisma.candidate.create({
+        data: candidateData,
+      });
+    } catch (err) {
+      const unknown = [...String(err?.message || '').matchAll(/Unknown argument `(\w+)`/g)].map(
+        (m) => m[1],
+      );
+      if (!unknown.length) throw err;
+      for (const key of unknown) delete candidateData[key];
+      candidate = await prisma.candidate.create({
+        data: candidateData,
+      });
+    }
 
     console.log(`✅ Candidate created successfully with ID: ${candidate.id}\n`);
     await tcdSyncService.syncFromCandidateWrite(candidate);

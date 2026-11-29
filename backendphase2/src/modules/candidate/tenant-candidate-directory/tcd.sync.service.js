@@ -43,6 +43,7 @@ export const tcdSyncService = {
       await tcdRepository.upsertByDedupeKey(
         toTcdUpsert(candidate, TCD_ORIGIN.TENANT, { tenantDbName, sourceId }),
       );
+      console.info(`[tcd] write-through ok sourceId=${sourceId} tenant=${tenantDbName}`);
     } catch (error) {
       console.warn('[tcd] write-through failed:', error?.message || error);
     }

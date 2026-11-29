@@ -218,6 +218,7 @@ function watermarkFilter(wm) {
       { updatedAt: ts, _id: { $gt: oid } },
       { createdAt: { $gt: ts } },
       { createdAt: ts, _id: { $gt: oid } },
+      { _id: { $gt: oid } },
     ],
   };
 }
@@ -432,13 +433,15 @@ async function processTenant({ tcd, wmCol, tenantDb, tenantDbName, watermark }) 
   let removed = 0;
   let errors = 0;
   let nextWm = watermark;
+  const ids = [];
   if (!docs.length) {
-    return { processed: 0, upserted, modified, skipped, removed, errors, watermark: nextWm };
+    return { processed: 0, upserted, modified, skipped, removed, errors, watermark: nextWm, ids };
   }
   const { titles, stages, extraJobs } = await enrichTenantDocs(tenantDb, tenantDbName, docs);
   for (const doc of docs) {
     try {
       const sourceId = str(doc.id || doc._id);
+      ids.push(sourceId);
       nextWm = { ts: docTs(doc), id: String(doc._id) };
       if (doc.isDeleted) {
         removed += await removeTcd(tcd, { tenantDbName, origin: 'tenant', sourceId });
@@ -468,7 +471,7 @@ async function processTenant({ tcd, wmCol, tenantDb, tenantDbName, watermark }) 
     }
   }
   await saveWatermark(wmCol, `tenant:${tenantDbName}`, nextWm);
-  return { processed: docs.length, upserted, modified, skipped, removed, errors, watermark: nextWm };
+  return { processed: docs.length, upserted, modified, skipped, removed, errors, watermark: nextWm, ids };
 }
 
 async function processCommon({ tcd, wmCol, commonCol, tenantNames, watermark }) {
@@ -599,7 +602,12 @@ async function main() {
       skipped += result.skipped;
       removed += result.removed;
       errors += result.errors;
-      if (result.processed) perTenant[name] = result.processed;
+      if (result.processed) {
+        perTenant[name] = {
+          n: result.processed,
+          ids: (result.ids || []).slice(0, 20),
+        };
+      }
     }
     if (commonCol && commonWm) {
       const commonResult = await processCommon({

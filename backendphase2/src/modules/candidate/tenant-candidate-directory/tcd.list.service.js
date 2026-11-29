@@ -4,6 +4,7 @@ import { decodeTcdCursor, encodeTcdCursor } from './tcd.types.js';
 import { tcdDocToCandidateRow } from './tcd.mapper.js';
 import { tcdRepository } from './tcd.repository.js';
 import { requesterVisibilityKeys } from './tcd.visibility.js';
+import { tcdSearchMongoFilter } from './tcd.search.js';
 
 /**
  * List candidates from TCD only. Active when TCD_ENABLED=1 —
@@ -42,7 +43,10 @@ export const tcdListService = {
     if (assignedToId) extra.assignedToId = assignedToId;
     if (stage) extra.stage = stage;
     if (jobId) extra.jobIds = jobId;
-    if (search) extra.searchKeys = search.split(/\s+/).filter(Boolean)[0] || search;
+    const searchFilter = search ? tcdSearchMongoFilter(search) : null;
+    if (searchFilter) {
+      extra.$and = [...(extra.$and || []), searchFilter];
+    }
 
     const cursor = decodeTcdCursor(req.query?.cursor);
     const docs = await tcdRepository.list({

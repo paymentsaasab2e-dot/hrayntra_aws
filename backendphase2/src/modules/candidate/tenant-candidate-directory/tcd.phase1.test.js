@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { TCD_COLLECTION, TCD_INDEX_SPECS } from './tcd.types.js';
 import { toTcdUpsert, tcdDocToCandidateRow } from './tcd.mapper.js';
 import { buildTcdVisibilityKeys, mineKeyFor, jobKeyFor } from './tcd.visibilityKeys.js';
+import { classifyTcdSearch, tcdSearchMongoFilter } from './tcd.search.js';
 import { env } from '../../../config/env.js';
 
 test('TCD collection name is tenant_candidate_directory', () => {
@@ -81,4 +82,19 @@ test('buildTcdVisibilityKeys stamps all, mine:assignee, org, jobLink', () => {
   assert.ok(keys.includes('job:j1'));
   assert.ok(keys.includes('crm'));
   assert.equal(keys.includes('mine'), false);
+});
+
+test('single-token search is general — does not match name searchKeys', () => {
+  assert.equal(classifyTcdSearch('test').kind, 'general');
+  const filter = tcdSearchMongoFilter('test');
+  assert.equal(filter.searchKeys, undefined);
+  assert.ok(Array.isArray(filter.$or));
+  assert.ok(filter.$or.some((clause) => clause.title));
+});
+
+test('two-token name search uses searchKeys after visibility', () => {
+  assert.equal(classifyTcdSearch('Ada Lovelace').kind, 'name');
+  assert.deepEqual(tcdSearchMongoFilter('Ada Lovelace'), {
+    searchKeys: { $all: ['ada', 'lovelace'] },
+  });
 });

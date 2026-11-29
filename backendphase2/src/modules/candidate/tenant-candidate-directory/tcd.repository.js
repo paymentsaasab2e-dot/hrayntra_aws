@@ -46,15 +46,21 @@ export const tcdRepository = {
   async list({ tenantDbName, filter = {}, cursor = null, limit = 25 }) {
     const tenant = requireTenant(tenantDbName);
     const collection = await getCollection();
-    const where = { visibility: 1, ...filter, tenantDbName: tenant };
+    const { $and: extraAnd, $or: extraOr, ...rest } = filter;
+    const where = { visibility: 1, ...rest, tenantDbName: tenant };
+    const andParts = Array.isArray(extraAnd) ? [...extraAnd] : [];
+    if (extraOr) andParts.push({ $or: extraOr });
     if (cursor?.sortAt && cursor?.id) {
       const oid = toObjectId(cursor.id);
       if (!oid) return [];
-      where.$or = [
-        { sortAt: { $lt: cursor.sortAt } },
-        { sortAt: cursor.sortAt, _id: { $lt: oid } },
-      ];
+      andParts.push({
+        $or: [
+          { sortAt: { $lt: cursor.sortAt } },
+          { sortAt: cursor.sortAt, _id: { $lt: oid } },
+        ],
+      });
     }
+    if (andParts.length) where.$and = andParts;
     return collection
       .find(where)
       .sort(LIST_SORT)
@@ -65,7 +71,12 @@ export const tcdRepository = {
   async count({ tenantDbName, filter = {} }) {
     const tenant = requireTenant(tenantDbName);
     const collection = await getCollection();
-    return collection.countDocuments({ visibility: 1, ...filter, tenantDbName: tenant });
+    const { $and: extraAnd, $or: extraOr, ...rest } = filter;
+    const where = { visibility: 1, ...rest, tenantDbName: tenant };
+    const andParts = Array.isArray(extraAnd) ? [...extraAnd] : [];
+    if (extraOr) andParts.push({ $or: extraOr });
+    if (andParts.length) where.$and = andParts;
+    return collection.countDocuments(where);
   },
 
   async upsertByDedupeKey(tcdDoc) {
@@ -77,7 +88,7 @@ export const tcdRepository = {
     const { dedupeKey, tenantDbName, ...rest } = tcdDoc;
     return collection.updateOne(
       { tenantDbName, dedupeKey },
-      { $set: { ...rest, tenantDbName }, $setOnInsert: { dedupeKey, tenantDbName } },
+      { $set: { ...rest, tenantDbName }, $setOnInsert: { dedupeKey } },
       { upsert: true },
     );
   },
