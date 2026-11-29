@@ -1,0 +1,197 @@
+# TCD rollout — Cursor + Devin (source of truth)
+
+**Tenant Candidate Directory (TCD)** is the GCI-shaped list index for CRM **`/candidate`**. GCI does **not** serve this page.
+
+**Branch:** `speed-proven-phase2` · **Repo:** `hrayntra_aws` · **Mongo:** shared prod `mongodb:27017`.  
+**CEO/users page:** live `https://employers.hryantra.com/candidate` (Phase 4 **live** only after GCI soak PASS + separate human **go**).  
+**Prove first:** `https://testing-employers.hryantra.com/candidate` (Phase 4 **testing** during GCI soak).
+
+GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:00Z` (03:28 Africa/Lagos). Live `HQ_GCI_ENABLED=1`, `gci-indexer` up, collection `headquarters.global_candidate_index`.
+
+## Five hard rules
+
+1. Phase 0 **must PASS** (this doc + rollback + live-deploy docs + new archive SHA256 + restore drill on **`mongo-gci-drill` only**) before any Phase 1+.
+2. **No Phase 1+** until this doc exists **and** human says **"go"** / **"start Phase N"**. Phase 0 does **not** create TCD collections, flags, or module code.
+3. Phase 1 **additive only** — empty `tenant_candidate_directory` + TCD indexes; `TCD_ENABLED=0`; **no** indexes on live `candidates`; **no** backfill; **no** `CANDIDATE_CREATE_INDEXES=1` on live; **no** GCI changes.
+4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
+5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
+
+## Current state (2026-11-29, Phase 0 PASS)
+
+| Item | Value |
+|---|---|
+| TCD collection | **not created** (Phase 1) |
+| `TCD_ENABLED` | **not set** (Phase 1) |
+| TCD module / indexer | **not started** (Phase 1 / 3) |
+| GCI soak | in progress — do not drop / flag-off / restart worker |
+| Live GCI | **3985** (3962 ± soak writes) |
+| Live `HQ_GCI_ENABLED` | **1** |
+| Testing `HQ_GCI_ENABLED` | **0** |
+| Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
+| Phase 0 SHA256 | `9d095646570c131b2e9fa4e504c1b5c3c4ca16bd06e4db429405ea642215fa64` |
+| TCD Phase 4 live | **blocked** until GCI soak PASS + separate **go** |
+| `main` merge | **blocked** |
+
+## What TCD is (locked for later phases — not built in Phase 0)
+
+| | GCI | TCD |
+|---|---|---|
+| Page | HQ `/hq/candidates` | CRM `/candidate` (`GET /api/v1/candidates`) |
+| Flag | `HQ_GCI_ENABLED` | `TCD_ENABLED` |
+| Collection | `headquarters.global_candidate_index` | `headquarters.tenant_candidate_directory` |
+| Watermarks | `headquarters.global_candidate_index_watermarks` | `headquarters.tenant_candidate_directory_watermarks` |
+| Worker | `gci-indexer` | `tcd-indexer` (Phase 3) |
+| Isolation | global HQ view | **every query must include `tenantDbName` from tenant context** — missing tenant → fail closed (empty 403-class, never unscoped list) |
+| Card fields | HQ row | Denormalized list-card fields (name, email, phone, status, stage, jobs/titles, assignee, photo URL, experience, location, `sortAt`, `isDeleted`, visibility keys). Phase 4 must **not** Prisma-hydrate 7 relations × 25 rows. |
+
+Unique index (Phase 1): `{ tenantDbName: 1, dedupeKey: 1 }`. List index: `{ tenantDbName: 1, visibility: 1, sortAt: -1, _id: -1 }` plus Mine / filter prefixes agreed in Phase 1.
+
+L2 drops **`tenant_candidate_directory` only** (and TCD watermarks). **Never** drop `global_candidate_index`.
+
+Org L1/Redis cache is **not** TCD. Cache miss is still 0.8–1.5 s. Live 23 Nov image has no cache engine.
+
+## File split (Cursor / Devin / human)
+
+| Owner | Owns | Must not |
+|---|---|---|
+| **Human (Rohit)** | **"go Phase N"**; Phase 4 **live** go; Phase 5 delete go; L3 **run L3 mongorestore --drop** in the same message; `main` promote | — |
+| **Cursor** | These three docs; Phase 0 backup + `mongo-gci-drill`; AWS **testing** rebuilds; Phase 4 **testing** flag; live inject **only** after go; soak; review Devin diffs | `main`; live `backendphase2` recreate during GCI soak; GCI drop/flag/worker; live Mongo `--drop` |
+| **Devin** | Phase 1–3 **code** on `speed-proven-phase2` only (module, backfill script, `tcd-indexer.mjs`, tests) after human **go** | AWS live SSH; `main`; creating collections on live before Phase 1 go; GCI files |
+
+Phase 0 is **Cursor + human go**. Devin is idle until **go Phase 1**.
+
+## Rollback (summary — full text in `tenant-candidate-directory-ROLLBACK.md`)
+
+| Layer | Action | When |
+|---|---|---|
+| **L1** | `TCD_ENABLED=0`, recreate **that** API container (`--no-build --no-deps`). Legacy `getAll` still in the image. Seconds. | Until Phase 5 deletes the merge |
+| **L2** | Stop `tcd-indexer`. Drop `headquarters.tenant_candidate_directory` **only** (+ TCD watermarks). **Never** drop GCI. Minutes. Re-backfill from live. | Wrong rows / leak / bad indexes |
+| **L3** | `mongorestore --drop` from **this** Phase 0 archive. Hours. Disaster only. Rohit must write **run L3 mongorestore --drop** in the same message. Restores **whole** app Mongo → **wipes GCI soak**. | Last resort |
+
+`docker restart` does **not** reload `.env`. Recreate is required for L1.
+
+## Phases 0–5
+
+### Phase 0 — Docs + backup + restore drill (this phase)
+
+**Who:** Cursor. **Code/collections/flags:** none.
+
+1. Write `TCD_PROCESS.md`, `TCD_LIVE_DEPLOY.md`, `tenant-candidate-directory-ROLLBACK.md`.
+2. `mongodump` live `mongodb:27017` app DBs → new `/home/ubuntu/backups/hryantra-app-*.tar.gz`. Read-only on live.
+3. Restore **only** onto `mongo-gci-drill` (host **27019**, never 27017 live, never 27018 testing).
+4. Confirm live GCI soak still clean (flag 1, worker Up, GCI ± writes).
+
+**PASS**
+
+- Three docs on `speed-proven-phase2`.
+- New archive SHA256 recorded here and in ROLLBACK.
+- Drill counts match live baseline for GCI / commons / portal.
+- Live GCI not dropped; `gci-indexer` not restarted; `HQ_GCI_ENABLED` unchanged; live `backendphase2` not recreated.
+
+**Red flags**
+
+- `mongorestore` against container `mongodb` or port 27017.
+- Binding drill to 27018 (`mongodb-testing`).
+- `docker rm` / recreate `gci-indexer`, live `backendphase2`, live `mongodb`.
+- Creating `tenant_candidate_directory` or setting `TCD_ENABLED`.
+- Pushing `main`.
+
+### Phase 1 — Empty collection + indexes, flag off (**blocked** until **go Phase 1**)
+
+**Who:** Devin code, Cursor review + testing deploy. Additive only.
+
+- Create empty `headquarters.tenant_candidate_directory` + TCD indexes. `TCD_ENABLED=0`.
+- Wire `env.js` + `getAll` gate that **does not run** while flag is 0. Legacy merge stays.
+- No backfill. No live `candidates` indexes. No GCI index changes.
+
+**PASS:** collection empty; unique `{ tenantDbName, dedupeKey }`; list indexes present; `/candidate` still legacy; GCI count/flag/worker unchanged.
+
+**Red flags:** backfill; `TCD_ENABLED=1`; `CANDIDATE_CREATE_INDEXES=1` on live; touching `global_candidate_index` indexes; recreating live API.
+
+### Phase 2 — Backfill (**blocked** until **go Phase 2**)
+
+**Who:** Cursor runs script from **live** `backendphase2` / live network (`mongodb` → 27017). Testing Compose DNS trap: service name `mongodb` is `mongodb-testing` (27018) — pin `extra_hosts: ["mongodb:host-gateway"]` and still run backfill from **live** tree.
+
+**PASS:** TCD rows = tenant-visible CRM rows (± documented common/portal extras); 0 duplicate `{ tenantDbName, dedupeKey }`; 25-ID sample matches legacy list; flag still 0; GCI untouched.
+
+**Red flags:** backfill from testing Compose without live pin; writing sources of record; dropping GCI; enabling the flag.
+
+### Phase 3 — `tcd-indexer` (**blocked** until **go Phase 3**)
+
+**Who:** Devin writes `tcd-indexer.mjs`; Cursor starts sidecar on `hrayntra_aws_app-network` (same pattern as `gci-indexer`). Do **not** restart `gci-indexer`.
+
+Write paths (same mutation set as `candidateCacheInvalidation.middleware.js`): create/update/delete/restore, stage, job assign, bulk CV, portal sync, common-pool materialize.
+
+**PASS:** create/edit/delete appears in TCD in &lt;5 s; lag &lt;5 s; `gci-indexer` still Up; GCI ± soak writes.
+
+**Red flags:** combining TCD into `gci-indexer`; restarting GCI worker “to pick up TCD”; source writes.
+
+### Phase 4 testing — flag on testing-employers (**blocked** until **go Phase 4 testing**)
+
+**Who:** Cursor. Testing `~/apps/hrayntra_testing` only. Live `.env` stays `TCD_ENABLED` unset/0. Do **not** recreate live `backendphase2`.
+
+**PASS (user-visible):** testing `/candidate` List pill **p95 &lt; 200 ms** on HTTP/2 reuse; server `[candidates.list] totalMs` **p95 &lt; 50 ms**; All / Mine / search / filter / create-then-refresh match a legacy snapshot; no cross-tenant IDs.
+
+**Red flags:** enabling live flag; live image inject during GCI soak; Prisma hydrate of 7 relations on the TCD path (will miss &lt;200 ms).
+
+Lagos → us-east-1 RTT ~150 ms. First TLS load can exceed 200 ms even if the API is 30 ms. Gate the **reused-connection** List pill + server `totalMs`.
+
+### Phase 4 live — flag on employers.hryantra.com (**blocked** until GCI soak PASS **and** **go Phase 4 live**)
+
+**Who:** Cursor. Live 23 Nov `main` `823587af` **has no TCD module**. `TCD_ENABLED=1` + restart is a **no-op** (GCI Phase 4 lesson). Follow `TCD_LIVE_DEPLOY.md`: copy module → patch `env.js` + `getAll` gate (legacy **kept**) → tag `pre-tcd-phase4` → `docker commit` → recreate **only** live `backendphase2`. Leave `gci-indexer` running. Testing may stay on TCD.
+
+**PASS:** live `/candidate` List p95 &lt; 200 ms (reused); All/Mine sample match; `HQ_GCI_ENABLED=1`; GCI collection intact; `gci-indexer` Up.
+
+**Red flags:** flag-only restart of 23 Nov image; recreating `gci-indexer`; `--build` of live from `main`; pushing `main` as a side effect.
+
+### Phase 5 — Soak 48h then delete legacy merge (**blocked** until live Phase 4 PASS + **go Phase 5**)
+
+T0 = live flag-on time. T+48h (24h absolute minimum).
+
+**PASS:** 0 list 5xx; List p95 holds; TCD ± writes; indexer lag &lt;5 s; no recruiter “missing row” / “wrong Mine” complaints.
+
+**FAIL:** keep legacy `getAll`; L1 if needed. Do not delete. Do not merge `main`.
+
+**Delete + `main`:** only after soak PASS **and** human **go**. After delete, L1 goes away (same as GCI).
+
+**Red flags:** day-one delete; `main` merge because “testing looked fast”.
+
+## Parallel with GCI soak
+
+| TCD work | During GCI soak (now → 1 Dec 03:28 Africa/Lagos) | After GCI soak PASS |
+|---|---|---|
+| Phase 0 docs + drill on `mongo-gci-drill` | **Yes** | — |
+| Phase 1–3 code on `speed-proven-phase2` | **Yes** after each **go** | — |
+| Phase 4 **testing** | **Yes** after **go** | — |
+| Recreate live `backendphase2` | **No** | Phase 4 live |
+| L3 restore of live Mongo | **No** | Only if Rohit orders it |
+| Push/merge `main` | **No** | After GCI soak + TCD live proof + explicit go |
+| Stop/restart `gci-indexer` | **No** | GCI rollback only |
+
+## DNS trap (every TCD Mongo job)
+
+Testing Compose service named `mongodb` is **`mongodb-testing`** (host **27018**). Live is `mongodb` **27017**. Backfill / indexer / dumps **always** use live `backendphase2` / live network (`mongodb` → 27017). Testing APIs already pin:
+
+```yaml
+extra_hosts:
+  - "mongodb:host-gateway"
+```
+
+## Phase 0 result (2026-11-29)
+
+| Item | Value |
+|---|---|
+| Archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
+| SHA256 | `9d095646570c131b2e9fa4e504c1b5c3c4ca16bd06e4db429405ea642215fa64` |
+| Drill container | `mongo-gci-drill` host port **27019** |
+| Archive baseline | GCI **3984** · commons **2806** · portal **2865** · inf01 **23547** |
+| Drill restore | **same four counts** (light restore of those 4 DBs, `VERDICT: PASS`) |
+| Live GCI after drill | **3985** (soak +1 vs archive; 3962 ± writes) |
+| Live `HQ_GCI_ENABLED` | **1** |
+| `gci-indexer` | **running** since `2026-11-29T02:12:00Z` (not restarted) |
+| Live `backendphase2` | **running** since `2026-11-29T02:28:19Z` (not recreated) |
+| Verdict | **PASS** |
+
+Dump method: sidecar `mongo:6` on host network → 127.0.0.1:27017 (read). Do **not** `docker exec mongodb mongodump` — that bounced the live Mongo container. Live `mongodb` already had `RestartCount=17`; it restarted at `16:19` and `16:24` UTC during dump attempts. GCI documents, flag, indexer, and API were not dropped/restarted. Restore used `mongo-gci-drill` only.
+
+TCD collection / `TCD_ENABLED` / module code: **not created**. Next human gate: **go Phase 1**.
