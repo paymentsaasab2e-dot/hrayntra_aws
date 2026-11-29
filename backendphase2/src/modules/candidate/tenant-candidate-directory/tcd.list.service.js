@@ -11,6 +11,7 @@ import { tcdRepository } from './tcd.repository.js';
  */
 export const tcdListService = {
   async listCandidates(req) {
+    const t0 = Date.now();
     const tenantDbName = String(getActiveTenantDbName?.() || '').trim();
     if (!tenantDbName) {
       const err = new Error('TCD requires tenant context');
@@ -20,14 +21,17 @@ export const tcdListService = {
 
     const { page, limit } = getPaginationParams(req);
     const extra = {};
+    const mine =
+      req.query?.mine === 'true' || req.query?.mine === '1' || req.query?.mine === true;
     const assignedToId = String(req.query?.assignedToId || '').trim();
     const stage = String(req.query?.stage || req.query?.listFilters?.stage || '').trim();
     const jobId = String(req.query?.jobId || '').trim();
     const search = String(req.query?.search || '').trim().toLowerCase();
+    if (mine && req.user?.id) extra.visibilityKeys = String(req.user.id);
     if (assignedToId) extra.assignedToId = assignedToId;
     if (stage) extra.stage = stage;
     if (jobId) extra.jobIds = jobId;
-    if (search) extra.searchKeys = search;
+    if (search) extra.searchKeys = search.split(/\s+/).filter(Boolean)[0] || search;
 
     const cursor = decodeTcdCursor(req.query?.cursor);
     const docs = await tcdRepository.list({
@@ -53,6 +57,10 @@ export const tcdListService = {
         collection: 'tenant_candidate_directory',
       },
     };
+    const totalMs = Date.now() - t0;
+    console.info(
+      `[candidates.list] tcd=1 mine=${mine ? 1 : 0} page=${page} limit=${limit} fetched=${data.length} total=${total} tenant=${tenantDbName} totalMs=${totalMs}`,
+    );
     return payload;
   },
 };
