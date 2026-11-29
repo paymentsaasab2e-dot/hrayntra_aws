@@ -32,11 +32,10 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 | Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
 | Live `mongodb` RestartCount | **18** |
-| Live API started | `2026-11-29T18:48:15Z` (L1 after worker-lag FAIL) |
+| Live API started | `2026-11-29T18:57:36Z` (L1 after write-through create miss) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
 | TCD Phase 4 testing | **PASS** 2026-11-29 19:41 Africa/Lagos (`28290f8f`). tes01 All/Mine/search/NEW **20/2/1/18**. |
-| TCD Phase 4 live | **FAIL** 19:48 Africa/Lagos — worker lag; **L1** `TCD_ENABLED=0`, live tes01 All restored **20**. Inject `64463a02`. |
-| TCD Phase 4 live retry / 5 | **blocked** until write-through is in the live inject (testing has it; 23 Nov `candidate.service.js` does not) **and** a separate **go Phase 4 live** |
+| TCD Phase 4 live | **FAIL** 19:57 Africa/Lagos — create-then-refresh; **L1** `TCD_ENABLED=0`, tes01 All **20**. Inject `17dfd9ac` (write-through in image). |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -360,3 +359,15 @@ Inject SHA `64463a02206d8c40397e67eb350c82564916e84cf50d718134db5af756898543`. `
 | GCI / Mongo | GCI **3986**, worker 02:12Z, flag 1, RestartCount **18** |
 | L1 | `TCD_ENABLED=0` + recreate API. After: tes01 All **20**, Mine 2, search 1, NEW 18. Live API 18:48:15Z. Indexer still 18:37:49Z `tcd-sidecar`. |
 | Verdict | **FAIL** (worker lag). Live back to legacy. |
+
+### Phase 4 live retry — write-through inject (2026-11-29, 19:56–19:57 Africa/Lagos) — **FAIL**, L1 rolled back
+
+Inject SHA `17dfd9aca167a8c18d9fe701a9f4c46c3e0ca4ccbf9ba9b2c769f5e9f0d1bd99`. Write-through patched into live `candidate.service.js` (create + timestamps, update/`updatedAt`, soft-delete ×2, restore) and `candidateStage.service.js` (stage). Confirmed in running image. `TCD_ENABLED=1`, API 18:56:21Z. Indexer sidecar intact. Mongo 18. GCI 3986.
+
+| Item | Value |
+|---|---|
+| tes01 All/Mine/search/NEW | **MATCH** 20/2/1/18, `storage.tcd` |
+| p95 | **35.0 ms** (min 29.1, median 30.3) |
+| Create-then-refresh | **FAIL** — POST **201** in 46.4 ms (`6b0c757c…`) did not appear on All/Mine in **5.06 s**. No TCD row. Indexer did not log that id (last tes01 batch was earlier `6b0c734d`). Write-through log lost on L1 recreate; likely `getActiveTenantDbName()` empty so sync skipped. Deleted after. |
+| L1 | tes01 All **20**, Mine 2, search 1, NEW 18. Live API 18:57:36Z. GCI 3986, flag 1, worker 02:12Z. Mongo 18. |
+| Verdict | **FAIL** (create-then-refresh / worker lag). Live back to legacy. |
