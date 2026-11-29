@@ -2,6 +2,10 @@
 
 import React, { useState, useEffect } from 'react';
 import { Gauge, Zap, CheckCircle2, ChevronRight, Activity } from 'lucide-react';
+import {
+  subscribeCandidateListTiming,
+  type CandidateListTiming,
+} from '../../lib/candidateListTiming';
 
 export interface SpeedMetricBadgeProps {
   /** Elapsed time in milliseconds */
@@ -128,4 +132,13 @@ export function useSpeedMeasure(active: boolean, triggerKey?: string | number | 
   }, [active, triggerKey]);
 
   return speedMs;
+}
+
+/** Wall time of the last GET /candidates (null until that request finishes). */
+export function useCandidateListFetchMs() {
+  const [sample, setSample] = useState<CandidateListTiming | null>(null);
+
+  useEffect(() => subscribeCandidateListTiming(setSample), []);
+
+  return sample?.ms ?? null;
 }
