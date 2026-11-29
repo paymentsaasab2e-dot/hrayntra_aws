@@ -33,7 +33,7 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 | Testing `HQ_GCI_ENABLED` | **0** |
 | Live `mongodb` RestartCount | **17** (unchanged during Phase 3) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 testing | **FAIL** 2026-11-29 — rolled back `TCD_ENABLED=0` on testing API; live never flipped |
+| TCD Phase 4 testing | **FAIL** retry 2026-11-29 18:46 Africa/Lagos — rolled back testing `TCD_ENABLED=0`; live never flipped |
 | TCD Phase 4 live / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
 | `main` merge | **blocked** |
 
@@ -287,4 +287,21 @@ Next human gate after Phase 2 was **go Phase 3**.
 | Rollback | testing `.env` `TCD_ENABLED=0` + `docker compose up -d --no-deps --force-recreate backendphase2`. After: All/Mine back to 2/2. Live flag still unset. `tcd-indexer` left running. |
 | Verdict | **FAIL** (All/Mine not equal to getAll; create-then-refresh >5 s) |
 
-Next human gate: fix Mine/job-scope + create-then-refresh, then another **go Phase 4 testing**. Do **not** flip live. Do **not** recreate live API.
+### Phase 4 testing retry (2026-11-29, 18:40–18:47 Africa/Lagos) — **FAIL**, rolled back
+
+visibilityKeys now stamped: `all`, `crm` (All / not phase1-unlinked), `mine:<assignedToId>`, raw user ids (assignee/creator/participant), `org:<orgUnitId>`, `job:<jobId>`. List All (view-all) filters `crm`; Mine filters requester id + `mine:<id>` + `job:<visibleJobId>`. Indexer poll **1000 ms**. Write-through on create/update/delete when `TCD_ENABLED=1`.
+
+| Item | Value |
+|---|---|
+| Testing git | `f35568b0` |
+| tes01 All | **MATCH** TCD 2 = legacy 2 (`e88ae8…`, `2eb82ad…`) |
+| tes01 Mine | **MATCH** TCD 2 = legacy 2 (same IDs) |
+| tes01 search `test` | TCD 1 vs legacy 0 |
+| tes01 filter `stage=NEW` | both 0 |
+| Create-then-refresh | POST **201** in 33 ms then Mine list still 2 after **10.1 s**. Indexer only processed the later delete (`tes01:1` upserts 0). Follow-up create **400** (Prisma `nameNormalized`/`nameSearchGrams`). |
+| Per-tenant | inf01 TCD tenant vis **23526**=source vis (crm key 22923); adm03 **223**=source (crm 2); ass02 tenant **0** |
+| GCI / Mongo | GCI **3986**, `gci-indexer` 02:12Z, RestartCount **17**, live API 02:28Z |
+| Rollback | testing `TCD_ENABLED=0` + recreate testing API. `tcd-indexer` still Up (poll 1000). Live flag unset. |
+| Verdict | **FAIL** (create-then-refresh; search `test`) |
+
+Next human gate: make write-through + indexer see creates (createdAt/updatedAt on Prisma insert; Mine must include creator). Then another **go Phase 4 testing**. Do **not** flip live.
