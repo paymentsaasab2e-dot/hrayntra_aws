@@ -244,6 +244,8 @@ export const env = {
   HEADQUARTERS_DATABASE_URL: process.env.HEADQUARTERS_DATABASE_URL,
   /** Global Candidate Index list path for /hq/candidates. Default off — legacy merge serves until Phase 4. */
   HQ_GCI_ENABLED: process.env.HQ_GCI_ENABLED === '1',
+  /** Tenant Candidate Directory list path for GET /candidates. Default off — legacy getAll serves until TCD Phase 4. */
+  TCD_ENABLED: process.env.TCD_ENABLED === '1',
   /** Job portal Mongo URL (applications + portal candidates). Falls back to DATABASE_URL when unset. */
   JOB_PORTAL_DATABASE_URL: process.env.JOB_PORTAL_DATABASE_URL,
   /**

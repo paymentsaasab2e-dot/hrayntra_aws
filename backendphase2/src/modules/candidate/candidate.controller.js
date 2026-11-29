@@ -3,12 +3,19 @@ import { sendResponse, sendError } from '../../utils/response.js';
 import { httpStatusFromError } from '../../utils/interviewConflict.util.js';
 import { getCandidatesCachedWithMeta } from '../../services/candidateRetrieval/engine.service.js';
 import { isCandidateOrgCacheEnabled } from '../../services/candidateRetrieval/cacheKeys.js';
+import { env } from '../../config/env.js';
+import { tcdListService } from './tenant-candidate-directory/tcd.list.service.js';
 
 export const candidateController = {
   async getAll(req, res) {
     try {
       let result;
-      if (isCandidateOrgCacheEnabled()) {
+      // TCD flag gate (Phase 4 human step): when TCD_ENABLED=1, serve from
+      // headquarters.tenant_candidate_directory; otherwise legacy getAll
+      // (and the optional org cache wrapper) keeps serving /candidate unchanged.
+      if (env.TCD_ENABLED) {
+        result = await tcdListService.listCandidates(req);
+      } else if (isCandidateOrgCacheEnabled()) {
         const { payload, perf } = await getCandidatesCachedWithMeta(req);
         result = payload;
         // The Candidates tab never shows cache stats (they live on /candidate-speed), but a tiny

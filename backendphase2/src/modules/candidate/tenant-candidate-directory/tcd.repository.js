@@ -1,0 +1,92 @@
+import { MongoClient, ObjectId } from 'mongodb';
+import { env } from '../../../config/env.js';
+import { TCD_COLLECTION } from './tcd.types.js';
+
+let cachedClient = null;
+
+async function getCollection() {
+  if (!env.HEADQUARTERS_DATABASE_URL) {
+    throw new Error('HEADQUARTERS_DATABASE_URL is not configured');
+  }
+  if (!cachedClient) {
+    cachedClient = new MongoClient(env.HEADQUARTERS_DATABASE_URL);
+    await cachedClient.connect();
+  }
+  const db = cachedClient.db();
+  if (db.databaseName !== 'headquarters') {
+    throw new Error(`TCD refuses db '${db.databaseName}' (expected headquarters)`);
+  }
+  return db.collection(TCD_COLLECTION);
+}
+
+const LIST_SORT = { sortAt: -1, _id: -1 };
+
+function requireTenant(tenantDbName) {
+  const tenant = String(tenantDbName || '').trim();
+  if (!tenant) {
+    const err = new Error('TCD requires tenantDbName');
+    err.statusCode = 403;
+    throw err;
+  }
+  return tenant;
+}
+
+function toObjectId(id) {
+  try {
+    return new ObjectId(String(id));
+  } catch {
+    return null;
+  }
+}
+
+export const tcdRepository = {
+  /**
+   * Keyset page. tenantDbName is mandatory — never list across tenants.
+   */
+  async list({ tenantDbName, filter = {}, cursor = null, limit = 25 }) {
+    const tenant = requireTenant(tenantDbName);
+    const collection = await getCollection();
+    const where = { visibility: 1, ...filter, tenantDbName: tenant };
+    if (cursor?.sortAt && cursor?.id) {
+      const oid = toObjectId(cursor.id);
+      if (!oid) return [];
+      where.$or = [
+        { sortAt: { $lt: cursor.sortAt } },
+        { sortAt: cursor.sortAt, _id: { $lt: oid } },
+      ];
+    }
+    return collection
+      .find(where)
+      .sort(LIST_SORT)
+      .limit(Math.max(1, Math.min(200, Number(limit) || 25)))
+      .toArray();
+  },
+
+  async count({ tenantDbName, filter = {} }) {
+    const tenant = requireTenant(tenantDbName);
+    const collection = await getCollection();
+    return collection.countDocuments({ visibility: 1, ...filter, tenantDbName: tenant });
+  },
+
+  async upsertByDedupeKey(tcdDoc) {
+    requireTenant(tcdDoc?.tenantDbName);
+    if (!tcdDoc?.dedupeKey) {
+      throw new Error('TCD upsert requires dedupeKey');
+    }
+    const collection = await getCollection();
+    const { dedupeKey, tenantDbName, ...rest } = tcdDoc;
+    return collection.updateOne(
+      { tenantDbName, dedupeKey },
+      { $set: { ...rest, tenantDbName }, $setOnInsert: { dedupeKey, tenantDbName } },
+      { upsert: true },
+    );
+  },
+
+  async deleteByDedupeKey(tenantDbName, dedupeKey) {
+    const tenant = requireTenant(tenantDbName);
+    const key = String(dedupeKey || '').trim();
+    if (!key) return { deletedCount: 0 };
+    const collection = await getCollection();
+    return collection.deleteOne({ tenantDbName: tenant, dedupeKey: key });
+  },
+};

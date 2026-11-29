@@ -16,19 +16,21 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
 5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
 
-## Current state (2026-11-29, Phase 0 PASS)
+## Current state (2026-11-29, Phase 1 PASS)
 
 | Item | Value |
 |---|---|
-| TCD collection | **not created** (Phase 1) |
-| `TCD_ENABLED` | **not set** (Phase 1) |
-| TCD module / indexer | **not started** (Phase 1 / 3) |
+| TCD collection | `headquarters.tenant_candidate_directory` **empty** (0 docs) |
+| TCD indexes | unique + default list + Mine assigned + stage + job + searchKeys (all IXSCAN) |
+| `TCD_ENABLED` | **0 / unset** — legacy `getAll` still serves `/candidate` |
+| TCD module | on `speed-proven-phase2` (not injected into live API) |
+| TCD indexer / backfill | **not started** (Phase 2 / 3) |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
-| Live GCI | **3985** (3962 ± soak writes) |
+| Live GCI | **3985** |
 | Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
+| Live `mongodb` RestartCount | **17** (unchanged during Phase 1) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| Phase 0 SHA256 | `9d095646570c131b2e9fa4e504c1b5c3c4ca16bd06e4db429405ea642215fa64` |
 | TCD Phase 4 live | **blocked** until GCI soak PASS + separate **go** |
 | `main` merge | **blocked** |
 
@@ -194,4 +196,18 @@ extra_hosts:
 
 Dump method: sidecar `mongo:6` on host network → 127.0.0.1:27017 (read). Do **not** `docker exec mongodb mongodump` — that bounced the live Mongo container. Live `mongodb` already had `RestartCount=17`; it restarted at `16:19` and `16:24` UTC during dump attempts. GCI documents, flag, indexer, and API were not dropped/restarted. Restore used `mongo-gci-drill` only.
 
-TCD collection / `TCD_ENABLED` / module code: **not created**. Next human gate: **go Phase 1**.
+### Phase 1 result (2026-11-29)
+
+| Item | Value |
+|---|---|
+| Collection | `headquarters.tenant_candidate_directory` count **0** |
+| Indexes | `tcd_tenant_dedupe_unique`, `tcd_list_default`, `tcd_list_mine_assigned`, `tcd_list_stage`, `tcd_list_job`, `tcd_search_keys` |
+| explain() | all five list shapes **IXSCAN_OK** |
+| Live API | **not** recreated; `TCD_ENABLED` unset; `HQ_GCI_ENABLED=1` |
+| GCI | **3985**, indexes unchanged, `gci-indexer` still 02:12Z |
+| `mongodb` RestartCount | **17** before and after (no increase) |
+| Verdict | **PASS** |
+
+Live dump path: `scripts/tcd-phase0-backup-sidecar.sh` only. Do **not** `docker exec mongodb mongodump`.
+
+Next human gate: **go Phase 2**.
