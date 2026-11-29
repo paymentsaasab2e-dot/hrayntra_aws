@@ -16,24 +16,24 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
 5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
 
-## Current state (2026-11-29, Phase 2 PASS)
+## Current state (2026-11-29, Phase 3 PASS)
 
 | Item | Value |
 |---|---|
 | TCD collection | `headquarters.tenant_candidate_directory` **54478** docs |
 | TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** (54478 distinct) |
-| TCD indexes | Phase 1 set unchanged (no createIndex in Phase 2) |
+| TCD indexes | Phase 1 set unchanged |
 | `TCD_ENABLED` | **0 / unset** — legacy `getAll` still serves `/candidate` |
 | TCD module | on `speed-proven-phase2` (not injected into live API) |
 | TCD backfill | **done** (Phase 2) |
-| `tcd-indexer` | **not started** (Phase 3) |
+| `tcd-indexer` | **running** since `2026-11-29T17:02:00Z` (18:02 Africa/Lagos), `--restart unless-stopped` |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
-| Live GCI | **3986** (soak +1 vs Phase 1 3985; indexes unchanged) |
-| Live `HQ_GCI_ENABLED` | **1** · `gci-indexer` Up since `2026-11-29T02:12:00Z` |
+| Live GCI | **3986**, indexes unchanged, `gci-indexer` Up since `2026-11-29T02:12:00Z` |
+| Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
-| Live `mongodb` RestartCount | **17** (unchanged during Phase 2) |
+| Live `mongodb` RestartCount | **17** (unchanged during Phase 3) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 3 / 4 / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
+| TCD Phase 4 / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -120,7 +120,7 @@ Phase 0 is **Cursor + human go**. Devin is idle until **go Phase 1**.
 
 **Red flags:** backfill from testing Compose without live pin; writing sources of record; dropping GCI; enabling the flag.
 
-### Phase 3 — `tcd-indexer` (**blocked** until **go Phase 3**)
+### Phase 3 — `tcd-indexer` (**PASS** 2026-11-29)
 
 **Who:** Devin writes `tcd-indexer.mjs`; Cursor starts sidecar on `hrayntra_aws_app-network` (same pattern as `gci-indexer`). Do **not** restart `gci-indexer`.
 
@@ -240,4 +240,28 @@ Ran from **live** `backendphase2` (`HEADQUARTERS_DATABASE_URL` host `mongodb` �
 
 Empty-candidate tenants (ass02, ass04, kau01) still received the full common pool (2807) — same as `phase1CommonPoolEnabled` default on.
 
-Next human gate: **go Phase 3** (`tcd-indexer` only). Do **not** flip `TCD_ENABLED`. Do **not** recreate live API.
+Next human gate after Phase 2 was **go Phase 3**.
+
+### Phase 3 result (2026-11-29, 18:02 Africa/Lagos)
+
+`57688cf1` includes the null-`updatedAt` watermark fix in **backfill only** (`watermarkFilter` in `backfill-tenant-candidate-directory.mjs`). It does **not** include `tcd-indexer` (file did not exist). Phase 3 added `tcd-indexer.mjs` with the **same** `watermarkFilter` before start.
+
+| Item | Value |
+|---|---|
+| Sidecar | `tcd-indexer` on `hrayntra_aws_app-network`, image `hrayntra_aws-backendphase2`, `--restart unless-stopped` |
+| DNS | `tcd-indexer` `getent hosts mongodb` → `172.18.0.3` (live 27017) |
+| Poll / batch | 2000 ms / 800 |
+| Logs | `/home/ubuntu/tcd-indexer-logs/tcd-indexer.log` |
+| Watermarks | `headquarters.tenant_candidate_directory_indexer_watermarks` (13 keys; separate from Phase 2 backfill watermarks) |
+| Write test (tes01) | create **1787 ms**, edit stage **2133 ms**, delete **2136 ms**, leftovers 0 |
+| 10 min | **0** `row_error` / `fatal` / `batch_errors`; worker still Up |
+| TCD | **54478** = distinct 54478, dups **0** (no runaway) |
+| Sources | inf01 **23548**, commons **2807**, portal **2867**, tes01 **8** (test cleaned) |
+| `TCD_ENABLED` | unset |
+| GCI | **3986**, `HQ_GCI_ENABLED=1`, `gci-indexer` still 02:12Z, indexes unchanged |
+| `mongodb` RestartCount | **17** |
+| Live API | still 02:28Z (not recreated) |
+| Portal extras | still skipped (same as Phase 2) |
+| Verdict | **PASS** |
+
+Next human gate: **go Phase 4 testing** (testing `.env` `TCD_ENABLED=1` only). Do **not** flip live flag. Do **not** recreate live API.
