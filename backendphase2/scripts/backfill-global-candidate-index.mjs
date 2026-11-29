@@ -3,12 +3,20 @@
  * Phase 2 — backfill GCI from portal + candidatecommon only.
  * Writes headquarters.global_candidate_index. Never writes source DBs.
  *
- *   node scripts/backfill-global-candidate-index.mjs --batch-size=200 --throttle-ms=50
+ * ALWAYS run from the LIVE backendphase2 container (not backendphase2-testing).
+ * Testing Compose names its Mongo service `mongodb` (container mongodb-testing).
+ * That hostname shadows live 27017. Live container DNS is the safe resolver.
+ *
+ *   docker cp scripts/backfill-global-candidate-index.mjs backendphase2:/app/scripts/
+ *   docker exec -w /app backendphase2 node scripts/backfill-global-candidate-index.mjs --batch-size=200 --throttle-ms=50
  *
  * Env: HEADQUARTERS_DATABASE_URL, JOB_PORTAL_DATABASE_URL or DATABASE_URL,
- *      CANDIDATE_COMMON_DATABASE_URL (optional; derived from DATABASE_URL).
+ *      CANDIDATE_COMMON_DATABASE_URL.
+ *
+ * Rows with personId upsert on { personId } so gci_personId_unique holds.
+ * Common first, then portal (portal wins on the same person).
  */
-import { MongoClient } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
 
 function argValue(flag, fallback) {
   const prefix = `${flag}=`;
@@ -20,6 +28,8 @@ function argValue(flag, fallback) {
 
 const BATCH_SIZE = Math.max(1, argValue('--batch-size', 200));
 const THROTTLE_MS = Math.max(0, argValue('--throttle-ms', 50));
+const EXPECT_COMMON = 2795;
+const EXPECT_PORTAL = 2853;
 
 function str(value) {
   return String(value || '').trim();
@@ -87,6 +97,21 @@ function dbFromUrl(url, fallbackName) {
   }
 }
 
+function hostFromUrl(url) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+function assertLiveMongoUrl(label, url) {
+  const host = hostFromUrl(url);
+  if (host !== 'mongodb') {
+    throw new Error(`${label} host is '${host}', expected mongodb (live DNS)`);
+  }
+}
+
 async function* batchedCursor(collection, filter, batchSize) {
   const cursor = collection.find(filter).batchSize(batchSize);
   let batch = [];
@@ -105,26 +130,35 @@ async function sleep(ms) {
   if (ms > 0) await new Promise((r) => setTimeout(r, ms));
 }
 
-async function upsertBatch(gci, docs, origin) {
-  if (!docs.length) return { upserted: 0, modified: 0, skipped: 0 };
-  const ops = [];
-  let skipped = 0;
+function collapseBatch(docs, origin) {
+  const byPerson = new Map();
+  const noPerson = [];
   for (const doc of docs) {
     const mapped = toGciUpsert(doc, origin);
-    if (!mapped.sourceId) {
-      skipped += 1;
-      continue;
+    if (!mapped.sourceId) continue;
+    if (mapped.personId) {
+      byPerson.set(mapped.personId, mapped);
+    } else {
+      noPerson.push(mapped);
     }
-    const { dedupeKey, ...rest } = mapped;
-    ops.push({
+  }
+  return [...byPerson.values(), ...noPerson];
+}
+
+async function upsertBatch(gci, docs, origin) {
+  const mapped = collapseBatch(docs, origin);
+  if (!mapped.length) return { upserted: 0, modified: 0, skipped: docs.length };
+  const skipped = docs.length - mapped.length;
+  const ops = mapped.map((row) => {
+    const filter = row.personId ? { personId: row.personId } : { dedupeKey: row.dedupeKey };
+    return {
       updateOne: {
-        filter: { dedupeKey },
-        update: { $set: rest, $setOnInsert: { dedupeKey } },
+        filter,
+        update: { $set: row },
         upsert: true,
       },
-    });
-  }
-  if (!ops.length) return { upserted: 0, modified: 0, skipped };
+    };
+  });
   const result = await gci.bulkWrite(ops, { ordered: false });
   return {
     upserted: result.upsertedCount || 0,
@@ -133,10 +167,59 @@ async function upsertBatch(gci, docs, origin) {
   };
 }
 
+async function hydrateSample(gci, portalCol, commonCol) {
+  const samples = await gci.aggregate([{ $sample: { size: 5 } }]).toArray();
+  const results = [];
+  for (const row of samples) {
+    let source = null;
+    let how = '';
+    if (row.origin === 'portal') {
+      try {
+        source = await portalCol.findOne({ _id: new ObjectId(row.sourceId) });
+        how = 'candidates._id';
+      } catch {
+        source = null;
+      }
+    } else if (row.origin === 'common') {
+      try {
+        source = await commonCol.findOne({ candidateId: new ObjectId(row.sourceId) });
+        how = 'candidate_commons.candidateId';
+      } catch {
+        source = null;
+      }
+      if (!source) {
+        try {
+          source = await commonCol.findOne({ _id: new ObjectId(row.sourceId) });
+          how = 'candidate_commons._id';
+        } catch {
+          source = null;
+        }
+      }
+    }
+    const emailMatch = source
+      ? str(source.email).toLowerCase() === str(row.email).toLowerCase()
+      : false;
+    const nameMatch = source
+      ? [str(source.firstName), str(source.lastName)].filter(Boolean).join(' ').trim() === str(row.name)
+        || str(source.email) === str(row.email)
+      : false;
+    results.push({
+      origin: row.origin,
+      sourceId: row.sourceId,
+      personId: row.personId || '',
+      found: Boolean(source),
+      how,
+      emailMatch,
+      nameMatch,
+    });
+  }
+  return results;
+}
+
 async function main() {
-  const hqUrl = String(process.env.HEADQUARTERS_DATABASE_URL || '').trim();
-  const portalUrl = String(process.env.JOB_PORTAL_DATABASE_URL || process.env.DATABASE_URL || '').trim();
-  const commonUrl = String(process.env.CANDIDATE_COMMON_DATABASE_URL || '').trim() || (() => {
+  const hqUrl = str(process.env.HEADQUARTERS_DATABASE_URL);
+  const portalUrl = str(process.env.JOB_PORTAL_DATABASE_URL || process.env.DATABASE_URL);
+  const commonUrl = str(process.env.CANDIDATE_COMMON_DATABASE_URL) || (() => {
     try {
       const u = new URL(portalUrl);
       u.pathname = '/candidatecommon';
@@ -150,6 +233,10 @@ async function main() {
     console.error('Need HEADQUARTERS_DATABASE_URL + JOB_PORTAL_DATABASE_URL/DATABASE_URL + CANDIDATE_COMMON_DATABASE_URL');
     process.exit(1);
   }
+
+  assertLiveMongoUrl('HEADQUARTERS_DATABASE_URL', hqUrl);
+  assertLiveMongoUrl('JOB_PORTAL_DATABASE_URL', portalUrl);
+  assertLiveMongoUrl('CANDIDATE_COMMON_DATABASE_URL', commonUrl);
 
   const hqName = dbFromUrl(hqUrl, 'headquarters');
   if (hqName !== 'headquarters') {
@@ -177,27 +264,29 @@ async function main() {
     commonCol.countDocuments({}),
   ]);
 
-  console.log('=== GCI Phase 2 backfill ===');
+  console.log('=== GCI Phase 2 backfill (live) ===');
   console.log('batch', BATCH_SIZE, 'throttle_ms', THROTTLE_MS);
   console.log('gci_before', gciBefore);
   console.log('portal_candidates_not_deleted', portalCount);
   console.log('candidate_commons', commonCount);
+
+  if (gciBefore !== 0) {
+    console.error('refusing: GCI is not empty; expected 0');
+    process.exit(1);
+  }
+  if (commonCount !== EXPECT_COMMON || portalCount !== EXPECT_PORTAL) {
+    console.error(
+      `refusing: source counts ${commonCount}/${portalCount} are not live ${EXPECT_COMMON}/${EXPECT_PORTAL}`,
+    );
+    process.exit(1);
+  }
 
   let portalUpserted = 0;
   let portalModified = 0;
   let commonUpserted = 0;
   let commonModified = 0;
 
-  console.log('--- origin=portal ---');
-  for await (const batch of batchedCursor(portalCol, portalFilter, BATCH_SIZE)) {
-    const r = await upsertBatch(gci, batch, 'portal');
-    portalUpserted += r.upserted;
-    portalModified += r.modified;
-    console.log('portal_batch', batch.length, 'upserted', r.upserted, 'modified', r.modified, 'skipped', r.skipped);
-    await sleep(THROTTLE_MS);
-  }
-
-  console.log('--- origin=common ---');
+  console.log('--- origin=common (first) ---');
   for await (const batch of batchedCursor(commonCol, {}, BATCH_SIZE)) {
     const r = await upsertBatch(gci, batch, 'common');
     commonUpserted += r.upserted;
@@ -206,24 +295,55 @@ async function main() {
     await sleep(THROTTLE_MS);
   }
 
-  const [gciAfter, portalAfter, commonAfter, byOrigin] = await Promise.all([
+  console.log('--- origin=portal (wins on personId) ---');
+  for await (const batch of batchedCursor(portalCol, portalFilter, BATCH_SIZE)) {
+    const r = await upsertBatch(gci, batch, 'portal');
+    portalUpserted += r.upserted;
+    portalModified += r.modified;
+    console.log('portal_batch', batch.length, 'upserted', r.upserted, 'modified', r.modified, 'skipped', r.skipped);
+    await sleep(THROTTLE_MS);
+  }
+
+  const [
+    gciAfter,
+    portalAfter,
+    commonAfter,
+    byOrigin,
+    dupPerson,
+    personPresent,
+    sample,
+  ] = await Promise.all([
     gci.countDocuments(),
     portalCol.countDocuments(portalFilter),
     commonCol.countDocuments({}),
     gci.aggregate([{ $group: { _id: '$origin', n: { $sum: 1 } } }]).toArray(),
+    gci.aggregate([
+      { $match: { personId: { $exists: true, $nin: [null, ''] } } },
+      { $group: { _id: '$personId', n: { $sum: 1 } } },
+      { $match: { n: { $gt: 1 } } },
+      { $count: 'dups' },
+    ]).toArray(),
+    gci.countDocuments({ personId: { $exists: true, $nin: [null, ''] } }),
+    hydrateSample(gci, portalCol, commonCol),
   ]);
 
+  const dupCount = dupPerson[0]?.dups || 0;
   console.log('=== result ===');
   console.log('gci_after', gciAfter);
   console.log('gci_by_origin', Object.fromEntries(byOrigin.map((r) => [r._id, r.n])));
+  console.log('gci_with_personId', personPresent);
+  console.log('gci_duplicate_personId_groups', dupCount);
   console.log('portal_upserted', portalUpserted, 'portal_modified', portalModified);
   console.log('common_upserted', commonUpserted, 'common_modified', commonModified);
   console.log('portal_count_after', portalAfter, 'delta', portalAfter - portalCount);
   console.log('common_count_after', commonAfter, 'delta', commonAfter - commonCount);
+  console.log('hydrate_sample', JSON.stringify(sample));
 
-  const sourcesUnchanged = portalAfter === portalCount && commonAfter === commonCount;
-  const gciGrew = gciAfter > 0;
-  if (gciGrew && sourcesUnchanged) {
+  const sourcesUnchanged = portalAfter === EXPECT_PORTAL && commonAfter === EXPECT_COMMON;
+  const hydrateOk = sample.length === 5 && sample.every((s) => s.found && (s.emailMatch || s.nameMatch));
+  const uniqueOk = dupCount === 0;
+  const gciOk = gciAfter > 0;
+  if (gciOk && sourcesUnchanged && uniqueOk && hydrateOk) {
     console.log('VERDICT: PASS');
   } else {
     console.log('VERDICT: FAIL');
