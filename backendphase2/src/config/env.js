@@ -242,6 +242,8 @@ export const env = {
   PORT: parseInt(process.env.PORT || '5001', 10),
   DATABASE_URL: process.env.DATABASE_URL,
   HEADQUARTERS_DATABASE_URL: process.env.HEADQUARTERS_DATABASE_URL,
+  /** Global Candidate Index list path for /hq/candidates. Default off — legacy merge serves until Phase 4. */
+  HQ_GCI_ENABLED: process.env.HQ_GCI_ENABLED === '1',
   /** Job portal Mongo URL (applications + portal candidates). Falls back to DATABASE_URL when unset. */
   JOB_PORTAL_DATABASE_URL: process.env.JOB_PORTAL_DATABASE_URL,
   /**

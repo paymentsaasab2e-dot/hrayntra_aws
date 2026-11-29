@@ -863,15 +863,28 @@ export async function apiHqListPortal() {
   }>('/hq/portal', { auth: true });
 }
 
-export async function apiHqListCandidates() {
+export async function apiHqListCandidates(params?: {
+  cursor?: string;
+  limit?: number;
+  origin?: string;
+  search?: string;
+}) {
+  const qs = new URLSearchParams();
+  if (params?.cursor) qs.set('cursor', params.cursor);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.origin) qs.set('origin', params.origin);
+  if (params?.search) qs.set('search', params.search);
+  const query = qs.toString();
   return apiFetch<{
     candidates: HqPortalCandidateRow[];
     stats: Pick<
       HqPortalStats,
       'totalCandidates' | 'portalCandidates' | 'commonCandidates' | 'phase2Candidates' | 'tenantCount'
     >;
+    /** Present when served from the GCI (HQ_GCI_ENABLED=1); null/absent on the legacy merge. */
+    nextCursor?: string | null;
     storage: HqPortalStorageInfo;
-  }>('/hq/candidates', { auth: true });
+  }>(`/hq/candidates${query ? `?${query}` : ''}`, { auth: true });
 }
 
 export async function apiHqListKycInterviewers() {
