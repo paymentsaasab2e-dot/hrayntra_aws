@@ -24,7 +24,7 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 | TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** |
 | TCD indexes | Phase 1 set unchanged |
 | `TCD_ENABLED` | **live 0** (legacy `getAll`, tes01 All=20) · **testing 1** (TCD list) |
-| TCD module | `28290f8f` on testing API; live API still 23 Nov image (no TCD) |
+| TCD module | testing `28290f8f`; live inject `64463a02` in image, **flag 0** so legacy getAll serves |
 | TCD backfill | Phase 2 + tes01 common-extras catchup (12 tenant upserts; 2787 flood copies dropped) |
 | `tcd-indexer` | **running** since `2026-11-29T18:37:49Z` (19:37 Africa/Lagos), sidecar labels `tcd-sidecar`, poll 1000 ms |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
@@ -32,10 +32,11 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 | Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
 | Live `mongodb` RestartCount | **18** |
-| Live API started | `2026-11-29T18:26:45Z` (L1 rollback; not recreated this retry) |
+| Live API started | `2026-11-29T18:48:15Z` (L1 after worker-lag FAIL) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 testing | **PASS** 2026-11-29 19:41 Africa/Lagos (`28290f8f`). tes01 All/Mine/search/NEW **20/2/1/18**. Live flag **0**. |
-| TCD Phase 4 live / 5 | **blocked** until GCI soak PASS (T+48h 2026-12-01T02:28:00Z) **and** a separate **go Phase 4 live** |
+| TCD Phase 4 testing | **PASS** 2026-11-29 19:41 Africa/Lagos (`28290f8f`). tes01 All/Mine/search/NEW **20/2/1/18**. |
+| TCD Phase 4 live | **FAIL** 19:48 Africa/Lagos — worker lag; **L1** `TCD_ENABLED=0`, live tes01 All restored **20**. Inject `64463a02`. |
+| TCD Phase 4 live retry / 5 | **blocked** until write-through is in the live inject (testing has it; 23 Nov `candidate.service.js` does not) **and** a separate **go Phase 4 live** |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -345,3 +346,17 @@ Root cause of live FAIL: TCD missed tes01 tenant-visible common extras (12 rows 
 | GCI / Mongo | GCI **3986**, `gci-indexer` 02:12Z, RestartCount **18**, live API 18:26:45Z, live `TCD_ENABLED=0` |
 | Testing flag | `TCD_ENABLED=1` left on (PASS — no rollback) |
 | Verdict | **PASS**. Live waits a separate **go Phase 4 live**. |
+
+### Phase 4 live retry — common extras (2026-11-29, 19:46–19:48 Africa/Lagos) — **FAIL**, L1 rolled back
+
+Inject SHA `64463a02206d8c40397e67eb350c82564916e84cf50d718134db5af756898543`. `pre-tcd-phase4` kept `d1c396a24e93`. Live API recreated 18:46:34Z, `TCD_ENABLED=1`, `HQ_GCI_ENABLED=1`. Indexer sidecar labels intact (not eaten).
+
+| Item | Value |
+|---|---|
+| tes01 All/Mine/search/NEW | **MATCH** 20/2/1/18, `storage.tcd` |
+| p95 | **35.4 ms** (min 29.5, median 31.5, 25 warm calls, 0 errors) |
+| Spot-check | **10/10** |
+| Worker lag | **FAIL** — create 201 in 45.8 ms (`6b0c734d…`) did **not** appear on All/Mine in 10.3 s (need &lt;5 s). Live 23 Nov `candidate.service.js` has no TCD write-through; indexer dated watermark missed the create. Deleted after. |
+| GCI / Mongo | GCI **3986**, worker 02:12Z, flag 1, RestartCount **18** |
+| L1 | `TCD_ENABLED=0` + recreate API. After: tes01 All **20**, Mine 2, search 1, NEW 18. Live API 18:48:15Z. Indexer still 18:37:49Z `tcd-sidecar`. |
+| Verdict | **FAIL** (worker lag). Live back to legacy. |
