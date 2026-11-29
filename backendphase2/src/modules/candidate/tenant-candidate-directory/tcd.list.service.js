@@ -3,6 +3,7 @@ import { formatPaginationResponse, getPaginationParams } from '../../../utils/pa
 import { decodeTcdCursor, encodeTcdCursor } from './tcd.types.js';
 import { tcdDocToCandidateRow } from './tcd.mapper.js';
 import { tcdRepository } from './tcd.repository.js';
+import { requesterVisibilityKeys } from './tcd.visibility.js';
 
 /**
  * List candidates from TCD only. Active when TCD_ENABLED=1 —
@@ -27,7 +28,12 @@ export const tcdListService = {
     const stage = String(req.query?.stage || req.query?.listFilters?.stage || '').trim();
     const jobId = String(req.query?.jobId || '').trim();
     const search = String(req.query?.search || '').trim().toLowerCase();
-    if (mine && req.user?.id) extra.visibilityKeys = String(req.user.id);
+    const visKeys = await requesterVisibilityKeys(req, { mine });
+    if (!visKeys.length) {
+      extra._id = { $in: [] };
+    } else {
+      extra.visibilityKeys = { $in: visKeys };
+    }
     const includeCommonPool =
       req.query?.includeCommonPool === 'true' ||
       req.query?.includeCommonPool === '1' ||

@@ -113,10 +113,27 @@ function toTcdUpsert(doc, origin, extra = {}) {
   const isDeleted = Boolean(doc.isDeleted);
   const assignedToId = str(doc.assignedToId) || null;
   const createdById = str(doc.createdById) || null;
+  const orgUnitId = str(doc.orgUnitId) || null;
+  const extraJobs = Array.isArray(extra.jobIds) ? extra.jobIds : [];
   const jobIds = [
-    ...new Set((Array.isArray(doc.assignedJobs) ? doc.assignedJobs : []).map((id) => str(id)).filter(Boolean)),
+    ...new Set(
+      [
+        ...(Array.isArray(doc.assignedJobs) ? doc.assignedJobs : []),
+        ...extraJobs,
+      ]
+        .map((id) => str(id))
+        .filter(Boolean),
+    ),
   ];
-  const visibilityKeys = [...new Set(['all', assignedToId, createdById].filter(Boolean))];
+  const visibilityKeys = [...new Set([
+    'all',
+    assignedToId,
+    assignedToId ? `mine:${assignedToId}` : null,
+    createdById,
+    ...(Array.isArray(doc.participantIds) ? doc.participantIds.map(str) : []),
+    orgUnitId ? `org:${orgUnitId}` : null,
+    ...jobIds.map((id) => `job:${id}`),
+  ].filter(Boolean))];
   const out = {
     dedupeKey: `${origin}:${tenantDbName}:${sourceId}`,
     tenantDbName,

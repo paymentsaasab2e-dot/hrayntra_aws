@@ -9,7 +9,7 @@
  * watermarkFilter (null wm keeps dated rows; never collapses to _id > lastNull).
  *
  * Run as Docker sidecar on the LIVE backendphase2 network (mongodb → 27017).
- * Poll ≤2s so create/edit/delete hits TCD in ≤5s. Batch 500–1000.
+ * Poll ≤1s so create/edit/delete hits TCD in ≤5s. Batch 500–1000.
  *
  * Portal extras are not copied (live CANDIDATE_LIST_LIVE_PORTAL_MERGE off;
  * same documented skip as Phase 2).
@@ -18,7 +18,7 @@ import fs from 'fs';
 import { MongoClient, ObjectId } from 'mongodb';
 
 const BATCH_SIZE = Math.min(1000, Math.max(500, Number(process.env.TCD_INDEXER_BATCH || 800)));
-const POLL_MS = Math.min(60000, Math.max(500, Number(process.env.TCD_INDEXER_POLL_MS || 2000)));
+const POLL_MS = Math.min(60000, Math.max(500, Number(process.env.TCD_INDEXER_POLL_MS || 1000)));
 const LOG_PATH = process.env.TCD_INDEXER_LOG || '/var/log/tcd/tcd-indexer.log';
 const TCD_COLLECTION = 'tenant_candidate_directory';
 const WM_COLLECTION = 'tenant_candidate_directory_indexer_watermarks';
@@ -134,10 +134,27 @@ function toTcdUpsert(doc, origin, extra = {}) {
   const isDeleted = Boolean(doc.isDeleted);
   const assignedToId = str(doc.assignedToId) || null;
   const createdById = str(doc.createdById) || null;
+  const orgUnitId = str(doc.orgUnitId) || null;
+  const extraJobs = Array.isArray(extra.jobIds) ? extra.jobIds : [];
   const jobIds = [
-    ...new Set((Array.isArray(doc.assignedJobs) ? doc.assignedJobs : []).map((id) => str(id)).filter(Boolean)),
+    ...new Set(
+      [
+        ...(Array.isArray(doc.assignedJobs) ? doc.assignedJobs : []),
+        ...extraJobs,
+      ]
+        .map((id) => str(id))
+        .filter(Boolean),
+    ),
   ];
-  const visibilityKeys = [...new Set(['all', assignedToId, createdById].filter(Boolean))];
+  const visibilityKeys = [...new Set([
+    'all',
+    assignedToId,
+    assignedToId ? `mine:${assignedToId}` : null,
+    createdById,
+    ...(Array.isArray(doc.participantIds) ? doc.participantIds.map(str) : []),
+    orgUnitId ? `org:${orgUnitId}` : null,
+    ...jobIds.map((id) => `job:${id}`),
+  ].filter(Boolean))];
   const out = {
     dedupeKey: `${origin}:${tenantDbName}:${sourceId}`,
     tenantDbName,
@@ -195,7 +212,12 @@ function watermarkFilter(wm) {
     };
   }
   return {
-    $or: [{ updatedAt: { $gt: ts } }, { updatedAt: ts, _id: { $gt: oid } }],
+    $or: [
+      { updatedAt: { $gt: ts } },
+      { updatedAt: ts, _id: { $gt: oid } },
+      { createdAt: { $gt: ts } },
+      { createdAt: ts, _id: { $gt: oid } },
+    ],
   };
 }
 
@@ -307,9 +329,40 @@ async function metaFor(tenantDb, name) {
   const meta = {
     hasJobs: names.some((c) => c.name === 'jobs'),
     hasPipe: names.some((c) => c.name === 'pipeline_entries'),
+    hasApps: names.some((c) => c.name === 'applications'),
   };
   tenantMeta.set(name, meta);
   return meta;
+}
+
+async function extraJobIdsByCandidate(tenantDb, meta, docs) {
+  const ids = docs.map((d) => str(d.id || d._id)).filter(Boolean);
+  const map = new Map();
+  const add = (candidateId, jobId) => {
+    const cid = str(candidateId);
+    const jid = str(jobId);
+    if (!cid || !jid) return;
+    const cur = map.get(cid) || [];
+    cur.push(jid);
+    map.set(cid, cur);
+  };
+  if (meta.hasPipe && ids.length) {
+    const rows = await tenantDb
+      .collection('pipeline_entries')
+      .find({ candidateId: { $in: ids } })
+      .project({ candidateId: 1, jobId: 1 })
+      .toArray();
+    for (const row of rows) add(row.candidateId, row.jobId);
+  }
+  if (meta.hasApps && ids.length) {
+    const rows = await tenantDb
+      .collection('applications')
+      .find({ candidateId: { $in: ids } })
+      .project({ candidateId: 1, jobId: 1 })
+      .toArray();
+    for (const row of rows) add(row.candidateId, row.jobId);
+  }
+  return map;
 }
 
 async function enrichTenantDocs(tenantDb, name, docs) {
@@ -318,7 +371,8 @@ async function enrichTenantDocs(tenantDb, name, docs) {
   const titles = meta.hasJobs ? await jobTitleMap(tenantDb.collection('jobs'), jobIds) : new Map();
   const ids = docs.map((d) => str(d.id || d._id));
   const stages = meta.hasPipe ? await stageMap(tenantDb.collection('pipeline_entries'), ids) : new Map();
-  return { titles, stages };
+  const extraJobs = await extraJobIdsByCandidate(tenantDb, meta, docs);
+  return { titles, stages, extraJobs };
 }
 
 async function listTenantDbs(hqClient, hq) {
@@ -380,7 +434,7 @@ async function processTenant({ tcd, wmCol, tenantDb, tenantDbName, watermark }) 
   if (!docs.length) {
     return { processed: 0, upserted, modified, skipped, removed, errors, watermark: nextWm };
   }
-  const { titles, stages } = await enrichTenantDocs(tenantDb, tenantDbName, docs);
+  const { titles, stages, extraJobs } = await enrichTenantDocs(tenantDb, tenantDbName, docs);
   for (const doc of docs) {
     try {
       const sourceId = str(doc.id || doc._id);
@@ -393,6 +447,7 @@ async function processTenant({ tcd, wmCol, tenantDb, tenantDbName, watermark }) 
       const mapped = toTcdUpsert(doc, 'tenant', {
         tenantDbName,
         sourceId,
+        jobIds: extraJobs.get(sourceId) || [],
         assignedJobTitles: jobIdsRow.map((id) => titles.get(id)).filter(Boolean),
         stage: stages.get(sourceId) || doc.stage,
       });

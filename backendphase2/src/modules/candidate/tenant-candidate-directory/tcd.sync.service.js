@@ -1,9 +1,10 @@
 /**
- * TCD sync service — Phase 2/3 stub.
- *
- * Phase 2 (backfill) and Phase 3 (tcd-indexer) will call these.
- * Phase 1 does not run them: no worker, no backfill, no API writes.
+ * TCD sync — indexer is the catch-up path; write-through keeps create/edit/delete
+ * visible on /candidate without waiting for the next poll.
  */
+import { env } from '../../../config/env.js';
+import { getActiveTenantDbName } from '../../../config/prisma.js';
+import { TCD_ORIGIN } from './tcd.types.js';
 import { toTcdUpsert } from './tcd.mapper.js';
 import { tcdRepository } from './tcd.repository.js';
 
@@ -15,5 +16,26 @@ export const tcdSyncService = {
 
   async removeCandidate(tenantDbName, dedupeKey) {
     return tcdRepository.deleteByDedupeKey(tenantDbName, dedupeKey);
+  },
+
+  async syncFromCandidateWrite(candidate, { remove = false } = {}) {
+    if (!env.TCD_ENABLED) return;
+    const tenantDbName = String(getActiveTenantDbName?.() || '').trim();
+    const sourceId = String(candidate?.id || candidate?._id || '').trim();
+    if (!tenantDbName || !sourceId) return;
+    try {
+      if (remove || candidate?.isDeleted) {
+        await tcdRepository.deleteByDedupeKey(
+          tenantDbName,
+          `${TCD_ORIGIN.TENANT}:${tenantDbName}:${sourceId}`,
+        );
+        return;
+      }
+      await tcdRepository.upsertByDedupeKey(
+        toTcdUpsert(candidate, TCD_ORIGIN.TENANT, { tenantDbName, sourceId }),
+      );
+    } catch (error) {
+      console.warn('[tcd] write-through failed:', error?.message || error);
+    }
   },
 };

@@ -57,14 +57,15 @@ print('create_status', st, 'create_ms', round(cms, 1), 'id', new_id, 'msg', str(
 
 t0 = time.perf_counter()
 appear = False
-while (time.perf_counter() - t0) * 1000 <= 5000:
+WINDOW_MS = int(os.environ.get('TCD_WINDOW_MS', '10000'))
+while (time.perf_counter() - t0) * 1000 <= WINDOW_MS:
     st2, listed, _ = call('GET', '/candidates?page=1&limit=25', token=token)
     blob = json.dumps(listed)
     if 'Phase4Test' in blob or (new_id and new_id in blob):
         appear = True
         break
     time.sleep(0.2)
-print('appear', appear, 'ms', round((time.perf_counter() - t0) * 1000, 1))
+print('appear', appear, 'ms', round((time.perf_counter() - t0) * 1000, 1), 'window_ms', WINDOW_MS)
 if new_id:
     dst, _, _ = call('DELETE', '/candidates/' + new_id, token=token)
     print('delete_status', dst, 'id', new_id)

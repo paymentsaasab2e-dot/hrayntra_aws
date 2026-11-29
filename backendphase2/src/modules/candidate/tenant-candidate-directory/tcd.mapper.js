@@ -1,4 +1,5 @@
 import { TCD_ORIGIN } from './tcd.types.js';
+import { buildTcdVisibilityKeys, collectJobIds } from './tcd.visibilityKeys.js';
 
 function str(value) {
   return String(value || '').trim();
@@ -18,11 +19,6 @@ function asDate(value) {
   if (!value) return null;
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function jobIdsOf(doc) {
-  const raw = Array.isArray(doc.assignedJobs) ? doc.assignedJobs : [];
-  return [...new Set(raw.map((id) => str(id)).filter(Boolean))];
 }
 
 function searchKeysOf({ name, email, phone, emailNormalized }) {
@@ -86,7 +82,7 @@ export function toTcdUpsert(doc, origin, extra = {}) {
     stage: str(doc.stage || extra.stage),
     assignedToId: str(doc.assignedToId) || null,
     createdById: str(doc.createdById) || null,
-    jobIds: jobIdsOf(doc),
+    jobIds: collectJobIds(doc, extra),
     assignedJobTitles: Array.isArray(extra.assignedJobTitles)
       ? extra.assignedJobTitles.map((t) => str(t)).filter(Boolean)
       : [],
@@ -98,7 +94,7 @@ export function toTcdUpsert(doc, origin, extra = {}) {
       null,
     isDeleted,
     visibility: isDeleted ? 0 : 1,
-    visibilityKeys: [...new Set(['all', str(doc.assignedToId) || null, str(doc.createdById) || null].filter(Boolean))],
+    visibilityKeys: buildTcdVisibilityKeys(doc, extra),
     sortAt,
     updatedAt,
     createdAt,

@@ -61,6 +61,11 @@ export const TCD_INDEX_SPECS = Object.freeze([
     background: true,
   },
   {
+    key: { tenantDbName: 1, visibility: 1, visibilityKeys: 1, sortAt: -1, _id: -1 },
+    name: 'tcd_list_visibility_keys',
+    background: true,
+  },
+  {
     key: { tenantDbName: 1, visibility: 1, stage: 1, sortAt: -1, _id: -1 },
     name: 'tcd_list_stage',
     background: true,

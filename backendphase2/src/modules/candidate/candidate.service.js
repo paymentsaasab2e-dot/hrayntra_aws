@@ -28,6 +28,7 @@ import {
   isSubmittedToClientStageLabel,
 } from '../stage/candidateStage.service.js';
 import { getPaginationParams, formatPaginationResponse } from '../../utils/pagination.js';
+import { tcdSyncService } from './tenant-candidate-directory/tcd.sync.service.js';
 import { escapePrismaRegex } from '../../utils/escapePrismaRegex.js';
 import { resolveCandidateListExperienceYears } from '../../utils/candidateExperienceYears.util.js';
 import {
@@ -6373,6 +6374,7 @@ export const candidateService = {
     });
 
     console.log(`✅ Candidate created successfully with ID: ${candidate.id}\n`);
+    await tcdSyncService.syncFromCandidateWrite(candidate);
 
     if (createdByUserId) {
       const entityName =
@@ -6944,6 +6946,7 @@ export const candidateService = {
       }
     }
 
+    if (updated) await tcdSyncService.syncFromCandidateWrite(updated);
     return updated;
   },
 
@@ -7061,6 +7064,7 @@ export const candidateService = {
       });
     }
 
+    await tcdSyncService.syncFromCandidateWrite({ id, isDeleted: true }, { remove: true });
     return { message: 'Candidate moved to Recycle Bin' };
   },
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TCD_COLLECTION, TCD_INDEX_SPECS } from './tcd.types.js';
 import { toTcdUpsert, tcdDocToCandidateRow } from './tcd.mapper.js';
+import { buildTcdVisibilityKeys, mineKeyFor, jobKeyFor } from './tcd.visibilityKeys.js';
 import { env } from '../../../config/env.js';
 
 test('TCD collection name is tenant_candidate_directory', () => {
@@ -14,6 +15,7 @@ test('Phase 1 index names cover unique, default list, Mine assigned, stage, job,
     'tcd_tenant_dedupe_unique',
     'tcd_list_default',
     'tcd_list_mine_assigned',
+    'tcd_list_visibility_keys',
     'tcd_list_stage',
     'tcd_list_job',
     'tcd_search_keys',
@@ -52,8 +54,29 @@ test('toTcdUpsert writes tenant-scoped dedupeKey and searchKeys', () => {
   assert.ok(doc.searchKeys.includes('ada'));
   assert.ok(doc.searchKeys.includes('ada@example.com'));
   assert.equal(doc.visibility, 1);
-  assert.deepEqual(doc.visibilityKeys, ['all', 'user1']);
+  assert.ok(doc.visibilityKeys.includes('all'));
+  assert.ok(doc.visibilityKeys.includes('user1'));
+  assert.ok(doc.visibilityKeys.includes(mineKeyFor('user1')));
+  assert.ok(doc.visibilityKeys.includes(jobKeyFor('job1')));
   const row = tcdDocToCandidateRow(doc);
   assert.equal(row.id, '507f1f77bcf86cd799439011');
   assert.equal(row.tenantDbName, 'inf01');
+});
+
+test('buildTcdVisibilityKeys stamps all, mine:assignee, org, jobLink', () => {
+  const keys = buildTcdVisibilityKeys({
+    assignedToId: 'u1',
+    createdById: 'u2',
+    orgUnitId: 'org9',
+    assignedJobs: ['j1'],
+    participantIds: ['u3'],
+  });
+  assert.ok(keys.includes('all'));
+  assert.ok(keys.includes('mine:u1'));
+  assert.ok(keys.includes('u1'));
+  assert.ok(keys.includes('u2'));
+  assert.ok(keys.includes('u3'));
+  assert.ok(keys.includes('org:org9'));
+  assert.ok(keys.includes('job:j1'));
+  assert.equal(keys.includes('mine'), false);
 });

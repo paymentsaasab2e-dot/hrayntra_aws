@@ -19,7 +19,7 @@ IMAGE=$(docker inspect -f '{{.Config.Image}}' backendphase2)
 NETWORK=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}' backendphase2)
 echo "image=$IMAGE network=$NETWORK"
 
-docker exec backendphase2 sh -c 'printf "HEADQUARTERS_DATABASE_URL=%s\nCANDIDATE_COMMON_DATABASE_URL=%s\nJOB_PORTAL_DATABASE_URL=%s\nDATABASE_URL=%s\nTCD_ENABLED=0\nTCD_INDEXER_BATCH=800\nTCD_INDEXER_POLL_MS=2000\nTCD_INDEXER_LOG=/var/log/tcd/tcd-indexer.log\n" "$HEADQUARTERS_DATABASE_URL" "$CANDIDATE_COMMON_DATABASE_URL" "$JOB_PORTAL_DATABASE_URL" "$DATABASE_URL"' > /tmp/tcd-indexer.env
+docker exec backendphase2 sh -c 'printf "HEADQUARTERS_DATABASE_URL=%s\nCANDIDATE_COMMON_DATABASE_URL=%s\nJOB_PORTAL_DATABASE_URL=%s\nDATABASE_URL=%s\nTCD_ENABLED=0\nTCD_INDEXER_BATCH=800\nTCD_INDEXER_POLL_MS=1000\nTCD_INDEXER_LOG=/var/log/tcd/tcd-indexer.log\n" "$HEADQUARTERS_DATABASE_URL" "$CANDIDATE_COMMON_DATABASE_URL" "$JOB_PORTAL_DATABASE_URL" "$DATABASE_URL"' > /tmp/tcd-indexer.env
 chmod 600 /tmp/tcd-indexer.env
 
 # Recreate ONLY tcd-indexer. Never docker rm gci-indexer.
