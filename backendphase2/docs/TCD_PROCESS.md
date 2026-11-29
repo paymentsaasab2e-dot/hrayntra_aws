@@ -33,7 +33,8 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 | Testing `HQ_GCI_ENABLED` | **0** |
 | Live `mongodb` RestartCount | **17** (unchanged during Phase 3) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
+| TCD Phase 4 testing | **FAIL** 2026-11-29 — rolled back `TCD_ENABLED=0` on testing API; live never flipped |
+| TCD Phase 4 live / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -130,7 +131,7 @@ Write paths (same mutation set as `candidateCacheInvalidation.middleware.js`): c
 
 **Red flags:** combining TCD into `gci-indexer`; restarting GCI worker “to pick up TCD”; source writes.
 
-### Phase 4 testing — flag on testing-employers (**blocked** until **go Phase 4 testing**)
+### Phase 4 testing — flag on testing-employers (**FAIL** 2026-11-29, rolled back)
 
 **Who:** Cursor. Testing `~/apps/hrayntra_testing` only. Live `.env` stays `TCD_ENABLED` unset/0. Do **not** recreate live `backendphase2`.
 
@@ -264,4 +265,26 @@ Next human gate after Phase 2 was **go Phase 3**.
 | Portal extras | still skipped (same as Phase 2) |
 | Verdict | **PASS** |
 
-Next human gate: **go Phase 4 testing** (testing `.env` `TCD_ENABLED=1` only). Do **not** flip live flag. Do **not** recreate live API.
+### Phase 4 testing result (2026-11-29, 18:24–18:32 Africa/Lagos) — **FAIL**, rolled back
+
+`31c94634` is on `origin/speed-proven-phase2` (ancestor of HEAD `aa3d6b94`). Testing deployed that branch. Live `backendphase2` was **not** recreated.
+
+| Item | Value |
+|---|---|
+| Testing git | `aa3d6b94` (includes `31c94634` + TCD list `totalMs` / origin=tenant default) |
+| Testing frontend image | cached Speed-pill build `cd23ec2d` (`939ffe330f60…`) |
+| Testing backend while on | `TCD_ENABLED=1`, `HQ_GCI_ENABLED=0` |
+| tes01 List HTTP p95 (localhost reuse, 25 calls) | **61.8 ms** (min 20.8, median 21.8) |
+| Server `[candidates.list] tcd=1` totalMs | **18–24 ms** (p95 well under 50 ms) |
+| inf01 TCD `list()` 25× in-process | p95 **7 ms** (warmup 50 ms) |
+| All tes01 | TCD **8** vs legacy getAll **2** (TCD = full tenant directory; getAll is extra-scoped). Legacy IDs are a subset of TCD. |
+| Mine tes01 | TCD **0** vs legacy **2** — TCD rows have `visibilityKeys=['all']` only (no assignee); getAll Mine uses job-link scope |
+| search `test` | TCD 1 vs legacy 0 |
+| filter `stage=NEW` | both 0 (rows are `Applied`) |
+| Create-then-refresh | POST **201** in 31 ms (`6b0c60d4…`) but TCD list did **not** show it in 5.1 s (then deleted) |
+| Per-tenant TCD vs source | inf01 vis **23526**=source vis; adm03 **223**=source; ass02 TCD **2807** common extras / source 0 |
+| GCI / Mongo | GCI **3986**, `gci-indexer` Up 02:12Z, RestartCount **17**, live API 02:28Z |
+| Rollback | testing `.env` `TCD_ENABLED=0` + `docker compose up -d --no-deps --force-recreate backendphase2`. After: All/Mine back to 2/2. Live flag still unset. `tcd-indexer` left running. |
+| Verdict | **FAIL** (All/Mine not equal to getAll; create-then-refresh >5 s) |
+
+Next human gate: fix Mine/job-scope + create-then-refresh, then another **go Phase 4 testing**. Do **not** flip live. Do **not** recreate live API.
