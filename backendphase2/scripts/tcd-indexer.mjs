@@ -218,7 +218,6 @@ function watermarkFilter(wm) {
       { updatedAt: ts, _id: { $gt: oid } },
       { createdAt: { $gt: ts } },
       { createdAt: ts, _id: { $gt: oid } },
-      { _id: { $gt: oid } },
     ],
   };
 }

@@ -16,25 +16,25 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
 5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
 
-## Current state (2026-11-29, Phase 3 PASS)
+## Current state (2026-11-29, Phase 4 testing PASS)
 
 | Item | Value |
 |---|---|
-| TCD collection | `headquarters.tenant_candidate_directory` **54478** docs |
-| TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** (54478 distinct) |
+| TCD collection | `headquarters.tenant_candidate_directory` **54474** docs |
+| TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** |
 | TCD indexes | Phase 1 set unchanged |
-| `TCD_ENABLED` | **0 / unset** — legacy `getAll` still serves `/candidate` |
+| `TCD_ENABLED` | **live unset** (legacy `getAll`) · **testing 1** (TCD list) |
 | TCD module | on `speed-proven-phase2` (not injected into live API) |
 | TCD backfill | **done** (Phase 2) |
-| `tcd-indexer` | **running** since `2026-11-29T17:02:00Z` (18:02 Africa/Lagos), `--restart unless-stopped` |
+| `tcd-indexer` | **running** since `2026-11-29T18:07:42Z` (19:07 Africa/Lagos), poll 1000 ms |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
 | Live GCI | **3986**, indexes unchanged, `gci-indexer` Up since `2026-11-29T02:12:00Z` |
 | Live `HQ_GCI_ENABLED` | **1** |
 | Testing `HQ_GCI_ENABLED` | **0** |
 | Live `mongodb` RestartCount | **17** (unchanged during Phase 3) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 testing | **FAIL** retry 2026-11-29 18:46 Africa/Lagos — rolled back testing `TCD_ENABLED=0`; live never flipped |
-| TCD Phase 4 live / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
+| TCD Phase 4 testing | **PASS** 2026-11-29 19:09 Africa/Lagos (`a1aacce3` + dated watermark). Testing `TCD_ENABLED=1`. Live flag unset. |
+| TCD Phase 4 live / 5 | **blocked** until GCI soak PASS (T+48h 2026-12-01T02:28:00Z) **and** a separate **go Phase 4 live** |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -304,4 +304,20 @@ visibilityKeys now stamped: `all`, `crm` (All / not phase1-unlinked), `mine:<ass
 | Rollback | testing `TCD_ENABLED=0` + recreate testing API. `tcd-indexer` still Up (poll 1000). Live flag unset. |
 | Verdict | **FAIL** (create-then-refresh; search `test`) |
 
-Next human gate: make write-through + indexer see creates (createdAt/updatedAt on Prisma insert; Mine must include creator). Then another **go Phase 4 testing**. Do **not** flip live.
+### Phase 4 testing attempt 3 (2026-11-29, 19:01–19:09 Africa/Lagos) — **PASS**
+
+Fixes on `a1aacce3`: Prisma create stamps `createdAt`/`updatedAt` and derives `nameNormalized`/`nameSearchGrams`; write-through `$setOnInsert` no longer conflicts on `tenantDbName`; TCD search applies `visibilityKeys` then legacy classify (single-token `test` is general, not name `searchKeys`). Indexer logs processed ids. A first `_id > lastId` watermark was too broad (Mongo ~88% CPU, then a null-date loop); dated `updatedAt`/`createdAt` watermark restored. Live API / GCI / Mongo never touched.
+
+| Item | Value |
+|---|---|
+| Testing git | `a1aacce3` |
+| tes01 All | **MATCH** TCD 2 = legacy 2 (`e88ae8…`, `2eb82ad…`) |
+| tes01 Mine | **MATCH** TCD 2 = legacy 2 |
+| tes01 search `test` | **MATCH** TCD 0 = legacy 0 (no scope leak) |
+| tes01 filter `stage=NEW` | both 0 |
+| Create-then-refresh | POST **201** in 72.3 ms, All+Mine in **39.4 ms**. Write-through `sourceId=6b0c68a5553dd4c1b1067d16`. Worker: `tes01 ids=["6b0c68a5553dd4c1b1067d16"]` |
+| tes01 List HTTP p95 | **15.2 ms** (localhost :5011, 25 calls, min 9.5, median 11.1) |
+| Per-tenant | inf01 TCD tenant vis **23526**=source vis; adm03 **223**=source; ass02 tenant **0** |
+| GCI / Mongo | GCI **3986**, `gci-indexer` 02:12Z, RestartCount **17**, live API 02:28Z, live `TCD_ENABLED` unset |
+| Testing flag | `TCD_ENABLED=1` left on (PASS — no rollback) |
+| Verdict | **PASS**. Live waits 1 Dec GCI soak PASS + separate **go Phase 4 live**. |
