@@ -16,22 +16,24 @@ GCI soak (do not disturb): T0 `2026-11-29T02:28:00Z` · T+48h `2026-12-01T02:28:
 4. Legacy `candidateService.getAll` stays behind `TCD_ENABLED` until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete of the merge.
 5. Phases **2, 3, 4-testing, 4-live, 5-delete** each need human **"go"** — agents do not self-advance. Phase 4 **live** waits for **GCI soak PASS** + a separate **go**. Soak may auto-evaluate at T+48h; delete only if soak PASS. **Never** merge `main` until Rohit writes that in the same message.
 
-## Current state (2026-11-29, Phase 1 PASS)
+## Current state (2026-11-29, Phase 2 PASS)
 
 | Item | Value |
 |---|---|
-| TCD collection | `headquarters.tenant_candidate_directory` **empty** (0 docs) |
-| TCD indexes | unique + default list + Mine assigned + stage + job + searchKeys (all IXSCAN) |
+| TCD collection | `headquarters.tenant_candidate_directory` **54478** docs |
+| TCD unique | `{ tenantDbName, dedupeKey }` **0 duplicates** (54478 distinct) |
+| TCD indexes | Phase 1 set unchanged (no createIndex in Phase 2) |
 | `TCD_ENABLED` | **0 / unset** — legacy `getAll` still serves `/candidate` |
 | TCD module | on `speed-proven-phase2` (not injected into live API) |
-| TCD indexer / backfill | **not started** (Phase 2 / 3) |
+| TCD backfill | **done** (Phase 2) |
+| `tcd-indexer` | **not started** (Phase 3) |
 | GCI soak | in progress — do not drop / flag-off / restart worker |
-| Live GCI | **3985** |
-| Live `HQ_GCI_ENABLED` | **1** |
+| Live GCI | **3986** (soak +1 vs Phase 1 3985; indexes unchanged) |
+| Live `HQ_GCI_ENABLED` | **1** · `gci-indexer` Up since `2026-11-29T02:12:00Z` |
 | Testing `HQ_GCI_ENABLED` | **0** |
-| Live `mongodb` RestartCount | **17** (unchanged during Phase 1) |
+| Live `mongodb` RestartCount | **17** (unchanged during Phase 2) |
 | Phase 0 archive | `/home/ubuntu/backups/hryantra-app-20261129-1624.tar.gz` |
-| TCD Phase 4 live | **blocked** until GCI soak PASS + separate **go** |
+| TCD Phase 3 / 4 / 5 | **blocked** until separate **go** (Phase 4 live also waits GCI soak PASS) |
 | `main` merge | **blocked** |
 
 ## What TCD is (locked for later phases — not built in Phase 0)
@@ -110,7 +112,7 @@ Phase 0 is **Cursor + human go**. Devin is idle until **go Phase 1**.
 
 **Red flags:** backfill; `TCD_ENABLED=1`; `CANDIDATE_CREATE_INDEXES=1` on live; touching `global_candidate_index` indexes; recreating live API.
 
-### Phase 2 — Backfill (**blocked** until **go Phase 2**)
+### Phase 2 — Backfill (**PASS** 2026-11-29)
 
 **Who:** Cursor runs script from **live** `backendphase2` / live network (`mongodb` → 27017). Testing Compose DNS trap: service name `mongodb` is `mongodb-testing` (27018) — pin `extra_hosts: ["mongodb:host-gateway"]` and still run backfill from **live** tree.
 
@@ -210,4 +212,32 @@ Dump method: sidecar `mongo:6` on host network → 127.0.0.1:27017 (read). Do **
 
 Live dump path: `scripts/tcd-phase0-backup-sidecar.sh` only. Do **not** `docker exec mongodb mongodump`.
 
-Next human gate: **go Phase 2**.
+### Phase 2 result (2026-11-29, 17:47–17:54 Africa/Lagos)
+
+Ran from **live** `backendphase2` (`HEADQUARTERS_DATABASE_URL` host `mongodb` → 27017). `TCD_ENABLED` unset. No worker. No live API recreate. No GCI index/flag/worker change. Writes only to `headquarters.tenant_candidate_directory` (+ watermarks).
+
+| Item | Value |
+|---|---|
+| Tenant origin | **24253** = sum of live tenant `candidates` (all 12 DBs with the collection) |
+| Common extras | **30225** (phase-1 common pool copied per tenant, skip ids already in that tenant) |
+| Portal extras | **0** — live portal merge is off; source portal left at **2867**; documented skip so Phase 4 list matches legacy `getAll` |
+| TCD total | **54478** = 24253 tenant + 30225 common |
+| Distinct `{tenantDbName, dedupeKey}` | **54478** · dup groups **0** |
+| inf01 | source **23548** (Phase 0 drill **23547**, live +1 during soak) · TCD tenant origin 23548 + 47 common extras = 23595 |
+| commons | **2807** (Phase 0 **2806**, live +1) |
+| portal | **2867** (Phase 0 **2865**, live +2) |
+| 25-ID sample | **0 fail** — name/email/stage match source |
+| `TCD_ENABLED` | unset |
+| `tcd-indexer` | not running |
+| GCI | **3986**, `HQ_GCI_ENABLED=1`, worker Up since 02:12Z, indexes unchanged |
+| `mongodb` RestartCount | **17** before and after |
+| Live API | still 02:28Z (not recreated) |
+| Verdict | **PASS** |
+
+**Watermark note:** 23,077 / 23,548 inf01 rows have **no** `updatedAt`. First pass used `{updatedAt, _id}` and skipped **438** dated rows (null watermark collapsed to `_id > lastNull`). Catch-up upserted those 438 (TCD only) and dropped 88 common extras now shadowed by tenant origin. Script watermark now keeps dated rows while walking null `updatedAt`.
+
+**No `rt` tenant DB** on live HQ/listDatabases. Tenants with `candidates`: adm03, ass02, ass03, ass04, dev02, gho01, inf01, kau01, saa01, sac01, sof01, tes01. `sdu01` has no `candidates` collection.
+
+Empty-candidate tenants (ass02, ass04, kau01) still received the full common pool (2807) — same as `phase1CommonPoolEnabled` default on.
+
+Next human gate: **go Phase 3** (`tcd-indexer` only). Do **not** flip `TCD_ENABLED`. Do **not** recreate live API.

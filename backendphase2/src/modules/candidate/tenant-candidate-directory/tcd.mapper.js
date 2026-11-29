@@ -98,6 +98,7 @@ export function toTcdUpsert(doc, origin, extra = {}) {
       null,
     isDeleted,
     visibility: isDeleted ? 0 : 1,
+    visibilityKeys: [...new Set(['all', str(doc.assignedToId) || null, str(doc.createdById) || null].filter(Boolean))],
     sortAt,
     updatedAt,
     createdAt,

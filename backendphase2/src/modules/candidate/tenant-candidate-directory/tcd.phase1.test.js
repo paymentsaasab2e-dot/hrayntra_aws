@@ -52,6 +52,7 @@ test('toTcdUpsert writes tenant-scoped dedupeKey and searchKeys', () => {
   assert.ok(doc.searchKeys.includes('ada'));
   assert.ok(doc.searchKeys.includes('ada@example.com'));
   assert.equal(doc.visibility, 1);
+  assert.deepEqual(doc.visibilityKeys, ['all', 'user1']);
   const row = tcdDocToCandidateRow(doc);
   assert.equal(row.id, '507f1f77bcf86cd799439011');
   assert.equal(row.tenantDbName, 'inf01');
