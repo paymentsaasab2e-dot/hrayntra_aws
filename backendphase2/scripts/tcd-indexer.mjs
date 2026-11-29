@@ -154,6 +154,7 @@ function toTcdUpsert(doc, origin, extra = {}) {
     ...(Array.isArray(doc.participantIds) ? doc.participantIds.map(str) : []),
     orgUnitId ? `org:${orgUnitId}` : null,
     ...jobIds.map((id) => `job:${id}`),
+    str(doc.source).toLowerCase() !== 'phase1' || jobIds.length ? 'crm' : null,
   ].filter(Boolean))];
   const out = {
     dedupeKey: `${origin}:${tenantDbName}:${sourceId}`,

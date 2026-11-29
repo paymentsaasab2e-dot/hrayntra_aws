@@ -6,7 +6,7 @@
 import { prisma } from '../../../config/prisma.js';
 import { canViewAllCandidates } from '../../../utils/permissionScope.js';
 import {
-  TCD_VIS_ALL,
+  TCD_VIS_CRM,
   jobKeyFor,
   mineKeyFor,
   orgKeyFor,
@@ -68,7 +68,7 @@ export async function requesterVisibilityKeys(req, { mine } = {}) {
     return [...new Set([userId, mineKeyFor(userId), ...jobIds.map(jobKeyFor)].filter(Boolean))];
   }
   if (viewAll) {
-    return [TCD_VIS_ALL];
+    return [TCD_VIS_CRM];
   }
   if (!userId) return [];
   const jobIds = await loadVisibleJobIds(req, { mine: false });

@@ -19,10 +19,19 @@ export const tcdSyncService = {
   },
 
   async syncFromCandidateWrite(candidate, { remove = false } = {}) {
-    if (!env.TCD_ENABLED) return;
+    if (!env.TCD_ENABLED) {
+      console.warn('[tcd] write-through skipped: TCD_ENABLED off');
+      return;
+    }
     const tenantDbName = String(getActiveTenantDbName?.() || '').trim();
     const sourceId = String(candidate?.id || candidate?._id || '').trim();
-    if (!tenantDbName || !sourceId) return;
+    if (!tenantDbName || !sourceId) {
+      console.warn('[tcd] write-through skipped: tenant or sourceId missing', {
+        tenantDbName,
+        sourceId,
+      });
+      return;
+    }
     try {
       if (remove || candidate?.isDeleted) {
         await tcdRepository.deleteByDedupeKey(

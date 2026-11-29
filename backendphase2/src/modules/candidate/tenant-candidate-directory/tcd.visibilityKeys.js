@@ -1,6 +1,7 @@
 /** Pure visibilityKeys stamp — no Prisma. Safe for tests and mapper. */
 
 export const TCD_VIS_ALL = 'all';
+export const TCD_VIS_CRM = 'crm';
 export const TCD_VIS_MINE_PREFIX = 'mine:';
 export const TCD_VIS_ORG_PREFIX = 'org:';
 export const TCD_VIS_JOB_PREFIX = 'job:';
@@ -58,6 +59,9 @@ export function buildTcdVisibilityKeys(doc, extra = {}) {
   });
   const orgKey = orgKeyFor(orgUnitId);
   if (orgKey) keys.add(orgKey);
-  collectJobIds(doc, extra).forEach((id) => keys.add(jobKeyFor(id)));
+  const jobIds = collectJobIds(doc, extra);
+  jobIds.forEach((id) => keys.add(jobKeyFor(id)));
+  const source = str(doc?.source || extra.source).toLowerCase();
+  if (source !== 'phase1' || jobIds.length) keys.add(TCD_VIS_CRM);
   return [...keys].filter(Boolean);
 }

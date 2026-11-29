@@ -58,6 +58,7 @@ test('toTcdUpsert writes tenant-scoped dedupeKey and searchKeys', () => {
   assert.ok(doc.visibilityKeys.includes('user1'));
   assert.ok(doc.visibilityKeys.includes(mineKeyFor('user1')));
   assert.ok(doc.visibilityKeys.includes(jobKeyFor('job1')));
+  assert.ok(doc.visibilityKeys.includes('crm'));
   const row = tcdDocToCandidateRow(doc);
   assert.equal(row.id, '507f1f77bcf86cd799439011');
   assert.equal(row.tenantDbName, 'inf01');
@@ -78,5 +79,6 @@ test('buildTcdVisibilityKeys stamps all, mine:assignee, org, jobLink', () => {
   assert.ok(keys.includes('u3'));
   assert.ok(keys.includes('org:org9'));
   assert.ok(keys.includes('job:j1'));
+  assert.ok(keys.includes('crm'));
   assert.equal(keys.includes('mine'), false);
 });

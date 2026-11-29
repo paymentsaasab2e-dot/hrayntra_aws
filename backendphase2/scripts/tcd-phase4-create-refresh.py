@@ -36,6 +36,8 @@ def call(method, path, token=None, body=None):
 st, body, _ = call('POST', '/auth/login', body={'loginId': USER, 'password': PASS, 'forceSessionTakeover': True})
 data = body.get('data') or {}
 token = data.get('accessToken') or data.get('token')
+user = data.get('user') if isinstance(data.get('user'), dict) else {}
+user_id = str(user.get('id') or data.get('id') or '')
 if not token:
     raise SystemExit(json.dumps({'login': st, 'body_keys': list(body.keys())}))
 
@@ -45,6 +47,7 @@ payload = {
     'email': MARKER_EMAIL,
     'experience': '1',
     'source': 'Manual',
+    'assignedToId': user_id,
 }
 st, created, cms = call('POST', '/candidates', token=token, body=payload)
 if st >= 400:
@@ -59,7 +62,7 @@ t0 = time.perf_counter()
 appear = False
 WINDOW_MS = int(os.environ.get('TCD_WINDOW_MS', '10000'))
 while (time.perf_counter() - t0) * 1000 <= WINDOW_MS:
-    st2, listed, _ = call('GET', '/candidates?page=1&limit=25', token=token)
+    st2, listed, _ = call('GET', '/candidates?page=1&limit=25&mine=true', token=token)
     blob = json.dumps(listed)
     if 'Phase4Test' in blob or (new_id and new_id in blob):
         appear = True
