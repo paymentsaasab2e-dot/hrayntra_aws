@@ -154,7 +154,7 @@ function toTcdUpsert(doc, origin, extra = {}) {
     ...(Array.isArray(doc.participantIds) ? doc.participantIds.map(str) : []),
     orgUnitId ? `org:${orgUnitId}` : null,
     ...jobIds.map((id) => `job:${id}`),
-    str(doc.source).toLowerCase() !== 'phase1' || jobIds.length ? 'crm' : null,
+    origin === 'common' ? 'common' : 'crm',
   ].filter(Boolean))];
   const out = {
     dedupeKey: `${origin}:${tenantDbName}:${sourceId}`,
@@ -172,7 +172,11 @@ function toTcdUpsert(doc, origin, extra = {}) {
     location: str(doc.location || doc.city),
     status: str(doc.status || doc.recruiterStatus) || 'NEW',
     source: str(doc.source) || origin,
-    stage: str(extra.stage || doc.stage),
+    stage: (() => {
+      const raw = str(extra.stage || doc.stage);
+      if (!raw) return str(doc.status || doc.recruiterStatus);
+      return raw.toLowerCase() === 'new' ? 'NEW' : raw;
+    })(),
     assignedToId,
     createdById,
     jobIds,

@@ -12,7 +12,7 @@ function str(value) {
   return String(value || '').trim();
 }
 
-function visKeys(doc, extraJobs = []) {
+function visKeys(doc, extraJobs = [], origin = 'tenant') {
   const assignedToId = str(doc.assignedToId) || null;
   const createdById = str(doc.createdById) || null;
   const orgUnitId = str(doc.orgUnitId) || null;
@@ -38,7 +38,7 @@ function visKeys(doc, extraJobs = []) {
           ...(Array.isArray(doc.participantIds) ? doc.participantIds.map(str) : []),
           orgUnitId ? `org:${orgUnitId}` : null,
           ...jobIds.map((id) => `job:${id}`),
-          str(doc.source).toLowerCase() !== 'phase1' || jobIds.length ? 'crm' : null,
+          str(origin).toLowerCase() === 'common' ? 'common' : 'crm',
         ].filter(Boolean),
       ),
     ],

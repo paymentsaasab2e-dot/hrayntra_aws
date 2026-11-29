@@ -39,6 +39,14 @@ function searchKeysOf({ name, email, phone, emailNormalized }) {
   return [...keys];
 }
 
+/** Legacy listFilters.stage=NEW matches stored "New". Persist the filter spelling. */
+export function normalizeTcdStage(stage, status) {
+  const raw = str(stage);
+  if (!raw) return str(status) || '';
+  if (raw.toLowerCase() === 'new') return 'NEW';
+  return raw;
+}
+
 /**
  * Build the TCD upsert document from a source-of-record row.
  * Nothing is written back to the source system of record.
@@ -79,7 +87,7 @@ export function toTcdUpsert(doc, origin, extra = {}) {
     location: str(doc.location || doc.city),
     status: str(doc.status || doc.recruiterStatus) || 'NEW',
     source: str(doc.source) || origin,
-    stage: str(doc.stage || extra.stage),
+    stage: normalizeTcdStage(doc.stage || extra.stage, doc.status || doc.recruiterStatus),
     assignedToId: str(doc.assignedToId) || null,
     createdById: str(doc.createdById) || null,
     jobIds: collectJobIds(doc, extra),
@@ -94,7 +102,7 @@ export function toTcdUpsert(doc, origin, extra = {}) {
       null,
     isDeleted,
     visibility: isDeleted ? 0 : 1,
-    visibilityKeys: buildTcdVisibilityKeys(doc, extra),
+    visibilityKeys: buildTcdVisibilityKeys(doc, { ...extra, origin }),
     sortAt,
     updatedAt,
     createdAt,

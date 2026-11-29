@@ -6,6 +6,43 @@ import { tcdRepository } from './tcd.repository.js';
 import { requesterVisibilityKeys } from './tcd.visibility.js';
 import { tcdSearchMongoFilter } from './tcd.search.js';
 
+function str(value) {
+  return String(value || '').trim();
+}
+
+function escapeRegex(value) {
+  return str(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function tcdPersonKey(doc) {
+  return str(doc?.personId || doc?.sourceId);
+}
+
+/** Prefer origin=tenant when the same person appears as a common-pool extra. */
+function dedupeTcdDocsPreferTenant(docs) {
+  const order = [];
+  const seen = new Map();
+  for (const doc of docs) {
+    const key = tcdPersonKey(doc);
+    if (!key) {
+      order.push(doc);
+      continue;
+    }
+    const prev = seen.get(key);
+    if (!prev) {
+      seen.set(key, doc);
+      order.push(doc);
+      continue;
+    }
+    if (str(prev.origin) !== 'tenant' && str(doc.origin) === 'tenant') {
+      const idx = order.indexOf(prev);
+      if (idx >= 0) order[idx] = doc;
+      seen.set(key, doc);
+    }
+  }
+  return order;
+}
+
 /**
  * List candidates from TCD only. Active when TCD_ENABLED=1 —
  * while the flag is 0 nothing calls this and legacy getAll serves /candidate.
@@ -35,13 +72,11 @@ export const tcdListService = {
     } else {
       extra.visibilityKeys = { $in: visKeys };
     }
-    const includeCommonPool =
-      req.query?.includeCommonPool === 'true' ||
-      req.query?.includeCommonPool === '1' ||
-      req.query?.includeCommonPool === true;
-    if (!includeCommonPool) extra.origin = 'tenant';
+    // All matches live getAll common=1 (tenant crm + Phase 1 extras). Mine stays tenant-only.
+    const includeCommonPool = !mine;
+    if (mine) extra.origin = 'tenant';
     if (assignedToId) extra.assignedToId = assignedToId;
-    if (stage) extra.stage = stage;
+    if (stage) extra.stage = { $regex: `^${escapeRegex(stage)}$`, $options: 'i' };
     if (jobId) extra.jobIds = jobId;
     const searchFilter = search ? tcdSearchMongoFilter(search) : null;
     if (searchFilter) {
@@ -49,17 +84,21 @@ export const tcdListService = {
     }
 
     const cursor = decodeTcdCursor(req.query?.cursor);
+    const fetchLimit = includeCommonPool ? (limit + 1) * 2 : limit + 1;
     const docs = await tcdRepository.list({
       tenantDbName,
       filter: extra,
       cursor,
-      limit: limit + 1,
+      limit: fetchLimit,
     });
-    const hasMore = docs.length > limit;
-    const pageDocs = docs.slice(0, limit);
+    const uniqueDocs = includeCommonPool ? dedupeTcdDocsPreferTenant(docs) : docs;
+    const hasMore = uniqueDocs.length > limit;
+    const pageDocs = uniqueDocs.slice(0, limit);
     const total = cursor
       ? page * limit + pageDocs.length + (hasMore ? 1 : 0)
-      : await tcdRepository.count({ tenantDbName, filter: extra });
+      : includeCommonPool
+        ? await tcdRepository.countDistinctPeople({ tenantDbName, filter: extra })
+        : await tcdRepository.count({ tenantDbName, filter: extra });
 
     const data = pageDocs.map(tcdDocToCandidateRow);
     const payload = formatPaginationResponse(data, page, limit, total);

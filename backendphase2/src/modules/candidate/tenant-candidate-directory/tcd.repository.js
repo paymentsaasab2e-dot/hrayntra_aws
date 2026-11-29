@@ -79,6 +79,25 @@ export const tcdRepository = {
     return collection.countDocuments(where);
   },
 
+  /** Unique people after tenant+common merge (personId, else sourceId). */
+  async countDistinctPeople({ tenantDbName, filter = {} }) {
+    const tenant = requireTenant(tenantDbName);
+    const collection = await getCollection();
+    const { $and: extraAnd, $or: extraOr, ...rest } = filter;
+    const where = { visibility: 1, ...rest, tenantDbName: tenant };
+    const andParts = Array.isArray(extraAnd) ? [...extraAnd] : [];
+    if (extraOr) andParts.push({ $or: extraOr });
+    if (andParts.length) where.$and = andParts;
+    const rows = await collection
+      .aggregate([
+        { $match: where },
+        { $group: { _id: { $ifNull: ['$personId', '$sourceId'] } } },
+        { $count: 'n' },
+      ])
+      .toArray();
+    return rows[0]?.n || 0;
+  },
+
   async upsertByDedupeKey(tcdDoc) {
     requireTenant(tcdDoc?.tenantDbName);
     if (!tcdDoc?.dedupeKey) {

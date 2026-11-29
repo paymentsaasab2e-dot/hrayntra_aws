@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TCD_COLLECTION, TCD_INDEX_SPECS } from './tcd.types.js';
-import { toTcdUpsert, tcdDocToCandidateRow } from './tcd.mapper.js';
+import { toTcdUpsert, tcdDocToCandidateRow, normalizeTcdStage } from './tcd.mapper.js';
 import { buildTcdVisibilityKeys, mineKeyFor, jobKeyFor } from './tcd.visibilityKeys.js';
 import { classifyTcdSearch, tcdSearchMongoFilter } from './tcd.search.js';
 import { env } from '../../../config/env.js';
@@ -84,12 +84,31 @@ test('buildTcdVisibilityKeys stamps all, mine:assignee, org, jobLink', () => {
   assert.equal(keys.includes('mine'), false);
 });
 
-test('single-token search is general — does not match name searchKeys', () => {
+test('single-token search is general but still matches searchKeys (legacy test → Test Candidate)', () => {
   assert.equal(classifyTcdSearch('test').kind, 'general');
   const filter = tcdSearchMongoFilter('test');
   assert.equal(filter.searchKeys, undefined);
   assert.ok(Array.isArray(filter.$or));
+  assert.ok(filter.$or.some((clause) => clause.searchKeys === 'test'));
   assert.ok(filter.$or.some((clause) => clause.title));
+});
+
+test('tenant origin always stamps crm, including unlinked phase1', () => {
+  const keys = buildTcdVisibilityKeys({ source: 'phase1' }, { origin: 'tenant' });
+  assert.ok(keys.includes('crm'));
+  assert.equal(keys.includes('common'), false);
+});
+
+test('common origin stamps common, not crm', () => {
+  const keys = buildTcdVisibilityKeys({ source: 'phase1' }, { origin: 'common' });
+  assert.ok(keys.includes('common'));
+  assert.equal(keys.includes('crm'), false);
+});
+
+test('normalizeTcdStage maps New to NEW for stage=NEW filters', () => {
+  assert.equal(normalizeTcdStage('New'), 'NEW');
+  assert.equal(normalizeTcdStage('NEW'), 'NEW');
+  assert.equal(normalizeTcdStage('Applied'), 'Applied');
 });
 
 test('two-token name search uses searchKeys after visibility', () => {

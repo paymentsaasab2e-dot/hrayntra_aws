@@ -1,7 +1,8 @@
 /**
- * TCD search must match legacy classifyCandidateSearch:
+ * TCD search must match live legacy classifyCandidateSearch:
  * - 2–3 letter tokens → name (searchKeys)
- * - single token like "test" → general (title/source/status), NOT name tokens
+ * - single token like "test" → general (title/source/status) PLUS searchKeys
+ *   so "test" still hits Test Candidate (live tes01 search 1=1)
  * VisibilityKeys are applied by the list service before this filter.
  */
 
@@ -45,6 +46,8 @@ export function tcdSearchMongoFilter(search) {
   const rx = escapeRegex(classified.normalized);
   return {
     $or: [
+      { searchKeys: classified.normalized },
+      { name: { $regex: rx, $options: 'i' } },
       { title: { $regex: rx, $options: 'i' } },
       { source: { $regex: rx, $options: 'i' } },
       { status: { $regex: `^${rx}$`, $options: 'i' } },

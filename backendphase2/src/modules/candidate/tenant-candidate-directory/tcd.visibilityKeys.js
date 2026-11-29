@@ -2,6 +2,7 @@
 
 export const TCD_VIS_ALL = 'all';
 export const TCD_VIS_CRM = 'crm';
+export const TCD_VIS_COMMON = 'common';
 export const TCD_VIS_MINE_PREFIX = 'mine:';
 export const TCD_VIS_ORG_PREFIX = 'org:';
 export const TCD_VIS_JOB_PREFIX = 'job:';
@@ -61,7 +62,8 @@ export function buildTcdVisibilityKeys(doc, extra = {}) {
   if (orgKey) keys.add(orgKey);
   const jobIds = collectJobIds(doc, extra);
   jobIds.forEach((id) => keys.add(jobKeyFor(id)));
-  const source = str(doc?.source || extra.source).toLowerCase();
-  if (source !== 'phase1' || jobIds.length) keys.add(TCD_VIS_CRM);
+  const origin = str(extra.origin || extra.tcdOrigin || doc?.origin).toLowerCase();
+  if (origin === 'common') keys.add(TCD_VIS_COMMON);
+  else keys.add(TCD_VIS_CRM);
   return [...keys].filter(Boolean);
 }
