@@ -20,10 +20,10 @@ import {
 } from '@/lib/candidateEducation';
 import {
   collectCandidateWorkEntries,
-  computeTotalExperienceYears,
   formatExperienceYearsLabel,
   formatWorkEntryHeadline,
   formatWorkEntryMeta,
+  resolveCandidateExperienceYears,
 } from '@/lib/candidateExperience';
 import { CandidateWorkExperienceEntryView } from './CandidateWorkExperienceEntryView';
 import { getPhase1ProfileSnapshot, resolvePhase1PersonalInfo } from '@/lib/phase1ProfileSnapshot';
@@ -308,10 +308,7 @@ function buildOverviewModel(candidate: CandidateProfileDrawerData) {
     display(personal.candidateScore) ||
     (candidate.aiScore?.overall != null ? String(candidate.aiScore.overall) : '');
 
-  const computedExperienceYears = computeTotalExperienceYears(
-    workEntries,
-    candidate.experience ?? null,
-  );
+  const computedExperienceYears = resolveCandidateExperienceYears(candidate);
 
   const langProf = Array.isArray(summaryPipe.languageProficiency)
     ? (summaryPipe.languageProficiency as Array<{ language?: string; proficiency?: string }>)

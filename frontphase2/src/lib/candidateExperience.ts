@@ -562,11 +562,30 @@ export function computeYearsFromDurationClaims(list: CvWorkEntryLike[]): number 
   return sanitizeExperienceYears(durationSum) ?? (durationSum > 0 && durationSum < 1 ? 0.1 : null);
 }
 
-/** Total years for list/drawer — prefers CV duration lines when dates understate tenure. */
+/**
+ * Total years for list/drawer/Overview.
+ * Prefer the stored CRM value (recruiter-edited experience / experienceYears) when present —
+ * otherwise a successful "Total Years of experience" save is immediately replaced by CV
+ * work-history math on refresh, and Overview / Edit keep showing the old number.
+ * CV duration / calendar math is only used when no stored total exists.
+ */
 export function resolveCandidateExperienceYears(
   candidate: CandidateExperienceSource | BackendCandidate,
 ): number | null {
   const enriched = enrichBackendCandidateFromPhase1Snapshot(candidate as BackendCandidate);
+  const apiYears =
+    enriched.experience ??
+    (enriched as BackendCandidate & { experienceYears?: number | null }).experienceYears ??
+    null;
+  const apiNum = sanitizeExperienceYears(
+    apiYears != null && Number.isFinite(Number(apiYears)) ? Number(apiYears) : null,
+  );
+  // Allow an explicit 0 from the CRM (sanitize drops <=0) to still win over CV math.
+  if (apiYears != null && Number.isFinite(Number(apiYears)) && Number(apiYears) === 0) {
+    return 0;
+  }
+  if (apiNum != null) return apiNum;
+
   const extra =
     enriched.extraData && typeof enriched.extraData === 'object' && !Array.isArray(enriched.extraData)
       ? (enriched.extraData as Record<string, unknown>)
@@ -576,19 +595,8 @@ export function resolveCandidateExperienceYears(
     cvNotes: (candidate as CandidateExperienceSource).cvNotes,
     cvSummary: (candidate as CandidateExperienceSource).cvSummary,
   });
-  const apiYears =
-    enriched.experience ??
-    (enriched as BackendCandidate & { experienceYears?: number | null }).experienceYears ??
-    null;
-  const apiNum = sanitizeExperienceYears(
-    apiYears != null && Number.isFinite(Number(apiYears)) ? Number(apiYears) : null,
-  );
-  const fallback = parseGlobalExperienceFromExtra(extra, narrative) ?? apiNum;
-  const computed = sanitizeExperienceYears(computeTotalExperienceYears(entries, fallback));
-  if (computed != null && computed < 1 && apiNum != null && apiNum >= 1) {
-    return apiNum;
-  }
-  return computed;
+  const fallback = parseGlobalExperienceFromExtra(extra, narrative);
+  return sanitizeExperienceYears(computeTotalExperienceYears(entries, fallback));
 }
 
 /** Calendar merge + CV duration claims + fallback total from parsed resume. */
