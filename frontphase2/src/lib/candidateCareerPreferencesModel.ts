@@ -6,9 +6,8 @@ import {
   normalizeCareerWorkModeLabel,
 } from './normalizeCareerPreferencesRecord';
 import {
-  computeTotalExperienceYears,
   formatExperienceYearsLabel,
-  collectCandidateWorkEntries,
+  resolveCandidateExperienceYears,
 } from './candidateExperience';
 
 export { normalizeCareerSalaryTypeLabel, normalizeCareerWorkModeLabel };
@@ -283,8 +282,7 @@ export function buildCareerPreferencesViewModel(
   careerPrefsOverride?: Record<string, unknown> | null,
 ): CareerPreferencesViewModel {
   const careerPrefs = mergeCareerPreferencesRecord(candidate, careerPrefsOverride);
-  const workEntries = collectCandidateWorkEntries(candidate);
-  const computedExperienceYears = computeTotalExperienceYears(workEntries, candidate.experience ?? null);
+  const computedExperienceYears = resolveCandidateExperienceYears(candidate);
   const availabilityRaw = parseAvailabilityFields(
     careerPrefs.availabilityToStart || candidate.cvAvailability || candidate.availability,
   );

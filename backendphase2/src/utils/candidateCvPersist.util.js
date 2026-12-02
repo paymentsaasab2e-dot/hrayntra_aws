@@ -70,14 +70,28 @@ function cvPersistPayloadChanged(existingRow, data, mergedExtra) {
 }
 
 /** Profile + CV fields written to tenant DB (never overwrites workflow fields on update). */
-export function buildCandidateCvPersistPayload(candidate) {
+export function buildCandidateCvPersistPayload(candidate, { existingExperience } = {}) {
   if (!candidate?.id) return null;
 
-  const experienceYears = resolveCandidateListExperienceYears(candidate);
+  // Never let CV hydrate clobber a recruiter-saved total. Prefer the DB row's value when set,
+  // then the in-memory candidate fields, and only then CV-derived years.
+  const existingStored =
+    existingExperience?.experience ?? existingExperience?.experienceYears ?? null;
+  const candidateStored = candidate.experience ?? candidate.experienceYears ?? null;
+  const keepStored =
+    (existingStored != null && Number.isFinite(Number(existingStored)) && Number(existingStored) >= 0
+      ? Number(existingStored)
+      : null) ??
+    (candidateStored != null && Number.isFinite(Number(candidateStored)) && Number(candidateStored) >= 0
+      ? Number(candidateStored)
+      : null);
+
+  const experienceYears =
+    keepStored != null ? keepStored : resolveCandidateListExperienceYears(candidate);
   const experience =
     experienceYears != null
       ? Math.max(0, Math.round(experienceYears))
-      : candidate.experience ?? candidate.experienceYears ?? null;
+      : null;
 
   const extraData =
     candidate.extraData && typeof candidate.extraData === 'object' && !Array.isArray(candidate.extraData)
@@ -131,9 +145,6 @@ export async function persistCandidateCvProfileToTenant(candidate) {
   const id = String(candidate?.id || '').trim();
   if (!id) return null;
 
-  const data = buildCandidateCvPersistPayload(candidate);
-  if (!data) return null;
-
   const existing = await prisma.candidate.findUnique({
     where: { id },
     select: { id: true, isDeleted: true, stage: true, assignedJobs: true, source: true },
@@ -162,6 +173,13 @@ export async function persistCandidateCvProfileToTenant(candidate) {
         availability: true,
       },
     });
+    const data = buildCandidateCvPersistPayload(candidate, {
+      existingExperience: {
+        experience: existingRow?.experience,
+        experienceYears: existingRow?.experienceYears,
+      },
+    });
+    if (!data) return null;
     const existingExtra =
       existingRow?.extraData && typeof existingRow.extraData === 'object' && !Array.isArray(existingRow.extraData)
         ? existingRow.extraData
@@ -193,6 +211,9 @@ export async function persistCandidateCvProfileToTenant(candidate) {
       },
     });
   }
+
+  const data = buildCandidateCvPersistPayload(candidate);
+  if (!data) return null;
 
   const phase1 = String(candidate.source || '').trim().toLowerCase() === 'phase1';
   return prisma.candidate.create({

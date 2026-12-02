@@ -395,22 +395,36 @@ function computeTotalExperienceYears(entries, fallbackYears) {
   return null;
 }
 
+/**
+ * Prefer the stored CRM value (recruiter-edited experience / experienceYears) when present.
+ * CV work-history math is only a fallback for rows that never had a total saved — otherwise a
+ * successful "Total Years of experience" save is immediately overwritten on the next getById /
+ * CV hydrate and Overview / Edit keep showing the old number.
+ */
+function sanitizeStoredExperienceYears(value) {
+  if (value == null || !Number.isFinite(Number(value))) return null;
+  const n = Number(value);
+  if (n < 0) return null;
+  const roundedInt = Math.round(n);
+  if (roundedInt >= 1900 && roundedInt <= 2100) return null;
+  if (n > 50) return null;
+  return Math.round(n * 10) / 10;
+}
+
 export function resolveCandidateListExperienceYears(candidate) {
+  const stored = sanitizeStoredExperienceYears(
+    candidate?.experience ?? candidate?.experienceYears ?? null,
+  );
+  if (stored != null) return stored;
+
   const entries = collectWorkEntries(candidate);
   const extra =
     candidate?.extraData && typeof candidate.extraData === 'object' && !Array.isArray(candidate.extraData)
       ? candidate.extraData
       : null;
   const narrative = getCvNarrativeText(extra, candidate);
-  const apiYears = candidate?.experience ?? candidate?.experienceYears ?? null;
-  const fallback =
-    parseGlobalExperienceFromExtra(extra, narrative) ??
-    (apiYears != null && Number.isFinite(Number(apiYears)) ? Number(apiYears) : null);
+  const fallback = parseGlobalExperienceFromExtra(extra, narrative);
   const computed = computeTotalExperienceYears(entries, fallback);
-  const apiNum = apiYears != null && Number.isFinite(Number(apiYears)) ? Number(apiYears) : null;
-  if (computed != null && computed < 1 && apiNum != null && apiNum >= 1) {
-    return apiNum;
-  }
   if (computed != null) return computed;
   if (entries.length > 0) return 0.1;
   return null;
