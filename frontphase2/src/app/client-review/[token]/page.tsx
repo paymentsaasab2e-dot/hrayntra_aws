@@ -101,7 +101,7 @@ export default function ClientReviewPage() {
         const response = await fetch(`${apiBase}/interviews/public/review/${encodeURIComponent(token)}`);
         const payload = await readApiJson<any>(response);
         if (!response.ok || !payload?.success) {
-          throw new Error(payload?.message || 'Invalid or expired review link');
+          throw new Error(payload?.message || 'Invalid review link');
         }
         if (cancelled) return;
         const data: ClientReviewData = payload.data || payload;
