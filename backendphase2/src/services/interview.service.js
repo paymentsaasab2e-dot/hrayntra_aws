@@ -1239,6 +1239,8 @@ export const createClientReviewToken = ({
     : undefined;
   const normalizedResumeFileId = String(resumeFileId || '').trim() || undefined;
 
+  // No expiresIn: submit-to-client / client-review links must stay valid indefinitely.
+  // (Previously 14d — short codes like /client-review/inf01-xxxxx then failed JWT verify.)
   return jwt.sign(
     {
       interviewId,
@@ -1255,13 +1257,14 @@ export const createClientReviewToken = ({
       type: 'INTERVIEW_CLIENT_REVIEW',
     },
     env.JWT_SECRET,
-    { expiresIn: '14d' }
   );
 };
 
 const verifyClientReviewToken = (token) => {
   try {
-    const decoded = jwt.verify(token, env.JWT_SECRET);
+    // ignoreExpiration: existing short links still embed a JWT that was minted with the old
+    // 14-day window; accept those so already-shared URLs keep working after this change.
+    const decoded = jwt.verify(token, env.JWT_SECRET, { ignoreExpiration: true });
     if (!decoded || decoded.type !== 'INTERVIEW_CLIENT_REVIEW') return null;
     return decoded;
   } catch {
@@ -1374,13 +1377,50 @@ export async function resolveClientReviewAccess(rawToken) {
   try {
     const link = await findClientReviewLinkByCode(code);
     if (!link?.token) return null;
+    // Short-link store never sets expiresAt; keep this guard for any future TTL.
     if (link.expiresAt && new Date(link.expiresAt) < new Date()) return null;
     const decoded = verifyClientReviewToken(link.token);
     if (!decoded) return null;
     if (link.tenantDbName && !decoded.tenantDbName) {
       decoded.tenantDbName = link.tenantDbName;
     }
-    return { decoded, jwt: link.token, publicToken: link.code };
+
+    // Quietly re-mint a never-expiring JWT under the same short code when the stored one still
+    // carries the old 14-day exp claim (signature is already verified above).
+    let jwtOut = link.token;
+    try {
+      const claims = jwt.decode(link.token);
+      if (claims && typeof claims === 'object' && claims.exp != null && link.candidateId) {
+        const tenant = String(link.tenantDbName || decoded.tenantDbName || '').trim();
+        const remint = async () => {
+          const refreshed = createClientReviewToken({
+            interviewId: decoded.interviewId || null,
+            matchId: decoded.matchId || link.matchId || null,
+            candidateId: decoded.candidateId || link.candidateId,
+            jobId: decoded.jobId || null,
+            clientId: decoded.clientId || null,
+            submissionType: decoded.submissionType || 'GENERAL',
+            cvShareMode: decoded.cvShareMode || null,
+            resumeFileId: decoded.resumeFileId || null,
+            batchMatchIds: Array.isArray(decoded.batchMatchIds) ? decoded.batchMatchIds : undefined,
+            trackerOptions: decoded.trackerOptions || null,
+          });
+          await persistClientReviewShareOnCandidate({
+            code: link.code,
+            token: refreshed,
+            candidateId: link.candidateId,
+            matchId: link.matchId || decoded.matchId || null,
+            interviewId: link.interviewId || decoded.interviewId || null,
+          });
+          return refreshed;
+        };
+        jwtOut = tenant ? await runWithTenantContext(tenant, remint) : await remint();
+      }
+    } catch (refreshErr) {
+      console.warn('[client-review] token refresh skipped:', refreshErr?.message || refreshErr);
+    }
+
+    return { decoded, jwt: jwtOut, publicToken: link.code };
   } catch (err) {
     console.warn('[client-review] short link lookup failed:', err?.message || err);
     return null;
