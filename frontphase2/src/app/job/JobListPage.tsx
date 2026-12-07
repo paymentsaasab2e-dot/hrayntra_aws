@@ -139,6 +139,7 @@ import {
   mapCandidateProfile,
 } from '../../lib/mapCandidateProfile';
 import { candidateTableRowToProfileStub } from '../../lib/candidateTableToProfileStub';
+import { DRAWER_QUERY, patchDrawerQuery } from '../../lib/drawerUrlState';
 import {
   pickCandidateOwnerLabel,
   resolveCandidateExperienceYears,
@@ -950,6 +951,7 @@ export function JobListPage() {
     selectedJob,
     setSelectedJob,
     pendingDeepLinkJobIdRef,
+    pendingNestedCandidateIdRef,
     currentPage,
     setCurrentPage,
     pageSize,
@@ -1448,10 +1450,32 @@ export function JobListPage() {
           setScheduleInterviewOpen(false);
           setSchedulePrefill(null);
           setPendingStageAfterInterview(null);
-          if (searchParams.get('jobId')) {
-            const sp = new URLSearchParams(searchParams.toString());
-            sp.delete('jobId');
-            pendingDeepLinkJobIdRef.current = null;
+          setCandidateProfileDrawerOpen(false);
+          setSelectedCandidateProfile(null);
+          setCandidateDrawerMode('view');
+          setCandidateEditOpenToken(null);
+          pendingDeepLinkJobIdRef.current = null;
+          pendingNestedCandidateIdRef.current = null;
+          patchDrawerQuery({
+            [DRAWER_QUERY.jobId]: null,
+            [DRAWER_QUERY.jobTab]: null,
+            [DRAWER_QUERY.candidateId]: null,
+            [DRAWER_QUERY.candidateTab]: null,
+          });
+          const sp = new URLSearchParams(searchParams.toString());
+          let changed = false;
+          for (const key of [
+            DRAWER_QUERY.jobId,
+            DRAWER_QUERY.jobTab,
+            DRAWER_QUERY.candidateId,
+            DRAWER_QUERY.candidateTab,
+          ]) {
+            if (sp.has(key)) {
+              sp.delete(key);
+              changed = true;
+            }
+          }
+          if (changed) {
             const qs = sp.toString();
             router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
           }
@@ -1559,6 +1583,18 @@ export function JobListPage() {
           setSelectedCandidateProfile(null);
           setCandidateDrawerMode('view');
           setCandidateEditOpenToken(null);
+          pendingNestedCandidateIdRef.current = null;
+          patchDrawerQuery({
+            [DRAWER_QUERY.candidateId]: null,
+            [DRAWER_QUERY.candidateTab]: null,
+          });
+          if (searchParams.get(DRAWER_QUERY.candidateId) || searchParams.get(DRAWER_QUERY.candidateTab)) {
+            const sp = new URLSearchParams(searchParams.toString());
+            sp.delete(DRAWER_QUERY.candidateId);
+            sp.delete(DRAWER_QUERY.candidateTab);
+            const qs = sp.toString();
+            router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+          }
         }}
         onRejectCandidate={
           canUpdateCandidate

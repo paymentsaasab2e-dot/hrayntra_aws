@@ -2129,7 +2129,9 @@ export function useJobList() {
       pendingNestedCandidateIdRef.current = null;
       return;
     }
-    const candidateId = searchParams.get('candidateId') || readDrawerQuery(DRAWER_QUERY.candidateId);
+    // Live window URL only — patchDrawerQuery uses replaceState, so Next
+    // searchParams can lag and reopen a closed candidate from a stale id.
+    const candidateId = readDrawerQuery(DRAWER_QUERY.candidateId);
     if (!candidateId || pendingNestedCandidateIdRef.current === candidateId) return;
     if (selectedCandidateProfile?.id === candidateId && candidateProfileDrawerOpen) {
       pendingNestedCandidateIdRef.current = candidateId;
@@ -2733,6 +2735,7 @@ export function useJobList() {
     selectedJob,
     setSelectedJob,
     pendingDeepLinkJobIdRef,
+    pendingNestedCandidateIdRef,
     currentPage,
     setCurrentPage,
     pageSize,

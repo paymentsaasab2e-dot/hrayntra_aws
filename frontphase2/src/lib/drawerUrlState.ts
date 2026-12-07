@@ -149,11 +149,16 @@ export function useBindDrawerQuery(active: boolean, updates: Record<string, stri
   const updatesRef = useRef(updates);
   updatesRef.current = updates;
   const wasActiveRef = useRef(false);
+  // Remember keys written while active. On close, updates often become
+  // `{ id: null }` in the same render, and skipping nulls left sticky params.
+  const boundKeysRef = useRef<string[]>([]);
 
   useEffect(() => {
     if (active) {
-      patchDrawerQuery(JSON.parse(payload) as Record<string, string | null | undefined>);
+      const parsed = JSON.parse(payload) as Record<string, string | null | undefined>;
+      patchDrawerQuery(parsed);
       wasActiveRef.current = true;
+      boundKeysRef.current = Object.keys(parsed);
       return;
     }
     // Only strip on an in-place close. Unmount/refresh/Strict Mode must keep
@@ -161,13 +166,16 @@ export function useBindDrawerQuery(active: boolean, updates: Record<string, stri
     if (!wasActiveRef.current) return;
     wasActiveRef.current = false;
     if (pageIsUnloading) return;
-    const parsed = updatesRef.current;
     const clear: Record<string, null> = {};
-    for (const [key, value] of Object.entries(parsed)) {
+    for (const key of boundKeysRef.current) {
+      clear[key] = null;
+    }
+    for (const [key, value] of Object.entries(updatesRef.current)) {
       if (value != null && value !== '') {
         clear[key] = null;
       }
     }
+    boundKeysRef.current = [];
     patchDrawerQuery(clear);
   }, [active, payload]);
 }
