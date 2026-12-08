@@ -390,6 +390,12 @@ const COMMON_LIST_INDEX_TTL_MS = Math.min(
 const commonListIndexCache = new Map(); // key -> { at, rows }
 const commonListIndexInflight = new Map(); // key -> Promise<rows>
 
+/** Drop the common-pool short-lived caches (called by the org-aware list cache on invalidation). */
+export function clearCandidateCommonInternalCaches() {
+  commonListIndexCache.clear();
+  tenantJobIdSetCache.clear();
+}
+
 function roundCommonIndexTake(limit, envMax, searchActive) {
   // First paint must not pull a 500-row common-pool window. Page 2+ fetches its own K.
   const requested = Math.max(1, Number(limit) || 1);
@@ -525,8 +531,8 @@ export async function fetchCandidateCommonForCandidatesList(req, options = {}) {
   const limit = idFilter?.length
     ? Math.min(500, idFilter.length)
     : Math.min(
-        10000,
-        Math.max(1, Number(process.env.CANDIDATES_COMMON_POOL_MAX || 5000) || 5000),
+        200,
+        Math.max(1, Number(process.env.CANDIDATES_COMMON_POOL_MAX || 200) || 200),
       );
 
   const where = { isVerified: true };
@@ -684,7 +690,7 @@ export async function fetchCandidateCommonForTenant(req, jobId) {
   const rows = await commonPrisma.candidateCommon.findMany({
     where: { AND: andParts },
     orderBy: { syncedAt: 'desc' },
-    take: 5000,
+    take: 200,
   });
 
   return rows.map(mapCandidateCommonRowToCandidate).filter(Boolean);

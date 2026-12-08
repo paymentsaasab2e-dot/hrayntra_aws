@@ -9,6 +9,7 @@ import {
   publicApplyTenantMiddleware,
 } from './middleware/tenant-context.middleware.js';
 import { requestLoggerMiddleware, responseTimingMiddleware } from './middleware/request-logger.middleware.js';
+import { candidateCacheInvalidationMiddleware } from './middleware/candidateCacheInvalidation.middleware.js';
 import { securityHeaders } from './middleware/securityHeaders.middleware.js';
 import { createUploadsStatic } from './middleware/uploadsStatic.middleware.js';
 import {
@@ -25,6 +26,7 @@ import authRoutes from './modules/auth/auth.routes.js';
 import userRoutes from './modules/user/user.routes.js';
 import addCandidateRouter from './routes/addCandidate.routes.js';
 import candidateRoutes from './modules/candidate/candidate.routes.js';
+import candidatePerformanceRoutes from './modules/candidatePerformance/candidatePerformance.routes.js';
 import clientRoutes from './modules/client/client.routes.js';
 import contactRoutes from './modules/contact/contact.routes.js';
 import jobRoutes from './modules/job/job.routes.js';
@@ -88,6 +90,9 @@ import notificationRoutes from './modules/notification/notification.routes.js';
 import preScreenAssessmentRoutes from './modules/pre-screen-assessment/assessment.routes.js';
 import publicLandingRoutes from './modules/public/public.routes.js';
 import publicTenantJobsRoutes from './modules/public/tenant-jobs.routes.js';
+import jobPostingPlanRoutes from './modules/job-posting-plan/jobPostingPlan.routes.js';
+import razorpayWebhookRoutes from './modules/payment/razorpay.webhook.routes.js';
+import peoplecoreRoutes from './modules/peoplecore/peoplecore.routes.js';
 
 const app = express();
 
@@ -138,12 +143,16 @@ app.use(
 );
 const jsonBodyLimit = process.env.JSON_BODY_LIMIT || '15mb';
 app.use(securityHeaders);
+// Razorpay webhooks need the raw body for HMAC verification — mount BEFORE express.json.
+app.use('/api/v1/payments/razorpay', razorpayWebhookRoutes);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: jsonBodyLimit }));
 app.use(compression());
 app.use(responseTimingMiddleware);
 app.use(requestLoggerMiddleware);
 app.use(tenantContextMiddleware);
+// Invalidates the org candidate list cache after any successful candidate-affecting write.
+app.use(candidateCacheInvalidationMiddleware);
 app.use((req, res, next) => {
   if (req.method !== 'GET' || !req.path.startsWith('/api/')) return next();
   // Do not mark authenticated / tenant-scoped JSON as publicly cacheable (browser would show stale roles, permissions, etc.)
@@ -314,9 +323,11 @@ app.use('/api/v1', integrationRoutes);
 app.use('/api/v1/social', socialRoutes);
 app.use('/api/v1', addCandidateRouter);
 app.use('/api/v1/candidates', candidateRoutes);
+app.use('/api/v1/candidate-performance', candidatePerformanceRoutes);
 app.use('/api/v1/clients', clientRoutes);
 app.use('/api/v1/contacts', contactRoutes);
 app.use('/api/v1/jobs', jobRoutes);
+app.use('/api/v1/job-posting-plan', jobPostingPlanRoutes);
 app.use('/api/v1/files', filesRoutes);
 app.use('/api/v1/leads', leadRoutes);
 app.use('/api/v1/agreements', agreementRoutes);
@@ -359,6 +370,7 @@ app.use('/api/v1/ai', aiRoutes);
 app.use('/api/v1/brain', brainRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/org-units', orgRoutes);
+app.use('/api/v1', peoplecoreRoutes);
 // (portalSyncRoutes is mounted near the top — before any
 // router-level-auth `/api/v1` handlers — see comment above.)
 // Removing re-mounts from here as they are now at the top

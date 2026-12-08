@@ -52,10 +52,64 @@ export const hqController = {
     }
   },
 
+  async createCompanyProvisionPaymentLink(req, res) {
+    try {
+      const result = await hqService.createCompanyProvisionPaymentLink(req.params.id, req.user);
+      sendResponse(res, 200, 'Payment link ready', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async markCompanyProvisionPaid(req, res) {
+    try {
+      const result = await hqService.markCompanyProvisionPaid(req.params.id, req.body, req.user);
+      sendResponse(res, 200, 'Payment marked as paid', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
   async listTenants(req, res) {
     try {
       const result = await hqService.listTenants(req.user);
       sendResponse(res, 200, 'OK', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async listFreeJobTenants(req, res) {
+    try {
+      const result = await hqService.listFreeJobTenants(req.user);
+      sendResponse(res, 200, 'OK', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async setTenantJobPostingQuota(req, res) {
+    try {
+      const result = await hqService.setTenantJobPostingQuota(req.body, req.user);
+      sendResponse(res, 200, 'Job posting quota updated', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async listFreeJobPacks(req, res) {
+    try {
+      const result = await hqService.listFreeJobPacks(req.user);
+      sendResponse(res, 200, 'OK', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async saveFreeJobPacks(req, res) {
+    try {
+      const result = await hqService.saveFreeJobPacks(req.body, req.user);
+      sendResponse(res, 200, 'Free Jobs packs saved', result);
     } catch (error) {
       sendError(res, 400, error.message, error);
     }
@@ -83,6 +137,24 @@ export const hqController = {
     try {
       const result = await hqService.setTenantCoins(req.body, req.user);
       sendResponse(res, 200, 'Coins updated', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async createTenantCoinTopUpOrder(req, res) {
+    try {
+      const result = await hqService.createTenantCoinTopUpOrder(req.body, req.user);
+      sendResponse(res, 200, 'OK', result);
+    } catch (error) {
+      sendError(res, 400, error.message, error);
+    }
+  },
+
+  async confirmTenantCoinTopUp(req, res) {
+    try {
+      const result = await hqService.confirmTenantCoinTopUp(req.body, req.user);
+      sendResponse(res, 200, result.message || 'Coins topped up', result);
     } catch (error) {
       sendError(res, 400, error.message, error);
     }
@@ -648,7 +720,13 @@ export const hqController = {
 
   async listAllCandidates(req, res) {
     try {
-      const result = await hqService.listAllCandidates(req.user);
+      const { cursor, limit, origin, search } = req.query || {};
+      const result = await hqService.listAllCandidates(req.user, {
+        cursor,
+        limit,
+        origin,
+        search,
+      });
       sendResponse(res, 200, 'OK', result);
     } catch (error) {
       sendError(res, 400, error.message, error);

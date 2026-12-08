@@ -5,6 +5,7 @@ import {
   getCandidateCommonPrismaClient,
 } from '../../config/prisma.js';
 import { dedupeCandidatesByPerson } from '../../lib/dedupeCandidatesByPerson.js';
+import { parseIncludeCommonPoolQuery } from './candidateListQuery.js';
 import { ID_IN_CHUNK_SIZE, matchAppliedPoolMax, matchPortalPoolMax, matchTenantPoolMax } from '../../lib/queryBounds.js';
 import { linkPersonToTenant } from '../../lib/linkPerson.js';
 import { getCandidateDetailsById } from './candidate-details.service.js';
@@ -27,6 +28,7 @@ import {
   isSubmittedToClientStageLabel,
 } from '../stage/candidateStage.service.js';
 import { getPaginationParams, formatPaginationResponse } from '../../utils/pagination.js';
+import { tcdSyncService } from './tenant-candidate-directory/tcd.sync.service.js';
 import { escapePrismaRegex } from '../../utils/escapePrismaRegex.js';
 import { resolveCandidateListExperienceYears } from '../../utils/candidateExperienceYears.util.js';
 import {
@@ -678,12 +680,8 @@ function candidateHasListIdentity(candidate) {
   );
 }
 
-/** CRM list merges Phase 1 common pool by default; pass includeCommonPool=false to opt out. */
-function parseIncludeCommonPoolQuery(query = {}) {
-  const raw = query?.includeCommonPool;
-  if (raw === 'false' || raw === '0' || raw === false) return false;
-  return true;
-}
+/** Re-export so list callers share the opt-in discover rule. */
+export { parseIncludeCommonPoolQuery };
 
 /** Tenant HQ flag: Phase 1 (candidatecommon) on All candidates. Missing → allowed. */
 async function tenantAllowsPhase1CommonPool() {
@@ -5152,6 +5150,16 @@ function writeCandidateCountCache(key, total) {
 }
 
 /**
+ * Drop the service's own short-lived in-process caches (count cache 45s, tenant job-id
+ * cache 120s). Called by the org-aware list cache on invalidation so a fresh list never
+ * pairs with a stale total or stale job scope.
+ */
+export function clearCandidateServiceInternalCaches() {
+  CANDIDATE_COUNT_CACHE.clear();
+  TENANT_JOB_ID_CACHE.clear();
+}
+
+/**
  * Resolve bounded K for multi-source list merge.
  * Search keeps a small window; deep offset pages are capped (not full-table).
  */
@@ -5743,16 +5751,37 @@ export const candidateService = {
           Number(process.env.CANDIDATE_COMMON_QUERY_MS || commonBudgetDefault) || commonBudgetDefault,
         ),
       );
-      const withBudget = (promise, label, fallback, budgetMs = PORTAL_QUERY_BUDGET_MS) =>
-        Promise.race([
-          promise,
+      const withBudget = (promise, label, fallback, budgetMs = PORTAL_QUERY_BUDGET_MS) => {
+        let timer = null;
+        let finished = false;
+        // Settle tracking: the timeout must only count when it actually WON the race. Before this,
+        // the timer fired even after the query had finished in time and falsely marked every
+        // combined list as degraded (so it was never cached).
+        const guarded = Promise.resolve(promise).then(
+          (value) => {
+            finished = true;
+            clearTimeout(timer);
+            return value;
+          },
+          (error) => {
+            finished = true;
+            clearTimeout(timer);
+            throw error;
+          },
+        );
+        return Promise.race([
+          guarded,
           new Promise((resolve) => {
-            setTimeout(() => {
+            timer = setTimeout(() => {
+              if (finished) return;
               logCandidatePerf({ [label]: `timeout>${budgetMs}ms` });
+              // Tell the org cache this response is incomplete so it is never cached.
+              try { req.__candidateListDegraded = label; } catch { /* ignore */ }
               resolve(fallback);
             }, budgetMs);
           }),
         ]);
+      };
 
       // Warm count in parallel, but never block the page rows on a slow total.
       const countPromise = countMergedCandidateListTotal({
@@ -5839,6 +5868,7 @@ export const candidateService = {
         mergedTotal = await prisma.candidate.count({ where }).catch(() => skip + limit);
         void countPromise.catch(() => null);
         perfMarks.count = `timeout>${COUNT_WAIT_MS}ms→tenant`;
+        try { req.__candidateListDegraded = 'count'; } catch { /* ignore */ }
       }
 
       perfMarks.sourceCounts = `t=${tenantIndex.length},p=${portalIndex.length},c=${commonIndex.length},portalLive=${livePortalMerge ? 1 : 0}`;
@@ -6013,6 +6043,7 @@ export const candidateService = {
           pageIndexRows.length +
           (pageIndexRows.length === limit ? 1 : 0);
         perfMarks.count = `timeout>${COUNT_WAIT_MS}ms→estimate`;
+        try { req.__candidateListDegraded = 'count'; } catch { /* ignore */ }
       } else {
         perfMarks.count = Math.round(candidatePerfNow() - tQ);
       }
@@ -6282,16 +6313,33 @@ export const candidateService = {
   },
 
   async create(data, createdByUserId, req = null) {
+    const rawName = String(data.name || '').trim();
+    let firstName = data.firstName;
+    let lastName = data.lastName;
+    if (!firstName && !lastName && rawName) {
+      const parts = rawName.split(/\s+/);
+      firstName = parts[0];
+      lastName = parts.slice(1).join(' ') || undefined;
+    }
+    const experienceNum =
+      data.experience == null || data.experience === ''
+        ? undefined
+        : Number.isFinite(Number(data.experience))
+          ? Math.round(Number(data.experience))
+          : undefined;
+    const notes =
+      Array.isArray(data.notes) ? data.notes.filter(Boolean).join('\n') || undefined : data.notes;
+    const now = new Date();
     const candidateData = {
-      firstName: data.firstName,
-      lastName: data.lastName,
-      ...buildCandidateNameSearchFields(data.firstName, data.lastName),
+      firstName,
+      lastName,
+      ...buildCandidateNameSearchFields(firstName, lastName),
       email: data.email,
       phone: data.phone,
       linkedIn: data.linkedIn,
       resume: data.resume,
       skills: data.skills || [],
-      experience: data.experience,
+      experience: experienceNum,
       currentTitle: data.currentTitle,
       currentCompany: data.currentCompany,
       location: data.location,
@@ -6302,14 +6350,11 @@ export const candidateService = {
       noticePeriod: data.noticePeriod,
       hotlist: data.hotlist || false,
       salary: data.salary,
-      dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
+      dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : undefined,
       gender: data.gender,
       address: data.address,
       city: data.city,
-      state: data.state,
-      zipCode: data.zipCode,
       country: data.country,
-      workAuthorization: data.workAuthorization,
       availability: data.availability,
       expectedSalary: data.expectedSalary,
       currentSalary: data.currentSalary,
@@ -6317,16 +6362,17 @@ export const candidateService = {
       certifications: data.certifications || [],
       languages: data.languages || [],
       portfolio: data.portfolio,
-      github: data.github,
       website: data.website,
-      notes: data.notes,
-      tags: data.tags || [],
+      notes,
       preferredLocation: data.preferredLocation,
-      willingToRelocate: data.willingToRelocate || false,
-      remoteWorkPreference: data.remoteWorkPreference,
       createdById: createdByUserId || undefined,
       participantIds: buildInitialParticipantIds(createdByUserId, data.assignedToId),
+      createdAt: now,
+      updatedAt: now,
     };
+    for (const key of Object.keys(candidateData)) {
+      if (candidateData[key] === undefined) delete candidateData[key];
+    }
 
     const writeOrgUnitId = await resolveWriteOrgUnitId(req);
     if (writeOrgUnitId) candidateData.orgUnitId = writeOrgUnitId;
@@ -6338,11 +6384,24 @@ export const candidateService = {
     // Log data being stored
     dbLogger.logCreate('CANDIDATE', candidateData);
 
-    const candidate = await prisma.candidate.create({
-      data: candidateData,
-    });
+    let candidate;
+    try {
+      candidate = await prisma.candidate.create({
+        data: candidateData,
+      });
+    } catch (err) {
+      const unknown = [...String(err?.message || '').matchAll(/Unknown argument `(\w+)`/g)].map(
+        (m) => m[1],
+      );
+      if (!unknown.length) throw err;
+      for (const key of unknown) delete candidateData[key];
+      candidate = await prisma.candidate.create({
+        data: candidateData,
+      });
+    }
 
     console.log(`✅ Candidate created successfully with ID: ${candidate.id}\n`);
+    await tcdSyncService.syncFromCandidateWrite(candidate);
 
     if (createdByUserId) {
       const entityName =
@@ -6914,6 +6973,7 @@ export const candidateService = {
       }
     }
 
+    if (updated) await tcdSyncService.syncFromCandidateWrite(updated);
     return updated;
   },
 
@@ -7031,6 +7091,7 @@ export const candidateService = {
       });
     }
 
+    await tcdSyncService.syncFromCandidateWrite({ id, isDeleted: true }, { remove: true });
     return { message: 'Candidate moved to Recycle Bin' };
   },
 

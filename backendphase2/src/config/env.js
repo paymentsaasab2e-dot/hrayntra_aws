@@ -242,6 +242,47 @@ export const env = {
   PORT: parseInt(process.env.PORT || '5001', 10),
   DATABASE_URL: process.env.DATABASE_URL,
   HEADQUARTERS_DATABASE_URL: process.env.HEADQUARTERS_DATABASE_URL,
+  /** Global Candidate Index list path for /hq/candidates. Default off — legacy merge serves until Phase 4. */
+  HQ_GCI_ENABLED: process.env.HQ_GCI_ENABLED === '1',
+  /** Tenant Candidate Directory list path for GET /candidates. Default off — legacy getAll serves until TCD Phase 4. */
+  TCD_ENABLED: process.env.TCD_ENABLED === '1',
+  /** Tenant Job Directory list path for GET /jobs. Default off — slim Prisma getAll serves until TJD prove. */
+  TJD_ENABLED: process.env.TJD_ENABLED === '1',
+  /**
+   * Dashboard tile cache for CRM/Recruitment overview payloads.
+   * Default off — raw rebuilds serve until testing prove; L1 = set 0 + recreate.
+   */
+  DASHBOARD_CACHE_ENABLED: process.env.DASHBOARD_CACHE_ENABLED === '1',
+  /**
+   * Slim Clients list: skip duplicate-company merge + list-time recruitment backfill writes,
+   * and skip Activity last-updater lookup. Default off — L1 = set 0 + recreate.
+   */
+  CLIENTS_SLIM_ENABLED: process.env.CLIENTS_SLIM_ENABLED === '1',
+  /**
+   * Slim Leads list: skip Activity last-updater scan on GET /leads (keep assignee hydrate).
+   * Duplicate-company merge is already off the list path. Default off — L1 = set 0 + recreate.
+   */
+  LEADS_SLIM_ENABLED: process.env.LEADS_SLIM_ENABLED === '1',
+  /**
+   * Slim Placements list: lighter includes + skip Activity audit scan.
+   * Default off — L1 = set 0 + recreate.
+   */
+  PLACEMENTS_SLIM_ENABLED: process.env.PLACEMENTS_SLIM_ENABLED === '1',
+  /**
+   * Slim Interviews list: lean includes (no panel/feedback/notes/activityLogs on list)
+   * + skip Activity audit scan. Default off — L1 = set 0 + recreate.
+   */
+  INTERVIEWS_SLIM_ENABLED: process.env.INTERVIEWS_SLIM_ENABLED === '1',
+  /**
+   * Slim Pipeline/Matches list: skip unbounded candidate Activity hydrate on GET /matches.
+   * Pipeline stages endpoint is already fast. Default off — L1 = set 0 + recreate.
+   */
+  PIPELINE_SLIM_ENABLED: process.env.PIPELINE_SLIM_ENABLED === '1',
+  /**
+   * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
+   * Ignored when TJD_ENABLED=1. Never set on live.
+   */
+  JOBS_LIST_HEAVY: process.env.JOBS_LIST_HEAVY === '1',
   /** Job portal Mongo URL (applications + portal candidates). Falls back to DATABASE_URL when unset. */
   JOB_PORTAL_DATABASE_URL: process.env.JOB_PORTAL_DATABASE_URL,
   /**
@@ -553,6 +594,13 @@ export const env = {
     }
     return 2 * 1024 * 1024 * 1024;
   })(),
+
+  /**
+   * Freemium job-publish quota: max first-publishes per company per calendar
+   * month. Default 10 (free tier). Set <= 0 for unlimited (premium tenants)
+   * until HQ plans wire a per-plan monthly cap.
+   */
+  JOB_PUBLISH_MONTHLY_LIMIT: String(process.env.JOB_PUBLISH_MONTHLY_LIMIT || '').trim(),
 };
 
 export { OPENAI_CHAT_MODEL, ALLOWED_OPENAI_CHAT_MODEL };

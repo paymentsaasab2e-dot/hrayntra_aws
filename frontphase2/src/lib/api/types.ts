@@ -49,6 +49,25 @@ export interface HqSubscriptionPackage {
 
 export type SubscriptionPlanOption = HqSubscriptionPackage;
 
+/** Queued package purchased while current period is still active (mobile-recharge style). */
+export interface HqPendingSubscriptionPlan {
+  id?: string;
+  name: string;
+  billingCycle?: 'monthly' | 'annual';
+  maxUsers?: number | null;
+  maxJobs?: number | null;
+  planStartDate?: string;
+  planEndDate?: string;
+  /** Calendar day the queued plan becomes active (after current ends). */
+  startsAt?: string;
+  purchasedAt?: string;
+  lastPaymentReference?: string;
+  upgradedBy?: string;
+  price?: string;
+  note?: string;
+  queued?: boolean;
+}
+
 export interface HqTenantSubscriptionPlan {
   id?: string;
   name: string;
@@ -59,6 +78,8 @@ export interface HqTenantSubscriptionPlan {
   planEndDate?: string;
   isTrial?: boolean;
   trialDays?: number;
+  /** Free Jobs module — lasting free employer account (not a timed trial). */
+  accountKind?: 'free_jobs' | 'trial' | string;
   upgradedAt?: string;
   upgradedFrom?: string;
   lastPaymentReference?: string;
@@ -67,6 +88,9 @@ export interface HqTenantSubscriptionPlan {
   upgradedBy?: string;
   coins?: number;
   price?: string;
+  note?: string;
+  /** Next plan waiting to start after planEndDate. */
+  pendingPlan?: HqPendingSubscriptionPlan | null;
 }
 
 export type SubscriptionPaymentOrder = {
@@ -302,7 +326,7 @@ export type HqLeadApiRow = {
   score: 'Hot' | 'Warm' | 'Cold';
   users: number;
   owner: string;
-  stage: 'new' | 'demo' | 'trial' | 'contacted' | 'qualified' | 'converted' | 'lost';
+  stage: 'new' | 'contacted' | 'qualified' | 'demo' | 'proposal' | 'trial' | 'converted' | 'lost';
   updatedAt?: string | null;
   closedAt?: string | null;
   nextFollowUp: string;
@@ -369,6 +393,13 @@ export type HqLeadApiRow = {
   preferredDemoTime?: string | null;
   organizationType?: string | null;
   companySize?: string | null;
+  interestedPackage?: string | null;
+  expectedJobs?: number | null;
+  budget?: string | null;
+  timeline?: string | null;
+  decisionMaker?: string | null;
+  competitor?: string | null;
+  lostReason?: string | null;
   formFullName?: string | null;
   trialProvisioned?: boolean;
   trialDays?: number | null;
@@ -476,6 +507,25 @@ export type HqCompanyApiRow = {
   } | null;
   provisionDraftSubmittedAt?: string | null;
   provisionApprovedAt?: string | null;
+  /** Package payment before Approve (sales → Razorpay link → paid). */
+  provisionPayment?: {
+    status: 'unpaid' | 'link_sent' | 'paid';
+    packageId?: string | null;
+    packageName?: string | null;
+    billingCycle?: 'monthly' | 'annual';
+    amountUsd?: number | null;
+    amountPaise?: number | null;
+    amountInr?: string | null;
+    currency?: string;
+    paymentLinkId?: string | null;
+    paymentLinkUrl?: string | null;
+    paymentReference?: string | null;
+    mode?: 'live' | 'clone';
+    linkSentAt?: string | null;
+    paidAt?: string | null;
+    paidByEmail?: string | null;
+    note?: string | null;
+  } | null;
 };
 
 export type HqCompanyStats = {
@@ -632,6 +682,8 @@ export type HqPortalCandidateRow = {
   personId?: string;
   kycVerified?: boolean;
   isInterviewer?: boolean;
+  /** Present when the row is served from the global_candidate_index (HQ_GCI_ENABLED). */
+  dedupeKey?: string;
 };
 
 export type HqPortalJobRow = {
@@ -1552,6 +1604,7 @@ export type HqBillingCandidateTransactionRow = {
   balanceAfter: number;
   packageId: string | null;
   packageName: string;
+  productName?: string;
   service: string;
   reference: string;
   description: string;
@@ -1570,6 +1623,7 @@ export type HqBillingEmployerTransactionRow = {
   direction: HqBillingTransactionDirection;
   unit: string;
   balanceAfter?: number;
+  productName?: string;
   reference: string;
   description: string;
   featureId?: string;
@@ -1778,6 +1832,20 @@ export type HqAiCoinPack = {
   sortOrder?: number;
 };
 
+/** HQ-managed Free Jobs publish upgrade packs (shown when free quota is exhausted). */
+export type HqFreeJobPack = {
+  id: string;
+  name: string;
+  description: string;
+  monthlyLimit: number;
+  durationDays: number;
+  priceUsd: number;
+  priceLabel: string;
+  popular?: boolean;
+  active?: boolean;
+  sortOrder?: number;
+};
+
 export type HqPhase1TokenPack = {
   id: string;
   name: string;
@@ -1835,6 +1903,8 @@ export interface SendInvoiceReminderPayload {
   timezone?: string;
   toEmail?: string;
   note?: string;
+  /** When true (default on server), attach a Razorpay payment link to the reminder email. */
+  includePaymentLink?: boolean;
 }
 
 export interface InvoiceActivityEvent {
@@ -4759,6 +4829,7 @@ export type BrainAskResult = {
   intent?: string;
   entities?: string[];
   usedTools?: string[];
+  undo?: { available: boolean; actionId: string; expiresAt?: string; label?: string } | null;
   retrieval?: { chunkIds?: string[]; entities?: string[] };
   auditId?: string;
   llmEnabled?: boolean;

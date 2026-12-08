@@ -3,6 +3,7 @@ import dns from 'node:dns';
 import { PrismaClient } from '@prisma/client';
 import { env } from './env.js';
 import logger from '../utils/logger.js';
+import { installQueryCounter } from '../utils/prismaQueryCounter.js';
 
 // Prefer IPv4 when resolving Atlas hosts (Windows/ISP often fail intermittently on AAAA).
 try {
@@ -15,6 +16,7 @@ const tenantContext = new AsyncLocalStorage();
 const clientsByUrl = new Map();
 const clientsWithLogging = new WeakSet();
 const clientsWithWriteAudit = new WeakSet();
+const clientsWithDashInvalidate = new WeakSet();
 const clientsWithOrphanHeal = new WeakSet();
 const clientsHealingOrphans = new WeakSet();
 
@@ -161,6 +163,31 @@ function installTenantPrismaWriteAudit(client) {
   });
 }
 
+/** Drop cached CRM/Recruitment tiles when dashboard source models change. */
+function installDashboardTileInvalidation(client) {
+  if (!client || typeof client.$use !== 'function' || clientsWithDashInvalidate.has(client)) return;
+  clientsWithDashInvalidate.add(client);
+
+  client.$use(async (params, next) => {
+    const result = await next(params);
+    if (!env.DASHBOARD_CACHE_ENABLED) return result;
+    const model = params.model;
+    const action = params.action;
+    if (!model || !PRISMA_WRITE_ACTIONS.has(action)) return result;
+
+    const tenant = getActiveTenantDbName();
+    if (!tenant) return result;
+
+    import('../modules/dashboard/tile-cache/dashboardTileCache.js')
+      .then((mod) => {
+        if (!mod.DASHBOARD_TILE_INVALIDATE_MODELS.has(model)) return null;
+        return mod.invalidateTenantTiles(tenant);
+      })
+      .catch(() => {});
+    return result;
+  });
+}
+
 const shouldLogDbData =
   process.env.LOG_DB_DATA === 'true' ||
   process.env.LOG_DB_QUERIES === 'true';
@@ -251,6 +278,15 @@ function createClientForUrl(url) {
   });
   installOrphanRelationHeal(client);
   installTenantPrismaWriteAudit(client);
+  installDashboardTileInvalidation(client);
+  // Per-request MongoDB op counting (no-op unless a counter is active). Label = DB name only.
+  let dbLabel = 'db';
+  try {
+    dbLabel = new URL(normalizeMongoDatabaseUrl(url)).pathname.replace(/^\//, '') || 'db';
+  } catch {
+    /* keep default label */
+  }
+  installQueryCounter(client, dbLabel);
   return withQueryLogging(client);
 }
 

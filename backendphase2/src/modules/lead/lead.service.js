@@ -1,4 +1,5 @@
 import { prisma, getActiveTenantDbName } from '../../config/prisma.js';
+import { env } from '../../config/env.js';
 import { LeadSource } from '@prisma/client';
 import { formatPaginationResponse } from '../../utils/pagination.js';
 import { dbLogger } from '../../utils/db-logger.js';
@@ -30,7 +31,12 @@ import {
   applyAgreementTermsUpdateFields,
   buildAgreementTermsCreateFields,
 } from '../../utils/agreementTermsFields.js';
-import { prepareListWithAuditMeta, attachAuditMetaToEntity } from '../../utils/listAuditMeta.js';
+import {
+  prepareListWithAuditMeta,
+  attachAuditMetaToEntity,
+  attachCreatedByUsersForLeads,
+  buildAuditMeta,
+} from '../../utils/listAuditMeta.js';
 import { ENTITY_TYPES } from '../../services/activityService.js';
 import { appendEntityActivityVisibilityToWhere } from '../../services/activityVisibility.service.js';
 import { normalizeCompanyNameKey, preferredCompanyDisplayName } from '../../utils/companyNameKey.js';
@@ -847,6 +853,9 @@ export const leadService = {
   async getAll(req) {
     // Do not soft-delete "duplicate" company rows on list. That merge made newly
     // created leads flash in the UI then vanish on the next refresh/poll.
+    // mergeDuplicateLeadsByCompanyName is intentionally never called here.
+    const slim = Boolean(env.LEADS_SLIM_ENABLED);
+    const t0 = Date.now();
     const page = Math.max(Number.parseInt(String(req.query.page ?? '1'), 10) || 1, 1);
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '100'), 10) || 100, 1), 500);
     const skip = (page - 1) * limit;
@@ -925,10 +934,25 @@ export const leadService = {
     ]);
 
     await attachAssignees(leads);
-    const withAudit = await prepareListWithAuditMeta(leads, ENTITY_TYPES.LEAD, {
-      resolveLeadCreators: true,
-    });
-    return formatPaginationResponse(withAudit, page, limit, total);
+    // Slim: resolve createdBy user ids + buildAuditMeta locally — skip Activity last-updater
+    // scan (dominated inf01 warm p95 ~300ms+ on limit 25; ~1s on default limit 100).
+    let withAudit;
+    if (slim) {
+      const withCreators = await attachCreatedByUsersForLeads(leads);
+      withAudit = withCreators.map((row) => ({
+        ...row,
+        auditMeta: buildAuditMeta(row),
+      }));
+    } else {
+      withAudit = await prepareListWithAuditMeta(leads, ENTITY_TYPES.LEAD, {
+        resolveLeadCreators: true,
+      });
+    }
+    const payload = formatPaginationResponse(withAudit, page, limit, total);
+    console.info(
+      `[leads.list] slim=${slim ? 1 : 0} page=${page} limit=${limit} fetched=${withAudit.length} total=${total} totalMs=${Date.now() - t0}`,
+    );
+    return payload;
   },
 
   async getById(id, req = null) {

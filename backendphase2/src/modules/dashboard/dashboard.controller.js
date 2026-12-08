@@ -6,7 +6,14 @@ import {
   getMyWorkStats,
   resolveDashboardAccess,
 } from './dashboardAccess.service.js';
+import { getOrLoadDashboardTile } from './tile-cache/dashboardTileCache.js';
+import { env } from '../../config/env.js';
 import { sendResponse, sendError } from '../../utils/response.js';
+
+async function loadCachedOverview(kind, req, loader) {
+  if (!env.DASHBOARD_CACHE_ENABLED) return loader();
+  return getOrLoadDashboardTile(kind, req, loader);
+}
 
 export const dashboardController = {
   async getCatalog(req, res) {
@@ -40,7 +47,7 @@ export const dashboardController = {
     try {
       const access = await applyDashboardAssignedScope(req);
       const [overview, myWork] = await Promise.all([
-        getCrmOverview(req),
+        loadCachedOverview('crm', req, () => getCrmOverview(req)),
         getMyWorkStats(req.user?.id),
       ]);
       sendResponse(res, 200, 'OK', {
@@ -62,7 +69,7 @@ export const dashboardController = {
     try {
       const access = await applyDashboardAssignedScope(req);
       const [overview, myWork] = await Promise.all([
-        getRecruitmentOverview(req),
+        loadCachedOverview('rec', req, () => getRecruitmentOverview(req)),
         getMyWorkStats(req.user?.id),
       ]);
       sendResponse(res, 200, 'OK', {

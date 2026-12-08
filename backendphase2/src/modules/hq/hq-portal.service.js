@@ -20,6 +20,7 @@ import {
   feedSkipReason,
   mergeFeedDistributionPlatforms,
 } from './hq-portal-feed-push.util.js';
+import { gciListService } from './global-candidate-index/gci.list.service.js';
 
 const LIST_LIMIT = Math.min(
   10000,
@@ -655,7 +656,13 @@ export const hqPortalService = {
   /**
    * Phase 1 candidate directory for HQ Candidates — portal DB + common pool only.
    */
-  async listAllCandidates() {
+  async listAllCandidates(params = {}) {
+    // GCI flag gate (Phase 4 human step): when enabled, serve from
+    // headquarters.global_candidate_index; otherwise the legacy merge below
+    // keeps serving /hq/candidates unchanged.
+    if (env.HQ_GCI_ENABLED) {
+      return gciListService.listCandidates(params);
+    }
     const portal = getJobPortalPrismaClient();
     const common = getCandidateCommonPrismaClient();
 
