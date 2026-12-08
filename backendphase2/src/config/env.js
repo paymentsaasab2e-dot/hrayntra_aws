@@ -259,6 +259,11 @@ export const env = {
    */
   CLIENTS_SLIM_ENABLED: process.env.CLIENTS_SLIM_ENABLED === '1',
   /**
+   * Slim Leads list: skip Activity last-updater scan on GET /leads (keep assignee hydrate).
+   * Duplicate-company merge is already off the list path. Default off — L1 = set 0 + recreate.
+   */
+  LEADS_SLIM_ENABLED: process.env.LEADS_SLIM_ENABLED === '1',
+  /**
    * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
    * Ignored when TJD_ENABLED=1. Never set on live.
    */
