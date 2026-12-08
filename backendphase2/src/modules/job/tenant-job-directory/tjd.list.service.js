@@ -1,7 +1,6 @@
 import { getActiveTenantDbName } from '../../../config/prisma.js';
 import { formatPaginationResponse, getPaginationParams } from '../../../utils/pagination.js';
-import { prepareListWithAuditMeta } from '../../../utils/listAuditMeta.js';
-import { ENTITY_TYPES } from '../../../services/activityService.js';
+import { buildAuditMeta } from '../../../utils/listAuditMeta.js';
 import { formatUserDisplayName } from '../../../services/orgListScope.service.js';
 import { decodeTjdCursor, encodeTjdCursor } from './tjd.types.js';
 import { tjdDocToJobRow } from './tjd.mapper.js';
@@ -97,7 +96,12 @@ export const tjdListService = {
     }
 
     const counted = cursor ? page * limit + jobs.length + (hasMore ? 1 : 0) : total;
-    const withAudit = await prepareListWithAuditMeta(jobs, ENTITY_TYPES.JOB);
+    // Fast path: build auditMeta from denormalized createdBy already on the TJD row.
+    // Do NOT call prepareListWithAuditMeta — Activity lookup dominated inf01 p95 (~300ms).
+    const withAudit = jobs.map((job) => ({
+      ...job,
+      auditMeta: buildAuditMeta(job),
+    }));
     const payload = formatPaginationResponse(withAudit, page, limit, counted);
     const last = pageDocs[pageDocs.length - 1];
     payload.pagination.nextCursor = hasMore && last ? encodeTjdCursor(last) : null;
