@@ -806,14 +806,17 @@ export const matchService = {
     }
 
     matches = (matches || []).filter((match) => match?.candidate?.id);
-    const activities = await getCandidateActivities([
-      ...new Set(matches.map((match) => match.candidate.id)),
-    ]);
+    // Slim: skip unbounded Activity hydrate (75k+ rows dominated warm p95 on job match lists).
     const activitiesByCandidateId = new Map();
-    for (const activity of activities) {
-      const candidateActivities = activitiesByCandidateId.get(activity.entityId) || [];
-      candidateActivities.push(activity);
-      activitiesByCandidateId.set(activity.entityId, candidateActivities);
+    if (!env.PIPELINE_SLIM_ENABLED) {
+      const activities = await getCandidateActivities([
+        ...new Set(matches.map((match) => match.candidate.id)),
+      ]);
+      for (const activity of activities) {
+        const candidateActivities = activitiesByCandidateId.get(activity.entityId) || [];
+        candidateActivities.push(activity);
+        activitiesByCandidateId.set(activity.entityId, candidateActivities);
+      }
     }
 
     const pipelineStageByCandidateId = new Map();

@@ -1,5 +1,6 @@
 import { prisma } from '../../config/prisma.js';
 import { getActiveTenantDbName } from '../../config/prisma.js';
+import { env } from '../../config/env.js';
 import { mergeOrgCompanyListScope } from '../../services/orgListScope.service.js';
 import { mirrorLocalUploadToS3 } from '../../utils/publicUploads.util.js';
 import { getCandidateOrThrow } from '../candidate/candidate.service.js';
@@ -28,9 +29,12 @@ import {
   notifyPlacementCreated,
   notifyPlacementOfferResponse,
 } from '../setting/alert-notify.helpers.js';
-import { prepareListWithAuditMeta } from '../../utils/listAuditMeta.js';
+import {
+  prepareListWithAuditMeta,
+  attachAuditMetaToEntity,
+  buildAuditMeta,
+} from '../../utils/listAuditMeta.js';
 import { ENTITY_TYPES } from '../../services/activityService.js';
-import { attachAuditMetaToEntity } from '../../utils/listAuditMeta.js';
 import {
   queueAiEntryRecommendation,
   buildEntitySnapshot,
@@ -642,6 +646,8 @@ export const placementService = {
   },
 
   async getAll(req) {
+    const slim = Boolean(env.PLACEMENTS_SLIM_ENABLED);
+    const t0 = Date.now();
     const { page, limit, skip } = buildPagination(req.query);
     const sortBy = VALID_SORT_FIELDS.has(req.query.sortBy) ? req.query.sortBy : 'updatedAt';
     const sortOrder = String(req.query.sortOrder || 'desc').toLowerCase() === 'asc' ? 'asc' : 'desc';
@@ -651,19 +657,23 @@ export const placementService = {
       createdByField: '',
     });
 
-    const [placements, total] = await Promise.all([
-      prisma.placement.findMany({
-        where,
-        skip,
-        take: limit,
-        include: {
-          candidate: {
-            select: { id: true, firstName: true, lastName: true, email: true, avatar: true },
-          },
-          job: {
-            select: { id: true, title: true },
-          },
-          client: {
+    const include = {
+      candidate: {
+        select: { id: true, firstName: true, lastName: true, email: true, avatar: true },
+      },
+      job: {
+        select: { id: true, title: true },
+      },
+      client: slim
+        ? {
+            select: {
+              id: true,
+              companyName: true,
+              emails: true,
+              teamMemberEmail: true,
+            },
+          }
+        : {
             select: {
               id: true,
               companyName: true,
@@ -677,36 +687,51 @@ export const placementService = {
               },
             },
           },
-          recruiter: {
-            select: { id: true, name: true, email: true },
-          },
-          billing: {
-            orderBy: { createdAt: 'desc' },
-            take: 1,
-            select: {
-              paymentStatus: true,
-              invoiceNumber: true,
-            },
-          },
-          documents: {
-            where: { documentType: 'OFFER_LETTER' },
-            take: 1,
-            select: {
-              fileUrl: true,
-              fileName: true,
-            },
-          },
+      recruiter: {
+        select: { id: true, name: true, email: true },
+      },
+      billing: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: {
+          paymentStatus: true,
+          invoiceNumber: true,
         },
+      },
+      documents: {
+        where: { documentType: 'OFFER_LETTER' },
+        take: 1,
+        select: {
+          fileUrl: true,
+          fileName: true,
+        },
+      },
+    };
+
+    const [placements, total] = await Promise.all([
+      prisma.placement.findMany({
+        where,
+        skip,
+        take: limit,
+        include,
         orderBy: { [sortBy]: sortOrder },
       }),
       prisma.placement.count({ where }),
     ]);
 
     const list = placements.map(formatPlacementListItem);
-    const withAudit = await prepareListWithAuditMeta(list, ENTITY_TYPES.PLACEMENT, {
-      useRecruiterAsCreator: true,
-    });
-    console.log('[Placement] getAll: total=', total, 'list length=', list.length, 'where deletedAt=', where.deletedAt);
+    const withAudit = slim
+      ? list.map((row) => ({
+          ...row,
+          createdBy: row.createdBy || row.recruiter || null,
+          auditMeta: buildAuditMeta({ ...row, createdBy: row.createdBy || row.recruiter || null }),
+        }))
+      : await prepareListWithAuditMeta(list, ENTITY_TYPES.PLACEMENT, {
+          useRecruiterAsCreator: true,
+        });
+    console.info(
+      `[placements.list] slim=${slim ? 1 : 0} page=${page} limit=${limit} fetched=${list.length} total=${total} totalMs=${Date.now() - t0}`,
+    );
     return {
       data: withAudit,
       pagination: {

@@ -264,6 +264,21 @@ export const env = {
    */
   LEADS_SLIM_ENABLED: process.env.LEADS_SLIM_ENABLED === '1',
   /**
+   * Slim Placements list: lighter includes + skip Activity audit scan.
+   * Default off — L1 = set 0 + recreate.
+   */
+  PLACEMENTS_SLIM_ENABLED: process.env.PLACEMENTS_SLIM_ENABLED === '1',
+  /**
+   * Slim Interviews list: lean includes (no panel/feedback/notes/activityLogs on list)
+   * + skip Activity audit scan. Default off — L1 = set 0 + recreate.
+   */
+  INTERVIEWS_SLIM_ENABLED: process.env.INTERVIEWS_SLIM_ENABLED === '1',
+  /**
+   * Slim Pipeline/Matches list: skip unbounded candidate Activity hydrate on GET /matches.
+   * Pipeline stages endpoint is already fast. Default off — L1 = set 0 + recreate.
+   */
+  PIPELINE_SLIM_ENABLED: process.env.PIPELINE_SLIM_ENABLED === '1',
+  /**
    * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
    * Ignored when TJD_ENABLED=1. Never set on live.
    */

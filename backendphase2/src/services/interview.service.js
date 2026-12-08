@@ -41,7 +41,12 @@ import {
   resolveCandidateProposal,
   updateInterviewWithRsvp,
 } from '../utils/interviewRescheduleProposal.util.js';
-import { prepareListWithAuditMeta, attachAuditMetaToEntity } from '../utils/listAuditMeta.js';
+import {
+  prepareListWithAuditMeta,
+  attachAuditMetaToEntity,
+  buildAuditMeta,
+} from '../utils/listAuditMeta.js';
+import { env } from '../config/env.js';
 import { filterInterviewUserRowsForViewer } from './activityVisibility.service.js';
 import { ENTITY_TYPES } from './activityService.js';
 import { canViewAllAssignments } from '../utils/permissionScope.js';
@@ -269,6 +274,15 @@ const interviewInclude = {
       timestamp: 'desc',
     },
   },
+};
+
+/** List-only include: card fields without panel/feedback/notes/activityLogs (detail keeps full). */
+const interviewListInclude = {
+  candidate: interviewInclude.candidate,
+  job: interviewInclude.job,
+  client: interviewInclude.client,
+  interviewer: interviewInclude.interviewer,
+  createdBy: interviewInclude.createdBy,
 };
 
 const buildInterviewDateTime = (dateValue, timeValue) => {
@@ -2096,6 +2110,8 @@ export const interviewService = {
   interviewInclude,
 
   async list(query, req = null) {
+    const slim = Boolean(env.INTERVIEWS_SLIM_ENABLED);
+    const t0 = Date.now();
     const {
       page = 1,
       limit = 10,
@@ -2209,24 +2225,19 @@ export const interviewService = {
     const finalWhere = pageIds.length ? { id: { in: pageIds } } : { id: { in: [] } };
     const total = totalRaw;
 
+    const listInclude = slim ? interviewListInclude : interviewInclude;
     const [data, kpis] = await Promise.all([
       pageIds.length
         ? prisma.interview.findMany({
             where: finalWhere,
-            include: interviewInclude,
+            include: listInclude,
             orderBy: [{ updatedAt: 'desc' }, { scheduledAt: 'desc' }],
           }).catch(async (err) => {
             // Orphaned panel/feedback/note/activity user FKs make required includes throw.
             console.warn('[interview.list] include failed, retrying without nested people', err?.message || err);
             return prisma.interview.findMany({
               where: finalWhere,
-              include: {
-                candidate: interviewInclude.candidate,
-                job: interviewInclude.job,
-                client: interviewInclude.client,
-                interviewer: interviewInclude.interviewer,
-                createdBy: interviewInclude.createdBy,
-              },
+              include: interviewListInclude,
               orderBy: [{ updatedAt: 'desc' }, { scheduledAt: 'desc' }],
             });
           })
@@ -2247,7 +2258,13 @@ export const interviewService = {
       data.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
     }
 
-    const withAudit = await prepareListWithAuditMeta(data, ENTITY_TYPES.INTERVIEW);
+    const withAudit = slim
+      ? data.map((row) => ({ ...row, auditMeta: buildAuditMeta(row) }))
+      : await prepareListWithAuditMeta(data, ENTITY_TYPES.INTERVIEW);
+
+    console.info(
+      `[interviews.list] slim=${slim ? 1 : 0} page=${Math.max(1, Number(page) || 1)} limit=${takeLimit} fetched=${withAudit.length} total=${total} totalMs=${Date.now() - t0}`,
+    );
 
     return {
       data: withAudit,
