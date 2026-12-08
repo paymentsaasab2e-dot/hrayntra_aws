@@ -249,6 +249,11 @@ export const env = {
   /** Tenant Job Directory list path for GET /jobs. Default off — slim Prisma getAll serves until TJD prove. */
   TJD_ENABLED: process.env.TJD_ENABLED === '1',
   /**
+   * Dashboard tile cache for CRM/Recruitment overview payloads.
+   * Default off — raw rebuilds serve until testing prove; L1 = set 0 + recreate.
+   */
+  DASHBOARD_CACHE_ENABLED: process.env.DASHBOARD_CACHE_ENABLED === '1',
+  /**
    * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
    * Ignored when TJD_ENABLED=1. Never set on live.
    */
