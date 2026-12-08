@@ -1,11 +1,35 @@
 import { candidateService } from './candidate.service.js';
 import { sendResponse, sendError } from '../../utils/response.js';
 import { httpStatusFromError } from '../../utils/interviewConflict.util.js';
+import { getCandidatesCachedWithMeta } from '../../services/candidateRetrieval/engine.service.js';
+import { isCandidateOrgCacheEnabled } from '../../services/candidateRetrieval/cacheKeys.js';
+import { env } from '../../config/env.js';
+import { tcdListService } from './tenant-candidate-directory/tcd.list.service.js';
 
 export const candidateController = {
   async getAll(req, res) {
     try {
-      const result = await candidateService.getAll(req);
+      let result;
+      // TCD flag gate (Phase 4 human step): when TCD_ENABLED=1, serve from
+      // headquarters.tenant_candidate_directory; otherwise legacy getAll
+      // (and the optional org cache wrapper) keeps serving /candidate unchanged.
+      if (env.TCD_ENABLED) {
+        result = await tcdListService.listCandidates(req);
+      } else if (isCandidateOrgCacheEnabled()) {
+        const { payload, perf } = await getCandidatesCachedWithMeta(req);
+        result = payload;
+        // The Candidates tab never shows cache stats (they live on /candidate-speed), but a tiny
+        // response header lets anyone verify HIT/MISS in DevTools without changing the body.
+        if (perf) {
+          res.setHeader('X-Candidate-Cache', String(perf.cacheState));
+          res.setHeader('X-Candidate-Cache-Ms', String(perf.timings?.totalMs ?? ''));
+          if (String(req.headers['x-candidate-perf'] || '') === '1' && result && typeof result === 'object') {
+            result = { ...result, _retrievalPerf: perf };
+          }
+        }
+      } else {
+        result = await candidateService.getAll(req);
+      }
       sendResponse(res, 200, 'Candidates retrieved successfully', result);
     } catch (error) {
       sendError(res, 500, error.message, error);

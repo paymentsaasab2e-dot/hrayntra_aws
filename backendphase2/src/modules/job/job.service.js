@@ -49,6 +49,11 @@ import {
 } from '../setting/recruitmentMode.service.js';
 import { assertCanCreateJob } from '../setting/planAccess.service.js';
 import {
+  checkJobPublishAllowance,
+  buildJobPublishQuotaError,
+  resolveJobPublishCharge,
+} from './jobPublishQuota.service.js';
+import {
   normalizeApplicationFormSchema,
   schemaFromLegacyQuestions,
   defaultApplicationFormSchema,
@@ -69,6 +74,7 @@ import {
   queueAiEntryRecommendation,
   buildEntitySnapshot,
 } from '../../services/aiEntryRecommendation.service.js';
+import { tjdSyncService } from './tenant-job-directory/tjd.sync.service.js';
 
 /** Cap ranked search window — score in memory, then page. Keep small for typing latency. */
 const JOB_SEARCH_RANK_WINDOW = Math.min(
@@ -1446,6 +1452,94 @@ function attachAppliedCountsToJobs(jobs = [], appliedCountMap = new Map()) {
   });
 }
 
+/**
+ * Jobs list used to load relation sizes via Prisma nested `_count` on every row
+ * (job matches/interviews/placements/applications + per-stage entry counts). That
+ * path dominated list latency on large tenants. Fetch the page without nested
+ * counts, then attach sizes with a few groupBy queries scoped to the page ids.
+ */
+async function attachJobListRelationCounts(jobs = []) {
+  if (!Array.isArray(jobs) || !jobs.length) return jobs;
+
+  const jobIds = jobs.map((job) => job.id).filter(Boolean);
+  const stageIds = [];
+  for (const job of jobs) {
+    const stages = Array.isArray(job?.pipelineStages) ? job.pipelineStages : [];
+    for (const stage of stages) {
+      if (stage?.id) stageIds.push(stage.id);
+    }
+  }
+
+  const emptyGroups = [];
+  const [interviewGroups, placementGroups, matchGroups, entryGroups] = await Promise.all([
+    jobIds.length
+      ? prisma.interview.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    jobIds.length
+      ? prisma.placement.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    jobIds.length
+      ? prisma.match.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    stageIds.length
+      ? prisma.pipelineEntry.groupBy({
+          by: ['stageId'],
+          where: { stageId: { in: stageIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+  ]);
+
+  const interviewByJob = new Map(
+    (interviewGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const placementByJob = new Map(
+    (placementGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const matchByJob = new Map(
+    (matchGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const entryByStage = new Map(
+    (entryGroups || []).map((row) => [row.stageId, Number(row?._count?._all || 0)]),
+  );
+
+  return jobs.map((job) => {
+    const stages = Array.isArray(job?.pipelineStages)
+      ? job.pipelineStages.map((stage) => {
+          const entries = Number(entryByStage.get(stage.id) || 0);
+          return {
+            ...stage,
+            entriesCount: entries,
+            _count: { ...(stage._count || {}), entries },
+          };
+        })
+      : job?.pipelineStages;
+    return {
+      ...job,
+      pipelineStages: stages,
+      _count: {
+        ...(job._count || {}),
+        matches: Number(matchByJob.get(job.id) || 0),
+        interviews: Number(interviewByJob.get(job.id) || 0),
+        placements: Number(placementByJob.get(job.id) || 0),
+        applications: Number(job?._count?.applications || 0),
+      },
+    };
+  });
+}
+
 function isJobLinkedMatchRow(match) {
   const evaluation = match?.evaluation;
   if (evaluation && typeof evaluation === 'object' && evaluation.origin != null) {
@@ -1728,62 +1822,137 @@ export const jobService = {
       return formatPaginationResponse(pickerJobs, pickerPage, pickerLimit, pickerTotal);
     }
 
-    const jobListInclude = {
-      client: {
-        select: {
-          id: true,
-          companyName: true,
-          logo: true,
-          emails: true,
-          teamMemberEmail: true,
-          // Skip nested contacts on search — big latency win while typing.
-          ...(hasSearch || hasIds
-            ? {}
-            : {
-                contacts: {
-                  where: { status: 'ACTIVE' },
-                  orderBy: { updatedAt: 'desc' },
-                  take: 10,
-                  select: { email: true, contactType: true },
-                },
-              }),
-        },
-      },
-      assignedTo: {
-        select: JOB_ASSIGNEE_SELECT,
-      },
-      manager: {
-        select: { id: true, name: true, email: true },
-      },
-      createdBy: {
-        select: USER_BRIEF_SELECT,
-      },
-      pipelineStages: {
-        select: {
-          id: true,
-          name: true,
-          order: true,
-          color: true,
-          systemRole: true,
-          _count: { select: { entries: true } },
-        },
-        orderBy: { order: 'asc' },
-      },
-      _count: {
-        select: { matches: true, interviews: true, placements: true, applications: true },
-      },
+    // Slim list select: omit nested Prisma `_count` (batched after page fetch) and
+    // heavy JSON/text blobs unused by the Jobs table (form schema, distribution, etc.).
+    // JOBS_LIST_HEAVY=1 (testing A/B only) restores pre-slim nested `_count` include.
+    const useHeavyList = Boolean(env.JOBS_LIST_HEAVY) && !env.TJD_ENABLED;
+    const jobListClientSelect = {
+      id: true,
+      companyName: true,
+      logo: true,
+      emails: true,
+      teamMemberEmail: true,
+      // Skip nested contacts on search — big latency win while typing.
+      ...(hasSearch || hasIds
+        ? {}
+        : {
+            contacts: {
+              where: { status: 'ACTIVE' },
+              orderBy: { updatedAt: 'desc' },
+              take: 10,
+              select: { email: true, contactType: true },
+            },
+          }),
     };
+    const jobListSelect = useHeavyList
+      ? null
+      : {
+          id: true,
+          title: true,
+          description: true,
+          overview: true,
+          requirements: true,
+          skills: true,
+          preferredSkills: true,
+          keyResponsibilities: true,
+          candidateRequirements: true,
+          benefits: true,
+          location: true,
+          type: true,
+          status: true,
+          statusLabel: true,
+          clientId: true,
+          assignedToId: true,
+          createdById: true,
+          managerId: true,
+          orgUnitId: true,
+          participantIds: true,
+          openings: true,
+          experienceRequired: true,
+          education: true,
+          hiringManager: true,
+          hiringManagerId: true,
+          department: true,
+          jobCategory: true,
+          jobLocationType: true,
+          hot: true,
+          aiMatch: true,
+          noCandidates: true,
+          slaRisk: true,
+          expectedClosureDate: true,
+          workMode: true,
+          priority: true,
+          nationality: true,
+          country: true,
+          state: true,
+          city: true,
+          forecastRevenue: true,
+          salary: true,
+          supportingRecruiters: true,
+          applicationFormEnabled: true,
+          applyLinkToken: true,
+          showClientNamePublicly: true,
+          hqHideClientName: true,
+          postingCompanyName: true,
+          visibility: true,
+          publishToAdzuna: true,
+          publishToCareerjet: true,
+          firstPublishedAt: true,
+          postedDate: true,
+          createdAt: true,
+          updatedAt: true,
+          isDeleted: true,
+          client: { select: jobListClientSelect },
+          assignedTo: { select: JOB_ASSIGNEE_SELECT },
+          manager: { select: { id: true, name: true, email: true } },
+          createdBy: { select: USER_BRIEF_SELECT },
+          pipelineStages: {
+            select: {
+              id: true,
+              name: true,
+              order: true,
+              color: true,
+              systemRole: true,
+            },
+            orderBy: { order: 'asc' },
+          },
+        };
+    const jobListInclude = useHeavyList
+      ? {
+          client: { select: jobListClientSelect },
+          assignedTo: { select: JOB_ASSIGNEE_SELECT },
+          manager: { select: { id: true, name: true, email: true } },
+          createdBy: { select: USER_BRIEF_SELECT },
+          pipelineStages: {
+            select: {
+              id: true,
+              name: true,
+              order: true,
+              color: true,
+              systemRole: true,
+              _count: { select: { entries: true } },
+            },
+            orderBy: { order: 'asc' },
+          },
+          _count: {
+            select: { matches: true, interviews: true, placements: true, applications: true },
+          },
+        }
+      : null;
 
     const orgScope = await getRequestOrgScope(req);
     let jobs;
     let total;
+    const jobFindArgs = useHeavyList
+      ? { include: jobListInclude }
+      : { select: jobListSelect };
     const loadPagedJobs = () =>
       Promise.all([
         prisma.job.findMany({
           where: scopedWhere,
           skip,
           take: limit,
-          include: jobListInclude,
+          ...jobFindArgs,
           orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         }),
         prisma.job.count({ where: scopedWhere }),
@@ -1793,7 +1962,7 @@ export const jobService = {
       jobs = pageIds.length
         ? await prisma.job.findMany({
             where: { AND: [scopedWhere, { id: { in: pageIds } }] },
-            include: jobListInclude,
+            ...jobFindArgs,
           })
         : [];
       const order = new Map(pageIds.map((id, index) => [id, index]));
@@ -1832,8 +2001,12 @@ export const jobService = {
           job.assignedTo.name = formatUserDisplayName(job.assignedTo) || job.assignedTo.name;
         }
       }
-      const appliedCountMap = await getMergedAppliedCountByJobId(jobs.map((job) => job.id));
-      const mergedJobs = attachAppliedCountsToJobs(jobs, appliedCountMap);
+      const jobIds = jobs.map((job) => job.id);
+      const appliedCountMap = await getMergedAppliedCountByJobId(jobIds);
+      const jobsWithRelationCounts = useHeavyList
+        ? jobs
+        : await attachJobListRelationCounts(jobs);
+      const mergedJobs = attachAppliedCountsToJobs(jobsWithRelationCounts, appliedCountMap);
       const withAudit = await prepareListWithAuditMeta(mergedJobs, ENTITY_TYPES.JOB);
       return formatPaginationResponse(withAudit, page, limit, total);
     }
@@ -2053,6 +2226,14 @@ export const jobService = {
   async create(data, createdByUserId, req = null) {
     await assertCanCreateJob();
 
+    // Freemium quota: creating a job with a live status IS a publish — the
+    // wizard's last step is literally "Publish Job". When the month is full the
+    // job is still saved as a draft so no form work is lost; the 402 payload
+    // carries the draft jobId for the Premium modal's post-pay republish.
+    const publishIntent = String(data.status || 'OPEN').trim().toUpperCase() === 'OPEN';
+    const publishCheck = publishIntent ? await checkJobPublishAllowance() : null;
+    const publishBlocked = Boolean(publishCheck && !publishCheck.allowed);
+
     // Utility function to remove undefined values
     const removeUndefined = (obj) => {
       return Object.fromEntries(
@@ -2118,6 +2299,13 @@ export const jobService = {
           : null,
       postingCompanyName: String(data.postingCompanyName || '').trim() || null,
     });
+
+    if (publishBlocked) {
+      jobData.status = 'DRAFT';
+      jobData.statusLabel = 'Draft';
+    } else if (publishIntent) {
+      jobData.firstPublishedAt = new Date();
+    }
 
     if (data.clientId) {
       const liveClient = await prisma.client.findFirst({
@@ -2260,7 +2448,10 @@ export const jobService = {
 
     try {
       const platforms = data.distributionPlatforms || job.distributionPlatforms;
-      if (shouldPublishJobToHryantraPortal(platforms)) {
+      if (publishBlocked) {
+        // Publish refused by quota — keep the draft tenant-internal so it is
+        // not listed publicly before the tenant upgrades and republishes.
+      } else if (shouldPublishJobToHryantraPortal(platforms)) {
         await syncJobToPortal(job, data);
         if (String(job.status || '').toUpperCase() === 'OPEN') {
           queueCandidateJobMatchAlerts(job.id);
@@ -2282,6 +2473,14 @@ export const jobService = {
       recipientUserId: job.assignedToId || createdByUserId,
       actorUserId: createdByUserId,
       trigger: 'create',
+    });
+
+    if (publishBlocked) {
+      throw buildJobPublishQuotaError(publishCheck.quota, { jobId: job.id, draftSaved: true });
+    }
+
+    void tjdSyncService.syncFromJobWrite(job.id).catch((err) => {
+      console.warn('[tjd] create sync skipped:', err?.message || err);
     });
 
     return enrichJobWithAssessments(job);
@@ -2313,6 +2512,8 @@ export const jobService = {
         education: true,
         benefits: true,
         postedDate: true,
+        firstPublishedAt: true,
+        createdAt: true,
         hiringManager: true,
         hiringManagerId: true,
         department: true,
@@ -2380,6 +2581,16 @@ export const jobService = {
     if (revertingToDraft && existingStatus && existingStatus !== 'DRAFT') {
       throw new Error('Once a job is Active, it cannot be set back to Draft');
     }
+
+    // Freemium quota: only the FIRST transition to OPEN consumes a monthly
+    // slot. Re-opens (status already stamped) and edits while live are free.
+    const publishCharge = resolveJobPublishCharge({
+      existingStatus,
+      firstPublishedAt: currentJob.firstPublishedAt,
+      requestedStatus,
+    });
+    const publishCheck = publishCharge === 'first-publish' ? await checkJobPublishAllowance() : null;
+    const publishBlocked = Boolean(publishCheck && !publishCheck.allowed);
 
     // Utility function to remove undefined values
     const removeUndefined = (obj) => {
@@ -2513,11 +2724,42 @@ export const jobService = {
       }
     }
 
+    // Legacy rows published before firstPublishedAt existed: a job that is
+    // already live was provably published — stamp its original date so a later
+    // close → re-open does not consume another slot.
+    if (!currentJob.firstPublishedAt && existingStatus === 'OPEN') {
+      updateData.firstPublishedAt = currentJob.postedDate || currentJob.createdAt || new Date();
+    }
+    if (publishBlocked) {
+      // Rejected publish — strip the status change; the job stays a draft.
+      delete updateData.status;
+      delete updateData.statusLabel;
+    } else if (publishCharge === 'first-publish') {
+      updateData.firstPublishedAt = new Date();
+    }
+
     // Log data being updated
     dbLogger.logUpdate('JOB', id, updateData);
 
     const hasFieldUpdates = Object.keys(updateData).length > 0;
     const hasPipelineStageUpdates = Array.isArray(data.pipelineStages);
+
+    if (publishBlocked) {
+      // Still persist the non-status edits so the draft keeps the latest work;
+      // pipeline-stage writes are part of the rejected publish and are retried
+      // after upgrade (the 402 payload carries the Premium modal data).
+      if (hasFieldUpdates) {
+        try {
+          await prisma.job.update({ where: { id }, data: updateData });
+        } catch (draftSaveError) {
+          console.warn(
+            `[job.update] draft save during rejected publish failed for job ${id}:`,
+            draftSaveError?.message || draftSaveError,
+          );
+        }
+      }
+      throw buildJobPublishQuotaError(publishCheck.quota, { jobId: id, draftSaved: true });
+    }
 
     if (!hasFieldUpdates && !hasPipelineStageUpdates) {
       if (Array.isArray(data.preScreenAssessments)) {
@@ -2874,6 +3116,10 @@ export const jobService = {
       console.error(`Failed to sync job ${id} to job portal DB:`, syncError?.message || syncError);
     }
 
+    void tjdSyncService.syncFromJobWrite(id).catch((err) => {
+      console.warn('[tjd] update sync skipped:', err?.message || err);
+    });
+
     return enrichJobWithAssessments(updated);
   },
 
@@ -2919,6 +3165,10 @@ export const jobService = {
         clientId: currentJob.clientId || undefined,
       });
     }
+
+    void tjdSyncService.syncFromJobWrite(id, { remove: true }).catch((err) => {
+      console.warn('[tjd] delete sync skipped:', err?.message || err);
+    });
 
     return { message: 'Job moved to Recycle Bin' };
   },
@@ -3014,6 +3264,9 @@ export const jobService = {
         console.error('Failed to log job restore activity:', err);
       }
     }
+    void tjdSyncService.syncFromJobWrite(id).catch((err) => {
+      console.warn('[tjd] restore sync skipped:', err?.message || err);
+    });
     return { message: 'Job restored' };
   },
 

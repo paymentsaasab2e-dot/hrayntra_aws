@@ -224,21 +224,29 @@ function mapTenantForHqResponse(tenant) {
   };
 }
 
-/** HQ Tenants tab lists paid/platform workspaces only — hide try-free / trial grants. */
+/** HQ Tenants tab lists paid/platform workspaces only — hide try-free / Free Jobs grants. */
 function isHqTrialTenant(tenant) {
   const source = String(tenant?.signupSource || '')
     .trim()
     .toLowerCase();
-  if (source === 'landing_trial' || source === 'hq_grant_trial' || source.includes('trial')) {
+  if (
+    source === 'landing_trial' ||
+    source === 'hq_grant_trial' ||
+    source === 'landing_free_jobs' ||
+    source === 'hq_grant_free_jobs' ||
+    source.includes('trial') ||
+    source.includes('free_jobs')
+  ) {
     return true;
   }
   if (tenant?.subscriptionPlan?.isTrial) return true;
+  if (String(tenant?.subscriptionPlan?.accountKind || '').toLowerCase() === 'free_jobs') return true;
   const planName = String(tenant?.subscriptionPlan?.name || '').toLowerCase();
-  if (planName.includes('trial')) return true;
+  if (planName.includes('trial') || planName === 'free jobs') return true;
   const loginId = String(tenant?.loginId || '')
     .trim()
     .toLowerCase();
-  if (loginId.endsWith('@trial')) return true;
+  if (loginId.endsWith('@trial') || loginId.endsWith('@free')) return true;
   return false;
 }
 
@@ -462,8 +470,23 @@ export const hqService = {
     return hqCompaniesService.rejectProvisionDraft(companyId, reqUser);
   },
 
+  async createCompanyProvisionPaymentLink(companyId, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const { createCompanyProvisionPaymentLink } = await import(
+      './hq-company-provision-payment.service.js'
+    );
+    return createCompanyProvisionPaymentLink(companyId, reqUser);
+  },
+
+  async markCompanyProvisionPaid(companyId, data, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const { markCompanyProvisionPaid } = await import('./hq-company-provision-payment.service.js');
+    return markCompanyProvisionPaid(companyId, data || {}, reqUser);
+  },
+
   /**
    * Approve a pending Create-user draft → provision tenant + allow login.
+   * Requires client package payment (Paid) first.
    */
   async approveCompanyTenant(companyId, reqUser) {
     assertPlatformProvisioner(reqUser);
@@ -660,6 +683,87 @@ export const hqService = {
       tenants: visibleTenants.map(mapTenantForHqResponse),
       stats,
       planOptions: packages,
+    };
+  },
+
+  /** Free Jobs / try-free landing tenants + their monthly publish quota. */
+  async listFreeJobTenants(reqUser) {
+    assertPlatformProvisioner(reqUser);
+    let tenants = await headquartersAuthService.listTenants();
+    tenants = await enrichTenantsFromLandingSignups(tenants);
+    const freeJobs = tenants.filter((t) => isHqTrialTenant(t) && !t.isDeleted);
+
+    const { getJobPostingQuotaSnapshot } = await import(
+      '../job-posting-plan/jobPostingPlan.service.js'
+    );
+
+    const rows = [];
+    for (const tenant of freeJobs) {
+      const base = mapTenantForHqResponse(tenant);
+      let jobPostingQuota = null;
+      const dbName = String(tenant.tenantDbName || '').trim();
+      if (dbName) {
+        try {
+          jobPostingQuota = await runWithTenantContext(dbName, () => getJobPostingQuotaSnapshot());
+        } catch (err) {
+          console.warn(
+            '[hq] free-jobs quota read failed for',
+            dbName,
+            err?.message || err,
+          );
+        }
+      }
+      rows.push({ ...base, jobPostingQuota });
+    }
+
+    return {
+      tenants: rows,
+      stats: {
+        total: rows.length,
+        agency: rows.filter((t) => t.organizationType === 'agency').length,
+        standalone: rows.filter((t) => t.organizationType === 'standalone').length,
+        withDb: rows.filter((t) => Boolean(t.tenantDbName)).length,
+      },
+    };
+  },
+
+  async setTenantJobPostingQuota(data, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const email = normalizeTenantEmail(data?.email);
+    if (!email) throw new Error('email is required');
+
+    const monthlyLimit = Math.max(1, Math.floor(Number(data?.monthlyLimit) || 0));
+    if (!monthlyLimit) throw new Error('monthlyLimit must be at least 1');
+
+    const tier = String(data?.tier || '').toLowerCase() === 'premium' ? 'premium' : 'free';
+    const billingCycle = data?.billingCycle === 'annual' ? 'annual' : 'monthly';
+    const premiumUntilDays = Math.max(1, Math.floor(Number(data?.premiumUntilDays) || 30));
+    const note = String(data?.note || '').trim();
+
+    const tenants = await headquartersAuthService.listTenants();
+    const existing = tenants.find((t) => normalizeTenantEmail(t.email) === email);
+    if (!existing) throw new Error('Tenant not found');
+    const tenantDbName = String(existing.tenantDbName || '').trim();
+    if (!tenantDbName) {
+      throw new Error('Tenant database is not provisioned yet');
+    }
+
+    const { hqSetJobPostingPlan } = await import('../job-posting-plan/jobPostingPlan.service.js');
+    const snapshot = await runWithTenantContext(tenantDbName, () =>
+      hqSetJobPostingPlan({
+        monthlyLimit,
+        tier,
+        billingCycle,
+        premiumUntilDays,
+        note: note || `HQ override by ${reqUser?.email || 'hq'}`,
+        activatedBy: reqUser?.email || 'hq',
+      }),
+    );
+
+    return {
+      email,
+      tenantDbName,
+      jobPostingQuota: snapshot,
     };
   },
 
@@ -964,6 +1068,164 @@ export const hqService = {
     };
   },
 
+  /**
+   * HQ: create Razorpay order to sell a coin top-up to a tenant (or collect payment in-office).
+   * After payment, call confirmTenantCoinTopUp with the Razorpay response.
+   */
+  async createTenantCoinTopUpOrder(data, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const email = String(data?.email || '').trim().toLowerCase();
+    const coinsToAdd = Math.max(1, Math.floor(Number(data?.coinsToAdd) || 0));
+    const amountUsd = Number.parseFloat(String(data?.amountUsd ?? '').replace(/,/g, ''));
+    if (!email) throw new Error('email is required');
+    if (!coinsToAdd) throw new Error('coinsToAdd must be at least 1');
+    if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+      throw new Error('amountUsd must be a positive number');
+    }
+
+    const tenants = await headquartersAuthService.listTenants();
+    const existing = tenants.find((t) => String(t.email || '').toLowerCase() === email);
+    if (!existing) throw new Error('Tenant not found');
+
+    const {
+      createRazorpayOrder,
+      getRazorpayPublicConfig,
+    } = await import('../payment/razorpay.service.js');
+    const { getRazorpayConfig } = await import('../payment/razorpay.config.js');
+    const { buildUpiPayUri } = await import('../payment/upi.utils.js');
+
+    const config = getRazorpayConfig();
+    const amountPaise = Math.max(100, Math.round(amountUsd * config.usdToInrRate * 100));
+    const amountInr = (amountPaise / 100).toFixed(2);
+    const description = `HQ AI coin top-up: ${coinsToAdd} coins for ${email}`;
+    const publicConfig = getRazorpayPublicConfig();
+
+    if (!publicConfig.enabled) {
+      const orderId = `order_clone_hq_topup_${Date.now()}`;
+      return {
+        mode: 'clone',
+        orderId,
+        amount: amountPaise,
+        amountPaise,
+        amountInr,
+        currency: publicConfig.currency,
+        merchantName: publicConfig.merchantName,
+        merchantUpi: publicConfig.merchantUpi,
+        email,
+        coinsToAdd,
+        description,
+        upiPayLink: buildUpiPayUri({
+          merchantUpi: publicConfig.merchantUpi,
+          merchantName: publicConfig.merchantName,
+          amountInr: Number(amountInr),
+          transactionNote: description,
+          transactionRef: orderId,
+        }),
+      };
+    }
+
+    const order = await createRazorpayOrder({
+      amountPaise,
+      receipt: `hqtop_${Date.now()}`.slice(0, 40),
+      notes: {
+        type: 'hq_tenant_coin_topup',
+        email,
+        coinsToAdd: String(coinsToAdd),
+        tenantDbName: String(existing.tenantDbName || ''),
+        amountUsd: String(amountUsd),
+      },
+    });
+
+    return {
+      mode: 'live',
+      orderId: order.id,
+      amount: order.amount,
+      amountPaise: order.amount,
+      amountInr,
+      currency: order.currency,
+      keyId: publicConfig.keyId,
+      merchantName: publicConfig.merchantName,
+      merchantUpi: publicConfig.merchantUpi,
+      email,
+      coinsToAdd,
+      description,
+    };
+  },
+
+  async confirmTenantCoinTopUp(data, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const email = String(data?.email || '').trim().toLowerCase();
+    const coinsToAdd = Math.max(1, Math.floor(Number(data?.coinsToAdd) || 0));
+    const amountUsd = Number.parseFloat(String(data?.amountUsd ?? '').replace(/,/g, ''));
+    if (!email) throw new Error('email is required');
+    if (!coinsToAdd) throw new Error('coinsToAdd must be at least 1');
+
+    const {
+      getRazorpayPublicConfig,
+      verifyRazorpayPaymentSignature,
+      assertRazorpayPaymentCaptured,
+    } = await import('../payment/razorpay.service.js');
+    const { getRazorpayConfig } = await import('../payment/razorpay.config.js');
+    const publicConfig = getRazorpayPublicConfig();
+    const config = getRazorpayConfig();
+
+    if (publicConfig.enabled) {
+      const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = data || {};
+      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+        throw new Error('Complete Razorpay payment is required');
+      }
+      if (!Number.isFinite(amountUsd) || amountUsd <= 0) {
+        throw new Error('amountUsd must be a positive number');
+      }
+      verifyRazorpayPaymentSignature({
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        signature: razorpaySignature,
+      });
+      await assertRazorpayPaymentCaptured({
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        expectedAmountPaise: Math.max(100, Math.round(amountUsd * config.usdToInrRate * 100)),
+        expectedNotes: {
+          type: 'hq_tenant_coin_topup',
+          email,
+          coinsToAdd: String(coinsToAdd),
+        },
+      });
+    }
+
+    const tenants = await headquartersAuthService.listTenants();
+    const existing = tenants.find((t) => String(t.email || '').trim().toLowerCase() === email);
+    if (!existing) throw new Error('Tenant not found');
+    const current = Math.max(0, Math.floor(Number(existing.subscriptionPlan?.coins) || 0));
+    const next = current + coinsToAdd;
+    const result = await this.setTenantCoins({ email, coins: next }, reqUser);
+
+    try {
+      const { appendTenantBillingTransaction } = await import('./hq-billing-ledger.service.js');
+      await appendTenantBillingTransaction({
+        tenantDbName: String(existing.tenantDbName || ''),
+        tenantEmail: email,
+        actorEmail: String(reqUser?.email || '').trim().toLowerCase(),
+        type: 'COIN_PURCHASE',
+        amount: coinsToAdd,
+        balanceAfter: next,
+        unit: 'coins',
+        description: `HQ Razorpay coin top-up (+${coinsToAdd})`,
+        reference: String(data?.razorpayPaymentId || data?.paymentReference || `hq_topup_${Date.now()}`),
+      });
+    } catch {
+      /* ledger best-effort */
+    }
+
+    return {
+      ...result,
+      coinsAdded: coinsToAdd,
+      previous: current,
+      message: `Added ${coinsToAdd} AI coins. New balance: ${next}.`,
+    };
+  },
+
   async listAiFeatures(reqUser) {
     assertPlatformProvisioner(reqUser);
     const { hqAiFeaturesService } = await import('./hq-ai-features.service.js');
@@ -986,6 +1248,18 @@ export const hqService = {
     assertPlatformProvisioner(reqUser);
     const { hqAiCoinPacksService } = await import('./hq-ai-coin-packs.service.js');
     return hqAiCoinPacksService.savePacks(data, reqUser);
+  },
+
+  async listFreeJobPacks(reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const { hqFreeJobPacksService } = await import('./hq-free-job-packs.service.js');
+    return { packs: await hqFreeJobPacksService.listPacks({ includeInactive: true }) };
+  },
+
+  async saveFreeJobPacks(data, reqUser) {
+    assertPlatformProvisioner(reqUser);
+    const { hqFreeJobPacksService } = await import('./hq-free-job-packs.service.js');
+    return hqFreeJobPacksService.savePacks(data, reqUser);
   },
 
   async getPhase1TokenConfig(reqUser) {
@@ -1425,9 +1699,9 @@ export const hqService = {
     return hqPortalService.getPortalOverview();
   },
 
-  async listAllCandidates(reqUser) {
+  async listAllCandidates(reqUser, params = {}) {
     assertPlatformProvisioner(reqUser);
-    return hqPortalService.listAllCandidates();
+    return hqPortalService.listAllCandidates(params);
   },
 
   async listKycInterviewers(reqUser) {

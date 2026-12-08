@@ -1,7 +1,7 @@
 /* hq API */
 import { apiFetch, apiFetchFormData } from './core';
 import { dedupeCompanyNamedPayload } from '../companyNameKey';
-import type { CreateClientData, CreateLeadData, HqAccountSupportLookup, HqAiCoinPack, HqAiFeature, HqAnalyticsPayload, HqBillingCandidateLedgerPayload, HqBillingEmployerLedgerPayload, HqBillingPayload, HqCandidateBehaviorAnalysis, HqCompanyApiRow, HqCompanyStats, HqCourseCertificate, HqCourseEnrollmentResult, HqCoursePayload, HqCourseRow, HqCourseStats, HqCustomReportRow, HqDemoRequestApiRow, HqDemoStats, HqHelpTicket, HqHelpTicketMessage, HqHelpTicketStats, HqHelpTicketStatus, HqKycInterviewerRow, HqLeadApiRow, HqLeadStats, HqLeadStorageInfo, HqPermissionRow, HqPortalCandidateRow, HqPortalJobRow, HqPortalStats, HqPortalStorageInfo, HqPushJobsToFeedsResult, HqRoleRow, HqSubscriptionPackage, HqSupportTicket, HqSupportTicketMessage, HqSupportTicketPriority, HqSupportTicketStats, HqSupportTicketStatus, HqSyncTenantJobsToPhase1Result, HqTeamMemberRow, HqTeamMemberStatus, HqTeamStats, HqTenantBehaviorAnalysis, HqTenantRow, HqTenantSubscriptionPlan, HqTenantUsersCredentials } from './types';
+import type { CreateClientData, CreateLeadData, HqAccountSupportLookup, HqAiCoinPack, HqFreeJobPack, HqAiFeature, HqAnalyticsPayload, HqBillingCandidateLedgerPayload, HqBillingEmployerLedgerPayload, HqBillingPayload, HqCandidateBehaviorAnalysis, HqCompanyApiRow, HqCompanyStats, HqCourseCertificate, HqCourseEnrollmentResult, HqCoursePayload, HqCourseRow, HqCourseStats, HqCustomReportRow, HqDemoRequestApiRow, HqDemoStats, HqHelpTicket, HqHelpTicketMessage, HqHelpTicketStats, HqHelpTicketStatus, HqKycInterviewerRow, HqLeadApiRow, HqLeadStats, HqLeadStorageInfo, HqPermissionRow, HqPortalCandidateRow, HqPortalJobRow, HqPortalStats, HqPortalStorageInfo, HqPushJobsToFeedsResult, HqRoleRow, HqSubscriptionPackage, HqSupportTicket, HqSupportTicketMessage, HqSupportTicketPriority, HqSupportTicketStats, HqSupportTicketStatus, HqSyncTenantJobsToPhase1Result, HqTeamMemberRow, HqTeamMemberStatus, HqTeamStats, HqTenantBehaviorAnalysis, HqTenantRow, HqTenantSubscriptionPlan, HqTenantUsersCredentials, SubscriptionPaymentOrder } from './types';
 
 
 export type HqProvisionTenantBody = {
@@ -83,6 +83,34 @@ export async function apiHqRejectCompanyProvisionDraft(companyId: string) {
   );
 }
 
+/** Generate Razorpay payment link for the Create-user package on a pending company. */
+export async function apiHqCreateCompanyPaymentLink(companyId: string) {
+  return apiFetch<{
+    company: HqCompanyApiRow;
+    payment: HqCompanyApiRow['provisionPayment'];
+    alreadyPaid?: boolean;
+  }>(`/hq/companies/${encodeURIComponent(companyId)}/payment-link`, {
+    method: 'POST',
+    auth: true,
+    body: {},
+  });
+}
+
+/** Mark company package payment as paid (clone / offline collection). */
+export async function apiHqMarkCompanyProvisionPaid(
+  companyId: string,
+  body?: { paymentReference?: string },
+) {
+  return apiFetch<{
+    company: HqCompanyApiRow;
+    payment: HqCompanyApiRow['provisionPayment'];
+  }>(`/hq/companies/${encodeURIComponent(companyId)}/mark-paid`, {
+    method: 'POST',
+    auth: true,
+    body: body || {},
+  });
+}
+
 export async function apiHqListPackages() {
   return apiFetch<{
     packages: HqSubscriptionPackage[];
@@ -154,6 +182,65 @@ export async function apiHqListTenants() {
     };
     planOptions: HqSubscriptionPackage[];
   }>('/hq/tenants', { auth: true });
+}
+
+export type HqFreeJobTenantQuota = {
+  monthKey: string;
+  tier: string;
+  limit: number;
+  used: number;
+  remaining: number;
+  canPublish: boolean;
+  premiumUntil?: string | null;
+  freeLimit?: number;
+  premiumLimit?: number;
+};
+
+export type HqFreeJobTenantRow = HqTenantRow & {
+  jobPostingQuota?: HqFreeJobTenantQuota | null;
+};
+
+export async function apiHqListFreeJobTenants() {
+  return apiFetch<{
+    tenants: HqFreeJobTenantRow[];
+    stats: {
+      total: number;
+      agency: number;
+      standalone: number;
+      withDb: number;
+    };
+  }>('/hq/free-job-tenants', { auth: true });
+}
+
+export async function apiHqSetFreeJobTenantQuota(body: {
+  email: string;
+  monthlyLimit: number;
+  tier?: 'free' | 'premium';
+  billingCycle?: 'monthly' | 'annual';
+  premiumUntilDays?: number;
+  note?: string;
+}) {
+  return apiFetch<{
+    email: string;
+    tenantDbName: string;
+    jobPostingQuota: HqFreeJobTenantQuota;
+  }>('/hq/free-job-tenants/quota', {
+    method: 'PUT',
+    auth: true,
+    body,
+  });
+}
+
+export async function apiHqListFreeJobPacks() {
+  return apiFetch<{ packs: HqFreeJobPack[] }>('/hq/free-job-packs', { auth: true });
+}
+
+export async function apiHqSaveFreeJobPacks(body: { packs: HqFreeJobPack[] }) {
+  return apiFetch<{ packs: HqFreeJobPack[] }>('/hq/free-job-packs', {
+    method: 'PUT',
+    auth: true,
+    body,
+  });
 }
 
 export async function apiHqAccountSupportLookup(params: {
@@ -776,15 +863,28 @@ export async function apiHqListPortal() {
   }>('/hq/portal', { auth: true });
 }
 
-export async function apiHqListCandidates() {
+export async function apiHqListCandidates(params?: {
+  cursor?: string;
+  limit?: number;
+  origin?: string;
+  search?: string;
+}) {
+  const qs = new URLSearchParams();
+  if (params?.cursor) qs.set('cursor', params.cursor);
+  if (params?.limit) qs.set('limit', String(params.limit));
+  if (params?.origin) qs.set('origin', params.origin);
+  if (params?.search) qs.set('search', params.search);
+  const query = qs.toString();
   return apiFetch<{
     candidates: HqPortalCandidateRow[];
     stats: Pick<
       HqPortalStats,
       'totalCandidates' | 'portalCandidates' | 'commonCandidates' | 'phase2Candidates' | 'tenantCount'
     >;
+    /** Present when served from the GCI (HQ_GCI_ENABLED=1); null/absent on the legacy merge. */
+    nextCursor?: string | null;
     storage: HqPortalStorageInfo;
-  }>('/hq/candidates', { auth: true });
+  }>(`/hq/candidates${query ? `?${query}` : ''}`, { auth: true });
 }
 
 export async function apiHqListKycInterviewers() {
@@ -1097,6 +1197,36 @@ export async function apiHqSetTenantCoins(body: { email: string; coins: number }
     coins: number;
     subscriptionPlan: HqTenantSubscriptionPlan | null;
   }>('/hq/tenants/coins', { method: 'PUT', auth: true, body });
+}
+
+export async function apiHqCreateTenantCoinTopUpOrder(body: {
+  email: string;
+  coinsToAdd: number;
+  amountUsd: number;
+}) {
+  return apiFetch<SubscriptionPaymentOrder & { email?: string; coinsToAdd?: number }>(
+    '/hq/tenants/coins/topup-order',
+    { method: 'POST', auth: true, body },
+  );
+}
+
+export async function apiHqConfirmTenantCoinTopUp(body: {
+  email: string;
+  coinsToAdd: number;
+  amountUsd: number;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  razorpaySignature?: string;
+  paymentReference?: string;
+}) {
+  return apiFetch<{
+    email: string;
+    coins: number;
+    coinsAdded: number;
+    previous: number;
+    message: string;
+    subscriptionPlan: HqTenantSubscriptionPlan | null;
+  }>('/hq/tenants/coins/topup-confirm', { method: 'POST', auth: true, body });
 }
 
 export async function apiHqListAiFeatures() {
