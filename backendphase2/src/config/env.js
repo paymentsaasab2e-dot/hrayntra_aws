@@ -246,6 +246,13 @@ export const env = {
   HQ_GCI_ENABLED: process.env.HQ_GCI_ENABLED === '1',
   /** Tenant Candidate Directory list path for GET /candidates. Default off — legacy getAll serves until TCD Phase 4. */
   TCD_ENABLED: process.env.TCD_ENABLED === '1',
+  /** Tenant Job Directory list path for GET /jobs. Default off — slim Prisma getAll serves until TJD prove. */
+  TJD_ENABLED: process.env.TJD_ENABLED === '1',
+  /**
+   * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
+   * Ignored when TJD_ENABLED=1. Never set on live.
+   */
+  JOBS_LIST_HEAVY: process.env.JOBS_LIST_HEAVY === '1',
   /** Job portal Mongo URL (applications + portal candidates). Falls back to DATABASE_URL when unset. */
   JOB_PORTAL_DATABASE_URL: process.env.JOB_PORTAL_DATABASE_URL,
   /**

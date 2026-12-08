@@ -74,6 +74,7 @@ import {
   queueAiEntryRecommendation,
   buildEntitySnapshot,
 } from '../../services/aiEntryRecommendation.service.js';
+import { tjdSyncService } from './tenant-job-directory/tjd.sync.service.js';
 
 /** Cap ranked search window — score in memory, then page. Keep small for typing latency. */
 const JOB_SEARCH_RANK_WINDOW = Math.min(
@@ -1823,113 +1824,135 @@ export const jobService = {
 
     // Slim list select: omit nested Prisma `_count` (batched after page fetch) and
     // heavy JSON/text blobs unused by the Jobs table (form schema, distribution, etc.).
-    const jobListSelect = {
+    // JOBS_LIST_HEAVY=1 (testing A/B only) restores pre-slim nested `_count` include.
+    const useHeavyList = Boolean(env.JOBS_LIST_HEAVY) && !env.TJD_ENABLED;
+    const jobListClientSelect = {
       id: true,
-      title: true,
-      description: true,
-      overview: true,
-      requirements: true,
-      skills: true,
-      preferredSkills: true,
-      keyResponsibilities: true,
-      candidateRequirements: true,
-      benefits: true,
-      location: true,
-      type: true,
-      status: true,
-      statusLabel: true,
-      clientId: true,
-      assignedToId: true,
-      createdById: true,
-      managerId: true,
-      orgUnitId: true,
-      participantIds: true,
-      openings: true,
-      experienceRequired: true,
-      education: true,
-      hiringManager: true,
-      hiringManagerId: true,
-      department: true,
-      jobCategory: true,
-      jobLocationType: true,
-      hot: true,
-      aiMatch: true,
-      noCandidates: true,
-      slaRisk: true,
-      expectedClosureDate: true,
-      workMode: true,
-      priority: true,
-      nationality: true,
-      country: true,
-      state: true,
-      city: true,
-      forecastRevenue: true,
-      salary: true,
-      supportingRecruiters: true,
-      applicationFormEnabled: true,
-      applyLinkToken: true,
-      showClientNamePublicly: true,
-      hqHideClientName: true,
-      postingCompanyName: true,
-      visibility: true,
-      publishToAdzuna: true,
-      publishToCareerjet: true,
-      firstPublishedAt: true,
-      postedDate: true,
-      createdAt: true,
-      updatedAt: true,
-      isDeleted: true,
-      client: {
-        select: {
-          id: true,
-          companyName: true,
-          logo: true,
-          emails: true,
-          teamMemberEmail: true,
-          // Skip nested contacts on search — big latency win while typing.
-          ...(hasSearch || hasIds
-            ? {}
-            : {
-                contacts: {
-                  where: { status: 'ACTIVE' },
-                  orderBy: { updatedAt: 'desc' },
-                  take: 10,
-                  select: { email: true, contactType: true },
-                },
-              }),
-        },
-      },
-      assignedTo: {
-        select: JOB_ASSIGNEE_SELECT,
-      },
-      manager: {
-        select: { id: true, name: true, email: true },
-      },
-      createdBy: {
-        select: USER_BRIEF_SELECT,
-      },
-      pipelineStages: {
-        select: {
-          id: true,
-          name: true,
-          order: true,
-          color: true,
-          systemRole: true,
-        },
-        orderBy: { order: 'asc' },
-      },
+      companyName: true,
+      logo: true,
+      emails: true,
+      teamMemberEmail: true,
+      // Skip nested contacts on search — big latency win while typing.
+      ...(hasSearch || hasIds
+        ? {}
+        : {
+            contacts: {
+              where: { status: 'ACTIVE' },
+              orderBy: { updatedAt: 'desc' },
+              take: 10,
+              select: { email: true, contactType: true },
+            },
+          }),
     };
+    const jobListSelect = useHeavyList
+      ? null
+      : {
+          id: true,
+          title: true,
+          description: true,
+          overview: true,
+          requirements: true,
+          skills: true,
+          preferredSkills: true,
+          keyResponsibilities: true,
+          candidateRequirements: true,
+          benefits: true,
+          location: true,
+          type: true,
+          status: true,
+          statusLabel: true,
+          clientId: true,
+          assignedToId: true,
+          createdById: true,
+          managerId: true,
+          orgUnitId: true,
+          participantIds: true,
+          openings: true,
+          experienceRequired: true,
+          education: true,
+          hiringManager: true,
+          hiringManagerId: true,
+          department: true,
+          jobCategory: true,
+          jobLocationType: true,
+          hot: true,
+          aiMatch: true,
+          noCandidates: true,
+          slaRisk: true,
+          expectedClosureDate: true,
+          workMode: true,
+          priority: true,
+          nationality: true,
+          country: true,
+          state: true,
+          city: true,
+          forecastRevenue: true,
+          salary: true,
+          supportingRecruiters: true,
+          applicationFormEnabled: true,
+          applyLinkToken: true,
+          showClientNamePublicly: true,
+          hqHideClientName: true,
+          postingCompanyName: true,
+          visibility: true,
+          publishToAdzuna: true,
+          publishToCareerjet: true,
+          firstPublishedAt: true,
+          postedDate: true,
+          createdAt: true,
+          updatedAt: true,
+          isDeleted: true,
+          client: { select: jobListClientSelect },
+          assignedTo: { select: JOB_ASSIGNEE_SELECT },
+          manager: { select: { id: true, name: true, email: true } },
+          createdBy: { select: USER_BRIEF_SELECT },
+          pipelineStages: {
+            select: {
+              id: true,
+              name: true,
+              order: true,
+              color: true,
+              systemRole: true,
+            },
+            orderBy: { order: 'asc' },
+          },
+        };
+    const jobListInclude = useHeavyList
+      ? {
+          client: { select: jobListClientSelect },
+          assignedTo: { select: JOB_ASSIGNEE_SELECT },
+          manager: { select: { id: true, name: true, email: true } },
+          createdBy: { select: USER_BRIEF_SELECT },
+          pipelineStages: {
+            select: {
+              id: true,
+              name: true,
+              order: true,
+              color: true,
+              systemRole: true,
+              _count: { select: { entries: true } },
+            },
+            orderBy: { order: 'asc' },
+          },
+          _count: {
+            select: { matches: true, interviews: true, placements: true, applications: true },
+          },
+        }
+      : null;
 
     const orgScope = await getRequestOrgScope(req);
     let jobs;
     let total;
+    const jobFindArgs = useHeavyList
+      ? { include: jobListInclude }
+      : { select: jobListSelect };
     const loadPagedJobs = () =>
       Promise.all([
         prisma.job.findMany({
           where: scopedWhere,
           skip,
           take: limit,
-          select: jobListSelect,
+          ...jobFindArgs,
           orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         }),
         prisma.job.count({ where: scopedWhere }),
@@ -1939,7 +1962,7 @@ export const jobService = {
       jobs = pageIds.length
         ? await prisma.job.findMany({
             where: { AND: [scopedWhere, { id: { in: pageIds } }] },
-            select: jobListSelect,
+            ...jobFindArgs,
           })
         : [];
       const order = new Map(pageIds.map((id, index) => [id, index]));
@@ -1979,10 +2002,10 @@ export const jobService = {
         }
       }
       const jobIds = jobs.map((job) => job.id);
-      const [jobsWithRelationCounts, appliedCountMap] = await Promise.all([
-        attachJobListRelationCounts(jobs),
-        getMergedAppliedCountByJobId(jobIds),
-      ]);
+      const appliedCountMap = await getMergedAppliedCountByJobId(jobIds);
+      const jobsWithRelationCounts = useHeavyList
+        ? jobs
+        : await attachJobListRelationCounts(jobs);
       const mergedJobs = attachAppliedCountsToJobs(jobsWithRelationCounts, appliedCountMap);
       const withAudit = await prepareListWithAuditMeta(mergedJobs, ENTITY_TYPES.JOB);
       return formatPaginationResponse(withAudit, page, limit, total);
@@ -2455,6 +2478,10 @@ export const jobService = {
     if (publishBlocked) {
       throw buildJobPublishQuotaError(publishCheck.quota, { jobId: job.id, draftSaved: true });
     }
+
+    void tjdSyncService.syncFromJobWrite(job.id).catch((err) => {
+      console.warn('[tjd] create sync skipped:', err?.message || err);
+    });
 
     return enrichJobWithAssessments(job);
   },
@@ -3089,6 +3116,10 @@ export const jobService = {
       console.error(`Failed to sync job ${id} to job portal DB:`, syncError?.message || syncError);
     }
 
+    void tjdSyncService.syncFromJobWrite(id).catch((err) => {
+      console.warn('[tjd] update sync skipped:', err?.message || err);
+    });
+
     return enrichJobWithAssessments(updated);
   },
 
@@ -3134,6 +3165,10 @@ export const jobService = {
         clientId: currentJob.clientId || undefined,
       });
     }
+
+    void tjdSyncService.syncFromJobWrite(id, { remove: true }).catch((err) => {
+      console.warn('[tjd] delete sync skipped:', err?.message || err);
+    });
 
     return { message: 'Job moved to Recycle Bin' };
   },
@@ -3229,6 +3264,9 @@ export const jobService = {
         console.error('Failed to log job restore activity:', err);
       }
     }
+    void tjdSyncService.syncFromJobWrite(id).catch((err) => {
+      console.warn('[tjd] restore sync skipped:', err?.message || err);
+    });
     return { message: 'Job restored' };
   },
 

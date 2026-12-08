@@ -91,7 +91,19 @@ export const jobController = {
 
   async getAll(req, res) {
     try {
-      const result = await jobService.getAll(req);
+      const placementPicker =
+        req.query?.placementPicker === 'true' ||
+        req.query?.placementPicker === '1' ||
+        req.query?.placementPicker === true;
+      // TJD flag gate: thin headquarters index for default Jobs list.
+      // Placement picker stays on lean Prisma path. Candidates/Mine/TCD untouched.
+      let result;
+      if (env.TJD_ENABLED && !placementPicker) {
+        const { tjdListService } = await import('./tenant-job-directory/tjd.list.service.js');
+        result = await tjdListService.listJobs(req);
+      } else {
+        result = await jobService.getAll(req);
+      }
       sendResponse(res, 200, 'Jobs retrieved successfully', result);
     } catch (error) {
       sendError(res, 500, error.message, error);
