@@ -1,4 +1,5 @@
 import { prisma, getActiveTenantDbName, getJobPortalPrismaClient } from '../../config/prisma.js';
+import { env } from '../../config/env.js';
 import { getPaginationParams, formatPaginationResponse } from '../../utils/pagination.js';
 import { dbLogger } from '../../utils/db-logger.js';
 import activityService from '../../services/activityService.js';
@@ -687,9 +688,15 @@ async function findExistingClientImportDuplicate(companyName) {
 
 export const clientService = {
   async getAll(req) {
-    await mergeDuplicateClientsByCompanyName().catch((err) => {
-      console.warn('Client duplicate merge skipped:', err?.message || err);
-    });
+    const slim = Boolean(env.CLIENTS_SLIM_ENABLED);
+    const t0 = Date.now();
+    // Heavy path: collapse punctuation/legal-suffix duplicates (+ portal) on every first list hit.
+    // Slim: never merge on list — merge belongs to admin/import tooling, not GET /clients.
+    if (!slim) {
+      await mergeDuplicateClientsByCompanyName().catch((err) => {
+        console.warn('Client duplicate merge skipped:', err?.message || err);
+      });
+    }
     const { page, limit, skip } = getPaginationParams(req);
     const { status, assignedToId, search, ids } = req.query;
     const includeContacts = req.query.includeContacts === 'true';
@@ -732,14 +739,15 @@ export const clientService = {
     if (recruitmentOnly) {
       const jobClientIds = await listClientIdsThatHaveJobs();
       // Same pool as Recruitment Clients page + member scope: enabled OR created-in-recruitment
-      // (plus anyone who already has jobs, then backfill recruitmentEnabled).
+      // (plus anyone who already has jobs).
       recruitmentMatch.push({
         OR: [
           ...recruitmentClientMatchWhere().OR,
           ...(jobClientIds.length ? [{ id: { in: jobClientIds } }] : []),
         ],
       });
-      if (jobClientIds.length) {
+      // Slim: do not write recruitmentEnabled backfill on every list load (was updateMany spam).
+      if (!slim && jobClientIds.length) {
         prisma.client
           .updateMany({
             where: {
@@ -756,7 +764,9 @@ export const clientService = {
     // `not: true` matches false, null, and missing-field documents (legacy rows from before
     // the soft-delete column existed) without tripping Prisma's "Argument isDeleted is missing".
     where = { AND: [where, { isDeleted: { not: true } }, ...recruitmentMatch] };
-    await unmarkLegacyRecruitmentOriginFlags();
+    if (!slim) {
+      await unmarkLegacyRecruitmentOriginFlags();
+    }
     where = applySystemWorkspaceExclusion(where, includeSystemClients);
 
     const superAdminScope = buildSuperAdminOwnerScope(req, ['assignedToId', 'createdById']);
@@ -888,11 +898,18 @@ export const clientService = {
         })
       : clients;
 
-    const withAudit = await prepareListWithAuditMeta(mergedClients, ENTITY_TYPES.CLIENT);
+    // Slim: build auditMeta from createdBy already on the row (no Activity scan).
+    const withAudit = slim
+      ? mergedClients.map((row) => ({ ...row, auditMeta: buildAuditMeta(row) }))
+      : await prepareListWithAuditMeta(mergedClients, ENTITY_TYPES.CLIENT);
     const visible = canViewAgreementTerms(req)
       ? withAudit
       : withAudit.map((row) => stripAgreementTermsFromRecord(row));
-    return formatPaginationResponse(visible, page, limit, total);
+    const payload = formatPaginationResponse(visible, page, limit, total);
+    console.info(
+      `[clients.list] slim=${slim ? 1 : 0} recruitment=${recruitmentOnly ? 1 : 0} page=${page} limit=${limit} fetched=${visible.length} total=${total} totalMs=${Date.now() - t0}`,
+    );
+    return payload;
   },
 
   async getById(id, req = null) {
