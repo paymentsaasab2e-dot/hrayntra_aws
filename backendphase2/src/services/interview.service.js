@@ -46,7 +46,6 @@ import {
   attachAuditMetaToEntity,
   buildAuditMeta,
 } from '../utils/listAuditMeta.js';
-import { env } from '../config/env.js';
 import { filterInterviewUserRowsForViewer } from './activityVisibility.service.js';
 import { ENTITY_TYPES } from './activityService.js';
 import { canViewAllAssignments } from '../utils/permissionScope.js';
