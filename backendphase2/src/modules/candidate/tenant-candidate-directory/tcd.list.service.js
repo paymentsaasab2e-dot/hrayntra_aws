@@ -3,7 +3,7 @@ import { formatPaginationResponse, getPaginationParams } from '../../../utils/pa
 import { decodeTcdCursor, encodeTcdCursor } from './tcd.types.js';
 import { tcdDocToCandidateRow } from './tcd.mapper.js';
 import { tcdRepository } from './tcd.repository.js';
-import { requesterVisibilityKeys } from './tcd.visibility.js';
+import { requesterMineScope, requesterVisibilityKeys } from './tcd.visibility.js';
 import { tcdSearchMongoFilter } from './tcd.search.js';
 
 function str(value) {
@@ -66,15 +66,27 @@ export const tcdListService = {
     const stage = String(req.query?.stage || req.query?.listFilters?.stage || '').trim();
     const jobId = String(req.query?.jobId || '').trim();
     const search = String(req.query?.search || '').trim().toLowerCase();
-    const visKeys = await requesterVisibilityKeys(req, { mine });
-    if (!visKeys.length) {
-      extra._id = { $in: [] };
+
+    let jobLoadMs = 0;
+    let jobIdCount = 0;
+    if (mine) {
+      const scope = await requesterMineScope(req);
+      jobLoadMs = scope.jobLoadMs;
+      jobIdCount = scope.jobIds.length;
+      Object.assign(extra, scope.filter);
+      // Mine stays tenant-only (no common-pool extras).
+      extra.origin = 'tenant';
     } else {
-      extra.visibilityKeys = { $in: visKeys };
+      const visKeys = await requesterVisibilityKeys(req, { mine: false });
+      if (!visKeys.length) {
+        extra._id = { $in: [] };
+      } else {
+        extra.visibilityKeys = { $in: visKeys };
+      }
     }
+
     // All matches live getAll common=1 (tenant crm + Phase 1 extras). Mine stays tenant-only.
     const includeCommonPool = !mine;
-    if (mine) extra.origin = 'tenant';
     if (assignedToId) extra.assignedToId = assignedToId;
     if (stage) extra.stage = { $regex: `^${escapeRegex(stage)}$`, $options: 'i' };
     if (jobId) extra.jobIds = jobId;
@@ -85,20 +97,29 @@ export const tcdListService = {
 
     const cursor = decodeTcdCursor(req.query?.cursor);
     const fetchLimit = includeCommonPool ? (limit + 1) * 2 : limit + 1;
-    const docs = await tcdRepository.list({
+
+    const tQuery = Date.now();
+    const listPromise = tcdRepository.list({
       tenantDbName,
       filter: extra,
       cursor,
       limit: fetchLimit,
     });
+    const countPromise = cursor
+      ? Promise.resolve(null)
+      : includeCommonPool
+        ? tcdRepository.countDistinctPeople({ tenantDbName, filter: extra })
+        : tcdRepository.count({ tenantDbName, filter: extra });
+
+    const [docs, counted] = await Promise.all([listPromise, countPromise]);
+    const queryMs = Date.now() - tQuery;
+
     const uniqueDocs = includeCommonPool ? dedupeTcdDocsPreferTenant(docs) : docs;
     const hasMore = uniqueDocs.length > limit;
     const pageDocs = uniqueDocs.slice(0, limit);
     const total = cursor
       ? page * limit + pageDocs.length + (hasMore ? 1 : 0)
-      : includeCommonPool
-        ? await tcdRepository.countDistinctPeople({ tenantDbName, filter: extra })
-        : await tcdRepository.count({ tenantDbName, filter: extra });
+      : counted;
 
     const data = pageDocs.map(tcdDocToCandidateRow);
     const payload = formatPaginationResponse(data, page, limit, total);
@@ -113,7 +134,7 @@ export const tcdListService = {
     };
     const totalMs = Date.now() - t0;
     console.info(
-      `[candidates.list] tcd=1 mine=${mine ? 1 : 0} common=${includeCommonPool ? 1 : 0} page=${page} limit=${limit} fetched=${data.length} total=${total} tenant=${tenantDbName} totalMs=${totalMs}`,
+      `[candidates.list] tcd=1 mine=${mine ? 1 : 0} common=${includeCommonPool ? 1 : 0} page=${page} limit=${limit} fetched=${data.length} total=${total} tenant=${tenantDbName} jobLoadMs=${jobLoadMs} jobs=${jobIdCount} queryMs=${queryMs} totalMs=${totalMs}`,
     );
     return payload;
   },
