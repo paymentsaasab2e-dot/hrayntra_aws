@@ -308,9 +308,10 @@ for (const tenant of tenants) {
       try {
         const enrich = await enrichJob(client.db(tenant), job);
         const doc = toTjdDoc(job, tenant, enrich);
+        const { dedupeKey, ...rest } = doc;
         await tjd.updateOne(
-          { tenantDbName: tenant, dedupeKey: doc.dedupeKey },
-          { $set: doc, $setOnInsert: { dedupeKey: doc.dedupeKey } },
+          { tenantDbName: tenant, dedupeKey },
+          { $set: { ...rest, tenantDbName: tenant }, $setOnInsert: { dedupeKey } },
           { upsert: true },
         );
         upserted += 1;

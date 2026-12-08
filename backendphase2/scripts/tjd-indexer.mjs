@@ -418,9 +418,10 @@ async function processTenant({ tjd, wmCol, tenantDb, tenantDbName, watermark }) 
         // Keep soft-deleted row with visibility 0 for consistency with write-through.
         const enrich = await enrichJob(tenantDb, job);
         const mapped = toTjdDoc(job, tenantDbName, enrich);
+        const { dedupeKey, ...rest } = mapped;
         await tjd.updateOne(
-          { tenantDbName, dedupeKey: mapped.dedupeKey },
-          { $set: mapped, $setOnInsert: { dedupeKey: mapped.dedupeKey } },
+          { tenantDbName, dedupeKey },
+          { $set: { ...rest, tenantDbName }, $setOnInsert: { dedupeKey } },
           { upsert: true },
         );
         upserted += 1;
@@ -428,9 +429,10 @@ async function processTenant({ tjd, wmCol, tenantDb, tenantDbName, watermark }) 
       }
       const enrich = await enrichJob(tenantDb, job);
       const mapped = toTjdDoc(job, tenantDbName, enrich);
+      const { dedupeKey, ...rest } = mapped;
       await tjd.updateOne(
-        { tenantDbName, dedupeKey: mapped.dedupeKey },
-        { $set: mapped, $setOnInsert: { dedupeKey: mapped.dedupeKey } },
+        { tenantDbName, dedupeKey },
+        { $set: { ...rest, tenantDbName }, $setOnInsert: { dedupeKey } },
         { upsert: true },
       );
       upserted += 1;
