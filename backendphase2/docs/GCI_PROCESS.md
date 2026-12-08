@@ -10,22 +10,21 @@
 4. Legacy merge behind flag until Phase 5 soak **48h** (24h absolute minimum) — **no** day-one delete.
 5. Phases **2, 3, 4, 5-delete** each need human **"go"** — agents do not self-advance. Soak may auto-evaluate at T+48h; delete only if soak PASS.
 
-## Current state (2026-11-29)
+## Current state (2026-12-09 Africa/Lagos)
 
 | Item | Value |
 |---|---|
-| GCI | 3960 |
-| Sources | commons 2795, portal 2853 |
-| Worker | `gci-indexer` Docker sidecar, live network |
-| Live flag | **1** (Phase 4 PASS 2026-11-29 02:28 UTC) |
-| Testing flag | **0** |
+| GCI | **4316** (grew from 3960 at Phase 4 flip) |
+| Worker | `gci-indexer` Docker sidecar, Up ~9d+ |
+| Live flag | **1** |
 | Soak T0 | 2026-11-29T02:28:00Z |
-| Soak T+48h | 2026-12-01T02:28:00Z |
-| Merge delete | **blocked** until soak PASS |
-| `main` merge | **blocked** until soak PASS + merge delete |
+| Soak T+48h | 2026-12-01T02:28:00Z — **PASS** (evaluated 2026-12-09; ~10d elapsed) |
+| Merge delete | **DONE** (Phase 5) — `listAllCandidates` is GCI-only |
+| Rollback | **L2 / L3 only** — see `global-candidate-index-ROLLBACK.md` (L1 gone) |
+| `main` merge | proceed after Phase 5 delete lands |
 
-## Phase 5 soak (in progress)
+## Phase 5 delete (done)
 
-Monitor: `/home/ubuntu/gci-indexer-logs/gci-soak.log` + cron every 6h.
-PASS: 0 HQ errors, p95 < 200 ms every 6h, GCI 3960 ± test writes, worker lag < 5s on new writes, sources 2795/2853, no HQ complaints.
-FAIL → keep merge, L1 if needed. Do not delete. Do not merge `main`.
+- Removed legacy portal+common merge block from `hq-portal.service.js` `listAllCandidates`.
+- GCI collection **not** dropped.
+- TCD / TJD / Dashboard / Clients / Leads / Pipeline untouched.
