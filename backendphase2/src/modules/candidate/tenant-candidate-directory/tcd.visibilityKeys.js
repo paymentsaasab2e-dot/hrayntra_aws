@@ -43,6 +43,23 @@ export function collectJobIds(doc, extra = {}) {
   return [...new Set(ids)];
 }
 
+/**
+ * Mine list mongo fragment. Prefer 2-key visibilityKeys + jobIds $in over
+ * hundreds of job:<id> visibility keys (keeps list indexes usable).
+ */
+export function buildMineTcdMongoFilter(userId, jobIds = []) {
+  const uid = str(userId);
+  if (!uid) return { _id: { $in: [] } };
+  const userKeys = [uid, mineKeyFor(uid)].filter(Boolean);
+  const jobs = [...new Set((Array.isArray(jobIds) ? jobIds : []).map(str).filter(Boolean))];
+  const parts = [];
+  if (userKeys.length) parts.push({ visibilityKeys: { $in: userKeys } });
+  if (jobs.length) parts.push({ jobIds: { $in: jobs } });
+  if (!parts.length) return { _id: { $in: [] } };
+  if (parts.length === 1) return parts[0];
+  return { $or: parts };
+}
+
 export function buildTcdVisibilityKeys(doc, extra = {}) {
   const keys = new Set([TCD_VIS_ALL]);
   const assignedToId = str(doc?.assignedToId || extra.assignedToId);

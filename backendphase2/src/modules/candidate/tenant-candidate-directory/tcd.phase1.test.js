@@ -2,7 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TCD_COLLECTION, TCD_INDEX_SPECS } from './tcd.types.js';
 import { toTcdUpsert, tcdDocToCandidateRow, normalizeTcdStage } from './tcd.mapper.js';
-import { buildTcdVisibilityKeys, mineKeyFor, jobKeyFor } from './tcd.visibilityKeys.js';
+import {
+  buildMineTcdMongoFilter,
+  buildTcdVisibilityKeys,
+  mineKeyFor,
+  jobKeyFor,
+} from './tcd.visibilityKeys.js';
 import { classifyTcdSearch, tcdSearchMongoFilter } from './tcd.search.js';
 import { env } from '../../../config/env.js';
 
@@ -116,4 +121,23 @@ test('two-token name search uses searchKeys after visibility', () => {
   assert.deepEqual(tcdSearchMongoFilter('Ada Lovelace'), {
     searchKeys: { $all: ['ada', 'lovelace'] },
   });
+});
+
+test('Mine TCD filter uses user keys + jobIds, not job: visibilityKeys', () => {
+  const empty = buildMineTcdMongoFilter('');
+  assert.deepEqual(empty, { _id: { $in: [] } });
+
+  const userOnly = buildMineTcdMongoFilter('u1', []);
+  assert.deepEqual(userOnly, {
+    visibilityKeys: { $in: ['u1', mineKeyFor('u1')] },
+  });
+
+  const withJobs = buildMineTcdMongoFilter('u1', ['j1', 'j2', 'j1']);
+  assert.deepEqual(withJobs, {
+    $or: [
+      { visibilityKeys: { $in: ['u1', mineKeyFor('u1')] } },
+      { jobIds: { $in: ['j1', 'j2'] } },
+    ],
+  });
+  assert.equal(JSON.stringify(withJobs).includes('job:j1'), false);
 });
