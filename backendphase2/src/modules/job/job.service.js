@@ -1451,6 +1451,94 @@ function attachAppliedCountsToJobs(jobs = [], appliedCountMap = new Map()) {
   });
 }
 
+/**
+ * Jobs list used to load relation sizes via Prisma nested `_count` on every row
+ * (job matches/interviews/placements/applications + per-stage entry counts). That
+ * path dominated list latency on large tenants. Fetch the page without nested
+ * counts, then attach sizes with a few groupBy queries scoped to the page ids.
+ */
+async function attachJobListRelationCounts(jobs = []) {
+  if (!Array.isArray(jobs) || !jobs.length) return jobs;
+
+  const jobIds = jobs.map((job) => job.id).filter(Boolean);
+  const stageIds = [];
+  for (const job of jobs) {
+    const stages = Array.isArray(job?.pipelineStages) ? job.pipelineStages : [];
+    for (const stage of stages) {
+      if (stage?.id) stageIds.push(stage.id);
+    }
+  }
+
+  const emptyGroups = [];
+  const [interviewGroups, placementGroups, matchGroups, entryGroups] = await Promise.all([
+    jobIds.length
+      ? prisma.interview.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    jobIds.length
+      ? prisma.placement.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    jobIds.length
+      ? prisma.match.groupBy({
+          by: ['jobId'],
+          where: { jobId: { in: jobIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+    stageIds.length
+      ? prisma.pipelineEntry.groupBy({
+          by: ['stageId'],
+          where: { stageId: { in: stageIds } },
+          _count: { _all: true },
+        })
+      : emptyGroups,
+  ]);
+
+  const interviewByJob = new Map(
+    (interviewGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const placementByJob = new Map(
+    (placementGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const matchByJob = new Map(
+    (matchGroups || []).map((row) => [row.jobId, Number(row?._count?._all || 0)]),
+  );
+  const entryByStage = new Map(
+    (entryGroups || []).map((row) => [row.stageId, Number(row?._count?._all || 0)]),
+  );
+
+  return jobs.map((job) => {
+    const stages = Array.isArray(job?.pipelineStages)
+      ? job.pipelineStages.map((stage) => {
+          const entries = Number(entryByStage.get(stage.id) || 0);
+          return {
+            ...stage,
+            entriesCount: entries,
+            _count: { ...(stage._count || {}), entries },
+          };
+        })
+      : job?.pipelineStages;
+    return {
+      ...job,
+      pipelineStages: stages,
+      _count: {
+        ...(job._count || {}),
+        matches: Number(matchByJob.get(job.id) || 0),
+        interviews: Number(interviewByJob.get(job.id) || 0),
+        placements: Number(placementByJob.get(job.id) || 0),
+        applications: Number(job?._count?.applications || 0),
+      },
+    };
+  });
+}
+
 function isJobLinkedMatchRow(match) {
   const evaluation = match?.evaluation;
   if (evaluation && typeof evaluation === 'object' && evaluation.origin != null) {
@@ -1733,7 +1821,64 @@ export const jobService = {
       return formatPaginationResponse(pickerJobs, pickerPage, pickerLimit, pickerTotal);
     }
 
-    const jobListInclude = {
+    // Slim list select: omit nested Prisma `_count` (batched after page fetch) and
+    // heavy JSON/text blobs unused by the Jobs table (form schema, distribution, etc.).
+    const jobListSelect = {
+      id: true,
+      title: true,
+      description: true,
+      overview: true,
+      requirements: true,
+      skills: true,
+      preferredSkills: true,
+      keyResponsibilities: true,
+      candidateRequirements: true,
+      benefits: true,
+      location: true,
+      type: true,
+      status: true,
+      statusLabel: true,
+      clientId: true,
+      assignedToId: true,
+      createdById: true,
+      managerId: true,
+      orgUnitId: true,
+      participantIds: true,
+      openings: true,
+      experienceRequired: true,
+      education: true,
+      hiringManager: true,
+      hiringManagerId: true,
+      department: true,
+      jobCategory: true,
+      jobLocationType: true,
+      hot: true,
+      aiMatch: true,
+      noCandidates: true,
+      slaRisk: true,
+      expectedClosureDate: true,
+      workMode: true,
+      priority: true,
+      nationality: true,
+      country: true,
+      state: true,
+      city: true,
+      forecastRevenue: true,
+      salary: true,
+      supportingRecruiters: true,
+      applicationFormEnabled: true,
+      applyLinkToken: true,
+      showClientNamePublicly: true,
+      hqHideClientName: true,
+      postingCompanyName: true,
+      visibility: true,
+      publishToAdzuna: true,
+      publishToCareerjet: true,
+      firstPublishedAt: true,
+      postedDate: true,
+      createdAt: true,
+      updatedAt: true,
+      isDeleted: true,
       client: {
         select: {
           id: true,
@@ -1770,12 +1915,8 @@ export const jobService = {
           order: true,
           color: true,
           systemRole: true,
-          _count: { select: { entries: true } },
         },
         orderBy: { order: 'asc' },
-      },
-      _count: {
-        select: { matches: true, interviews: true, placements: true, applications: true },
       },
     };
 
@@ -1788,7 +1929,7 @@ export const jobService = {
           where: scopedWhere,
           skip,
           take: limit,
-          include: jobListInclude,
+          select: jobListSelect,
           orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
         }),
         prisma.job.count({ where: scopedWhere }),
@@ -1798,7 +1939,7 @@ export const jobService = {
       jobs = pageIds.length
         ? await prisma.job.findMany({
             where: { AND: [scopedWhere, { id: { in: pageIds } }] },
-            include: jobListInclude,
+            select: jobListSelect,
           })
         : [];
       const order = new Map(pageIds.map((id, index) => [id, index]));
@@ -1837,8 +1978,12 @@ export const jobService = {
           job.assignedTo.name = formatUserDisplayName(job.assignedTo) || job.assignedTo.name;
         }
       }
-      const appliedCountMap = await getMergedAppliedCountByJobId(jobs.map((job) => job.id));
-      const mergedJobs = attachAppliedCountsToJobs(jobs, appliedCountMap);
+      const jobIds = jobs.map((job) => job.id);
+      const [jobsWithRelationCounts, appliedCountMap] = await Promise.all([
+        attachJobListRelationCounts(jobs),
+        getMergedAppliedCountByJobId(jobIds),
+      ]);
+      const mergedJobs = attachAppliedCountsToJobs(jobsWithRelationCounts, appliedCountMap);
       const withAudit = await prepareListWithAuditMeta(mergedJobs, ENTITY_TYPES.JOB);
       return formatPaginationResponse(withAudit, page, limit, total);
     }
