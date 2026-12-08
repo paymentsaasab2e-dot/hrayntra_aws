@@ -102,18 +102,38 @@ async function enrichJob(tenantDb, job) {
           { projection: { name: 1, email: 1 } },
         )
       : null,
-    tenantDb.collection('pipeline_stages').find({ jobId: sourceId }).sort({ order: 1 }).project({ name: 1, order: 1, color: 1, systemRole: 1 }).toArray(),
+    tenantDb
+      .collection('pipeline_stages')
+      .find({ $or: [{ jobId: sourceId }, ...(toOid(sourceId) ? [{ jobId: toOid(sourceId) }] : [])] })
+      .sort({ order: 1 })
+      .project({ name: 1, order: 1, color: 1, systemRole: 1 })
+      .toArray(),
   ]);
   const stageIds = (stages || []).map((s) => String(s._id));
+  const stageOids = stageIds.map(toOid).filter(Boolean);
+  const jobIdOr = [{ jobId: sourceId }, ...(toOid(sourceId) ? [{ jobId: toOid(sourceId) }] : [])];
   const [entryGroups, interviewN, placementN, matchN, applications, matches] = await Promise.all([
     stageIds.length
-      ? tenantDb.collection('pipeline_entries').aggregate([{ $match: { stageId: { $in: stageIds } } }, { $group: { _id: '$stageId', n: { $sum: 1 } } }]).toArray()
+      ? tenantDb
+          .collection('pipeline_entries')
+          .aggregate([
+            {
+              $match: {
+                $or: [{ stageId: { $in: stageIds } }, ...(stageOids.length ? [{ stageId: { $in: stageOids } }] : [])],
+              },
+            },
+            { $group: { _id: '$stageId', n: { $sum: 1 } } },
+          ])
+          .toArray()
       : [],
-    tenantDb.collection('interviews').countDocuments({ jobId: sourceId }),
-    tenantDb.collection('placements').countDocuments({ jobId: sourceId }),
-    tenantDb.collection('matches').countDocuments({ jobId: sourceId }),
-    tenantDb.collection('applications').find({ jobId: sourceId }, { projection: { candidateId: 1 } }).toArray(),
-    tenantDb.collection('matches').find({ jobId: sourceId }, { projection: { candidateId: 1, createdById: 1, evaluation: 1 } }).toArray(),
+    tenantDb.collection('interviews').countDocuments({ $or: jobIdOr }),
+    tenantDb.collection('placements').countDocuments({ $or: jobIdOr }),
+    tenantDb.collection('matches').countDocuments({ $or: jobIdOr }),
+    tenantDb.collection('applications').find({ $or: jobIdOr }, { projection: { candidateId: 1 } }).toArray(),
+    tenantDb
+      .collection('matches')
+      .find({ $or: jobIdOr }, { projection: { candidateId: 1, createdById: 1, evaluation: 1 } })
+      .toArray(),
   ]);
   const entryByStage = new Map((entryGroups || []).map((r) => [String(r._id), Number(r.n || 0)]));
   const pipelineStages = (stages || []).map((stage, index) => {
