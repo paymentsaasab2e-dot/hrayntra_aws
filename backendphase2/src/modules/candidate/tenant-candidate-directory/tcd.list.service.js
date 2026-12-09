@@ -60,16 +60,26 @@ export const tcdListService = {
 
     const { page, limit } = getPaginationParams(req);
     const extra = {};
+    const requestedIds = [
+      ...new Set(
+        String(req.query?.ids || '')
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => /^[a-fA-F0-9]{24}$/.test(value)),
+      ),
+    ].slice(0, 500);
     const mine =
       req.query?.mine === 'true' || req.query?.mine === '1' || req.query?.mine === true;
     const assignedToId = String(req.query?.assignedToId || '').trim();
     const stage = String(req.query?.stage || req.query?.listFilters?.stage || '').trim();
     const jobId = String(req.query?.jobId || '').trim();
     const search = String(req.query?.search || '').trim().toLowerCase();
-
     let jobLoadMs = 0;
     let jobIdCount = 0;
-    if (mine) {
+    if (requestedIds.length) {
+      // Smart Search exact-ID lookup: skip mine/visibility scoping so every matched row returns.
+      extra.sourceId = { $in: requestedIds };
+    } else if (mine) {
       const scope = await requesterMineScope(req);
       jobLoadMs = scope.jobLoadMs;
       jobIdCount = scope.jobIds.length;

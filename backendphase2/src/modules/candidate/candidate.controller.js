@@ -10,12 +10,15 @@ export const candidateController = {
   async getAll(req, res) {
     try {
       let result;
+      const hasExplicitIds = Boolean(String(req.query?.ids || '').trim());
       // TCD flag gate (Phase 4 human step): when TCD_ENABLED=1, serve from
       // headquarters.tenant_candidate_directory; otherwise legacy getAll
       // (and the optional org cache wrapper) keeps serving /candidate unchanged.
-      if (env.TCD_ENABLED) {
+      // Smart Search ?ids= is an exact-ID lookup — route to legacy getAll so all
+      // matched IDs (including common-pool rows and relevance order) are returned.
+      if (env.TCD_ENABLED && !hasExplicitIds) {
         result = await tcdListService.listCandidates(req);
-      } else if (isCandidateOrgCacheEnabled()) {
+      } else if (isCandidateOrgCacheEnabled() && !hasExplicitIds) {
         const { payload, perf } = await getCandidatesCachedWithMeta(req);
         result = payload;
         // The Candidates tab never shows cache stats (they live on /candidate-speed), but a tiny

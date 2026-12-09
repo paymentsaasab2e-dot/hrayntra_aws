@@ -908,14 +908,15 @@ export function useCandidateList() {
             : backendRows;
         setCandidates(pinned);
         hasLoadedCandidatesOnceRef.current = true;
-        setTotalEntries(idSet.size > 0 ? pinned.length : total);
+        const resolvedTotal = idSet.size > 0 ? Math.max(pinned.length, total) : total;
+        setTotalEntries(resolvedTotal);
         writeCandidatesListCache({
           tab: activeListTab,
           page: activePage,
           pageSize,
           search: debouncedSearch || '',
           filterSig: candidatesFilterSig,
-          totalEntries: idSet.size > 0 ? pinned.length : total,
+          totalEntries: resolvedTotal,
           candidates: pinned,
         });
         setLocationFilterOptions((prev) =>
