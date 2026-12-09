@@ -208,6 +208,24 @@ export async function apiSendInvoiceReminder(invoiceId: string, payload: SendInv
   );
 }
 
+export async function apiCreateInvoicePaymentLink(
+  invoiceId: string,
+  payload?: { customerEmail?: string; customerName?: string },
+) {
+  return apiFetch<{
+    billingRecordId: string;
+    invoiceNumber: string;
+    paymentLinkId: string;
+    paymentLinkUrl: string;
+    amountPaise: number;
+    currency: string;
+  }>(`/billing/${encodeURIComponent(invoiceId)}/payment-link`, {
+    method: 'POST',
+    auth: true,
+    body: payload || {},
+  });
+}
+
 export async function apiListInvoiceReminders(invoiceId: string) {
   return apiFetch<{
     billingRecordId: string;
@@ -1569,6 +1587,27 @@ export async function apiBrainAnalytics() {
 
 export async function apiBrainHealth() {
   return apiFetch<Record<string, unknown>>('/brain/health', { auth: true });
+}
+
+export async function apiUndoKnownAriaCommand(actionId: string) {
+  return apiFetch<{ ok: boolean; summary: string }>('/ai/known-command/undo', {
+    method: 'POST',
+    body: { actionId },
+    auth: true,
+  });
+}
+
+export async function apiRunKnownAriaCommand(text: string) {
+  return apiFetch<{
+    matched: boolean;
+    ok?: boolean;
+    summary?: string;
+    undoPayload?: { available: boolean; actionId: string; expiresAt: string; label: string } | null;
+  }>('/ai/known-command', {
+    method: 'POST',
+    body: { text },
+    auth: true,
+  });
 }
 
 export async function apiExecuteUndo(actionId: string) {

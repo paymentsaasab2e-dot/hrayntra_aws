@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
 import { apiLogout } from '../lib/api';
 import { motion, AnimatePresence } from 'motion/react';
-import { SpeedMetricBadge, useSpeedMeasure } from './common/SpeedMetricBadge';
+import { SpeedMetricBadge, useCandidateListFetchMs, useSpeedMeasure } from './common/SpeedMetricBadge';
+import { resetCandidateListFetchMs } from '../lib/candidateListTiming';
 import { TokenCoinIcon } from './coins/TokenCoinIcon';
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { OrgWorkspaceSwitcher } from './org/OrgWorkspaceSwitcher';
@@ -317,7 +318,18 @@ export function AppShellHeader({
 }: AppShellHeaderProps) {
   const { coins: tenantCoins, openPurchase } = useTenantCoins();
   const pathname = usePathname();
-  const pageSpeedMs = useSpeedMeasure(true, pathname);
+  const paintMs = useSpeedMeasure(true, pathname);
+  const listMs = useCandidateListFetchMs();
+  const onCandidateList =
+    pathname === '/candidate' ||
+    (Boolean(pathname?.startsWith('/candidate')) &&
+      !pathname?.startsWith('/candidate-speed') &&
+      !pathname?.startsWith('/candidate/speed'));
+  useEffect(() => {
+    if (onCandidateList) resetCandidateListFetchMs();
+  }, [pathname, onCandidateList]);
+  const pageSpeedMs = onCandidateList ? listMs : paintMs;
+  const speedLabel = onCandidateList ? 'List' : 'Speed';
 
   return (
     <nav
@@ -411,7 +423,7 @@ export function AppShellHeader({
       </div>
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:gap-4">
-        <SpeedMetricBadge timeMs={pageSpeedMs} label="Speed" variant="pill" className="hidden sm:inline-flex bg-slate-900/60 border-white/10 text-emerald-300" />
+        <SpeedMetricBadge timeMs={pageSpeedMs} label={speedLabel} variant="pill" className="hidden sm:inline-flex bg-slate-900/60 border-white/10 text-emerald-300" />
         <div className="hidden lg:block">
           {mounted ? (
             <PageErrorBoundary fallback={null}>

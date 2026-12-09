@@ -5,11 +5,16 @@ import {
   Users,
   Briefcase,
   UserRound,
+  UsersRound,
   GitBranch,
   Zap,
   Calendar,
   Award,
   CreditCard,
+  Clock,
+  Cloud,
+  Inbox,
+  Wallet,
 } from 'lucide-react';
 
 /**
@@ -165,5 +170,20 @@ export function recruitmentNavItems(flags: RecruitmentNavFlags): NavItemConfig[]
     ...(flags.canViewBilling
       ? [{ icon: CreditCard, label: 'Billing', href: '/billing', accent: 'amber' as NavAccent }]
       : []),
+  ];
+}
+
+export interface PeopleNavFlags {
+  canViewEmployees: boolean;
+}
+
+export function peopleNavItems(flags: PeopleNavFlags): NavItemConfig[] {
+  if (!flags.canViewEmployees) return [];
+  return [
+    { icon: UsersRound, label: 'Employees', href: '/people', accent: 'teal' as NavAccent },
+    { icon: Clock, label: 'Attendance', href: '/people/attendance', accent: 'cyan' as NavAccent },
+    { icon: Cloud, label: 'Leave', href: '/people/leave', accent: 'lime' as NavAccent },
+    { icon: Wallet, label: 'Payroll', href: '/people/payroll', accent: 'orange' as NavAccent },
+    { icon: Inbox, label: 'Inbox', href: '/people/inbox', accent: 'fuchsia' as NavAccent },
   ];
 }

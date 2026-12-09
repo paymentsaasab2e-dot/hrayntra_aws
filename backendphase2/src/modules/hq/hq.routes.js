@@ -51,9 +51,15 @@ router.post('/setup', hqSetupRateLimit, requireHqSetupAccess, hqController.setup
 
 router.post('/provision-tenant', authMiddleware, hqController.provisionTenant);
 router.get('/tenants', authMiddleware, hqController.listTenants);
+router.get('/free-job-tenants', authMiddleware, hqController.listFreeJobTenants);
+router.put('/free-job-tenants/quota', authMiddleware, hqController.setTenantJobPostingQuota);
+router.get('/free-job-packs', authMiddleware, hqController.listFreeJobPacks);
+router.put('/free-job-packs', authMiddleware, hqController.saveFreeJobPacks);
 router.post('/tenants/impersonate', authMiddleware, hqController.createTenantImpersonationAccess);
 router.put('/tenants/plan', authMiddleware, hqController.assignPlan);
 router.put('/tenants/coins', authMiddleware, hqController.setTenantCoins);
+router.post('/tenants/coins/topup-order', authMiddleware, hqController.createTenantCoinTopUpOrder);
+router.post('/tenants/coins/topup-confirm', authMiddleware, hqController.confirmTenantCoinTopUp);
 router.put('/tenants/pause', authMiddleware, hqController.setTenantPause);
 router.post('/tenants/jobs-api-key', authMiddleware, hqController.issueTenantJobsApiKey);
 router.delete('/tenants/jobs-api-key', authMiddleware, hqController.revokeTenantJobsApiKey);
@@ -145,6 +151,16 @@ router.post(
   '/companies/:id/reject-provision',
   authMiddleware,
   hqController.rejectCompanyProvisionDraft,
+);
+router.post(
+  '/companies/:id/payment-link',
+  authMiddleware,
+  hqController.createCompanyProvisionPaymentLink,
+);
+router.post(
+  '/companies/:id/mark-paid',
+  authMiddleware,
+  hqController.markCompanyProvisionPaid,
 );
 router.post(
   '/companies/:id/logo',

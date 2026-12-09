@@ -1,0 +1,17 @@
+const tes = db.getSiblingDB('tes01');
+const tcd = db.getSiblingDB('headquarters').tenant_candidate_directory;
+print('tes01_all', tes.candidates.countDocuments());
+print('tes01_visible', tes.candidates.countDocuments({ isDeleted: { $ne: true } }));
+print('tcd_tes01', tcd.countDocuments({ tenantDbName: 'tes01' }));
+print('tcd_tes01_vis', tcd.countDocuments({ tenantDbName: 'tes01', visibility: 1 }));
+print('tcd_tes01_tenant', tcd.countDocuments({ tenantDbName: 'tes01', origin: 'tenant' }));
+print('tcd_tes01_tenant_vis', tcd.countDocuments({ tenantDbName: 'tes01', origin: 'tenant', visibility: 1 }));
+print('tcd_tes01_common', tcd.countDocuments({ tenantDbName: 'tes01', origin: 'common', visibility: 1 }));
+print('tcd_inf01_tenant_vis', tcd.countDocuments({ tenantDbName: 'inf01', origin: 'tenant', visibility: 1 }));
+print('tcd_inf01_all_vis', tcd.countDocuments({ tenantDbName: 'inf01', visibility: 1 }));
+print('tcd_adm03_tenant_vis', tcd.countDocuments({ tenantDbName: 'adm03', origin: 'tenant', visibility: 1 }));
+print('tcd_ass02_vis', tcd.countDocuments({ tenantDbName: 'ass02', visibility: 1 }));
+print('inf01_all', db.getSiblingDB('inf01').candidates.countDocuments());
+print('inf01_vis', db.getSiblingDB('inf01').candidates.countDocuments({ isDeleted: { $ne: true } }));
+print('adm03_all', db.getSiblingDB('adm03').candidates.countDocuments());
+print('ass02_all', db.getSiblingDB('ass02').candidates.countDocuments());

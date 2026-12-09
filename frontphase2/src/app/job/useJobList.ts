@@ -122,6 +122,7 @@ import {
   getCachedOrgRecruitmentMode,
   ORG_RECRUITMENT_CACHE_EVENT,
 } from '../../lib/api';
+import { reportJobPublishQuotaError } from '../../lib/jobPublishQuota';
 import {
   DEFAULT_JOB_STATUS_OPTIONS,
   displayJobStatusFromBackend,
@@ -1755,9 +1756,11 @@ export function useJobList() {
       } catch (err: any) {
         if (gate.isAbortError(err) || !gate.isCurrent(requestId)) return;
         if (!silent) {
-          setError(err?.message || 'Failed to load jobs from API.');
-          setJobs([]);
-          setTotalEntries(0);
+          setError(err?.message || 'Failed to load jobs from API. Showing the last list.');
+          if (!hasVisibleJobsRef.current) {
+            setJobs([]);
+            setTotalEntries(0);
+          }
         } else {
           console.warn('[jobs] background refresh failed:', err);
         }
@@ -2512,7 +2515,10 @@ export function useJobList() {
       await reloadMyJobsAndMetrics();
     } catch (err: any) {
       console.error('Failed to update job status with remark:', err);
-      void requestError(err.message || 'Failed to update job status');
+      if (!reportJobPublishQuotaError(err)) {
+        void requestError(err.message || 'Failed to update job status');
+      }
+
       await reloadMyJobsAndMetrics();
     } finally {
       setStatusEdit({ jobId: null, newStatus: null, remark: '' });
@@ -2617,12 +2623,17 @@ export function useJobList() {
         prev.map((item) => (item.id === job.id ? { ...item, status: 'Active' } : item))
       );
       await reloadMyJobsAndMetrics();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('hryantra:job-posting-quota-refresh'));
+      }
       toast.success(
         mappedApplyUrl
           ? 'Job published. Apply link is ready in the job drawer.'
           : 'Job published successfully.'
       );
     } catch (err: unknown) {
+      if (reportJobPublishQuotaError(err)) return;
+
       const message = err instanceof Error ? err.message : 'Failed to publish job';
       void requestError(message);
     }

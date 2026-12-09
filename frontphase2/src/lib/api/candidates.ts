@@ -377,11 +377,20 @@ export async function apiGetCandidates(
   });
   const qs = query.toString();
   const path = `/candidates${qs ? `?${qs}` : ''}`;
-  return apiFetch<BackendCandidate[]>(path, {
-    auth: true,
-    includeTenantHeader: true,
-    signal: options.signal,
-  });
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  try {
+    return await apiFetch<BackendCandidate[]>(path, {
+      auth: true,
+      includeTenantHeader: true,
+      signal: options.signal,
+    });
+  } finally {
+    const ms = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    if (typeof window !== 'undefined') {
+      const { reportCandidateListFetchMs } = await import('../candidateListTiming');
+      reportCandidateListFetchMs(ms);
+    }
+  }
 }
 
 export const apiGetCandidate = async (id: string) => {

@@ -164,6 +164,23 @@ export function toTrialAssignablePlan(pkg, planStartDate, trialDays = TRIAL_PACK
   };
 }
 
+/** Free Jobs module — lasting free account (job-post quota), not a timed trial. */
+export function toFreeJobsAssignablePlan(pkg, planStartDate) {
+  const base = toAssignablePlan(pkg, 'monthly', planStartDate);
+  if (!base) return null;
+  return {
+    id: base.id,
+    name: 'Free Jobs',
+    billingCycle: base.billingCycle,
+    maxUsers: base.maxUsers,
+    maxJobs: base.maxJobs,
+    planStartDate: base.planStartDate,
+    isTrial: false,
+    accountKind: 'free_jobs',
+    ...(base.price ? { price: base.price } : {}),
+  };
+}
+
 export function resolvePackageLimits(pkg, billingCycle = 'monthly') {
   const cycle = resolveBillingCycle(billingCycle);
   if (cycle === 'annual') {
@@ -201,6 +218,11 @@ export function toAssignablePlan(pkg, billingCycle = 'monthly', planStartDate, p
     billingCycle: limits.billingCycle,
     maxUsers: limits.maxUsers,
     maxJobs: limits.maxJobs,
+    ...(pkg?.monthlyJobPublishLimit !== null &&
+    pkg?.monthlyJobPublishLimit !== undefined &&
+    Number.isFinite(Number(pkg.monthlyJobPublishLimit))
+      ? { monthlyJobPublishLimit: Math.floor(Number(pkg.monthlyJobPublishLimit)) }
+      : {}),
     planStartDate: start,
     planEndDate: explicitEnd || computePlanEndDate(start, limits.billingCycle),
     ...(coins !== undefined ? { coins } : {}),

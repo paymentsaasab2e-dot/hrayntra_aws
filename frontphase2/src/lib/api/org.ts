@@ -29,6 +29,28 @@ export function getCachedOrgSubscriptionPlanName(): string {
   return localStorage.getItem('orgSubscriptionPlanName') || '';
 }
 
+/** Free Jobs tenants — Dashboard / Jobs / Candidates / Settings(profile). */
+export function isCachedFreeJobsWorkspace(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = localStorage.getItem('orgSubscriptionPlan');
+    if (raw) {
+      const plan = JSON.parse(raw) as { accountKind?: string; name?: string };
+      const kind = String(plan?.accountKind || '').trim().toLowerCase();
+      if (kind === 'free_jobs' || kind === 'free') return true;
+      if (/^free jobs$/i.test(String(plan?.name || '').trim())) return true;
+    }
+  } catch {
+    /* ignore */
+  }
+  if (/^free jobs$/i.test(getCachedOrgSubscriptionPlanName())) return true;
+  if (!isOrgModulesRestricted()) return false;
+  const mods = getCachedOrgEnabledModules();
+  if (!mods.length) return false;
+  const allowed = new Set(['command_center', 'jobs', 'candidates', 'settings']);
+  return mods.every((m) => allowed.has(m)) && mods.includes('jobs') && mods.includes('candidates');
+}
+
 export function getCachedOrgPlanUsage(): OrgPlanUsageCache | null {
   if (typeof window === 'undefined') return null;
   const raw = localStorage.getItem('orgPlanUsage');
@@ -129,10 +151,11 @@ export function applyOrgRecruitmentSummaryPayload(
         planEndDate?: string;
         isTrial?: boolean;
         trialDays?: number;
+        accountKind?: string;
       }
     | null
     | undefined;
-  if (sp && (sp.name || sp.planStartDate || sp.planEndDate)) {
+  if (sp && (sp.name || sp.planStartDate || sp.planEndDate || sp.accountKind)) {
     localStorage.setItem(
       'orgSubscriptionPlan',
       JSON.stringify({
@@ -141,6 +164,7 @@ export function applyOrgRecruitmentSummaryPayload(
         planEndDate: sp.planEndDate || undefined,
         isTrial: Boolean(sp.isTrial),
         trialDays: sp.trialDays ?? undefined,
+        accountKind: sp.accountKind || undefined,
       })
     );
   } else {
@@ -371,7 +395,11 @@ export async function apiGetSubscriptionPlan() {
     upgradeOptions?: {
       currentPlan: HqTenantSubscriptionPlan | null;
       upgradePackages: SubscriptionPlanOption[];
+      /** Full HQ catalog for Settings plan picker. */
+      availablePackages?: SubscriptionPlanOption[];
+      pendingPlan?: HqTenantSubscriptionPlan['pendingPlan'];
       canUpgrade: boolean;
+      currentPeriodActive?: boolean;
     };
   }>('/settings/org/subscription-plan', { auth: true });
 }
@@ -386,6 +414,9 @@ export async function apiUpgradeSubscriptionPlan(body: {
 }) {
   return apiFetch<{
     plan: HqTenantSubscriptionPlan;
+    pendingPlan?: HqTenantSubscriptionPlan['pendingPlan'];
+    queued?: boolean;
+    activatesAt?: string | null;
     planUsage?: {
       activeJobs: number;
       activeUsers: number;
@@ -513,13 +544,35 @@ export async function apiGetTenantCoins(): Promise<{
 }
 
 export async function apiGetAiCoinPacks() {
-  return apiFetch<{ packs: AiCoinPack[]; demo: boolean }>('/settings/org/coins/packs', {
-    method: 'GET',
-    auth: true,
-  });
+  return apiFetch<{ packs: AiCoinPack[]; demo: boolean; razorpayEnabled?: boolean }>(
+    '/settings/org/coins/packs',
+    {
+      method: 'GET',
+      auth: true,
+    },
+  );
 }
 
-export async function apiPurchaseAiCoinPack(packId: string) {
+export async function apiCreateAiCoinPackPaymentOrder(packId: string) {
+  return apiFetch<SubscriptionPaymentOrder & { packId?: string; coins?: number }>(
+    '/settings/org/coins/payment-order',
+    {
+      method: 'POST',
+      auth: true,
+      body: { packId },
+    },
+  );
+}
+
+export async function apiPurchaseAiCoinPack(
+  packId: string,
+  payment?: {
+    razorpayOrderId?: string;
+    razorpayPaymentId?: string;
+    razorpaySignature?: string;
+    paymentReference?: string;
+  },
+) {
   return apiFetch<{
     demo: boolean;
     message: string;
@@ -530,6 +583,6 @@ export async function apiPurchaseAiCoinPack(packId: string) {
   }>('/settings/org/coins/purchase', {
     method: 'POST',
     auth: true,
-    body: { packId },
+    body: { packId, ...(payment || {}) },
   });
 }

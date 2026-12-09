@@ -132,6 +132,7 @@ function validateDemoPayload(body) {
   const requestKindRaw = String(body.requestKind || 'demo').trim().toLowerCase();
   let requestKind = 'demo';
   if (requestKindRaw === 'trial') requestKind = 'trial';
+  else if (requestKindRaw === 'free_jobs' || requestKindRaw === 'free-jobs') requestKind = 'free_jobs';
   else if (requestKindRaw === 'purchase') requestKind = 'purchase';
 
   let outcome = String(body.outcome || '').trim() || null;
@@ -335,7 +336,7 @@ function logPhase2SyncFailure(label, result) {
   });
 }
 
-async function syncEmployerTrialToPhase2(verified) {
+async function syncEmployerTrialToPhase2(verified, { freeJobs = false } = {}) {
   const result = await postPhase2Internal('provision-employer-trial', {
     requestId: verified.id,
     fullName: verified.fullName,
@@ -347,13 +348,26 @@ async function syncEmployerTrialToPhase2(verified) {
     organizationName: verified.organizationName,
     organizationType: verified.organizationType || 'agency',
     outcome: verified.outcome || '',
-    trialDays: 5,
-    signupSource: 'landing_trial',
+    requestKind: freeJobs ? 'free_jobs' : 'trial',
+    accountKind: freeJobs ? 'free_jobs' : undefined,
+    trialDays: freeJobs ? undefined : 5,
+    signupSource: freeJobs ? 'landing_free_jobs' : 'landing_trial',
   });
 
   if (!result.ok) {
-    logPhase2SyncFailure('EmployerTrial', result);
-    return null;
+    logPhase2SyncFailure(freeJobs ? 'EmployerFreeJobs' : 'EmployerTrial', result);
+    const message = String(result?.data?.message || '').trim();
+    return {
+      error: true,
+      message:
+        message ||
+        (result?.networkError
+          ? 'Employer workspace API is unreachable. Ensure Phase 2 is running on port 5001.'
+          : freeJobs
+            ? 'Could not create Free Jobs workspace'
+            : 'Could not create try-free workspace'),
+      phase2Status: result.status,
+    };
   }
   return result.data?.data || null;
 }
@@ -477,8 +491,10 @@ async function verifyDemoRequestOtp(req, res) {
       }),
     );
 
-    const isTrial = String(verified.requestKind || '').toLowerCase() === 'trial';
-    const isPurchase = String(verified.requestKind || '').toLowerCase() === 'purchase';
+    const requestKind = String(verified.requestKind || '').toLowerCase();
+    const isTrial = requestKind === 'trial';
+    const isFreeJobs = requestKind === 'free_jobs';
+    const isPurchase = requestKind === 'purchase';
 
     if (isPurchase) {
       const purchaseMeta = parsePurchaseOutcome(verified.outcome);
@@ -496,45 +512,52 @@ async function verifyDemoRequestOtp(req, res) {
       });
     }
 
-    // Auto-provision 5-day try-free workspace after OTP (Agency/Standalone + all modules).
-    if (isTrial) {
+    // Auto-provision try-free (5-day) or Free Jobs (lasting free account) after OTP.
+    if (isTrial || isFreeJobs) {
+      const kind = isFreeJobs ? 'free_jobs' : 'trial';
       if (verified.trialProvisioned && verified.trialLoginId) {
-        // Keep HQ CRM lead in sync with the form person + trial access status.
         await syncEmployerDemoToHq({
           ...verified,
-          requestKind: 'trial',
+          requestKind: kind,
           trialProvisioned: true,
           trialLoginId: verified.trialLoginId,
           trialTenantDbName: verified.trialTenantDbName,
-          trialDays: verified.trialDays,
+          trialDays: isFreeJobs ? null : verified.trialDays,
           trialStartsAt: verified.trialStartsAt,
-          trialEndsAt: verified.trialEndsAt,
+          trialEndsAt: isFreeJobs ? null : verified.trialEndsAt,
           trialLoginUrl: verified.trialLoginUrl,
         }).catch(() => null);
         return res.json({
           success: true,
-          message: 'Your try-free workspace is ready. Sign in with the credentials we emailed you.',
+          message: isFreeJobs
+            ? 'Your Free Jobs account is ready. Sign in with the credentials we emailed you.'
+            : 'Your try-free workspace is ready. Sign in with the credentials we emailed you.',
           data: {
             requestId: verified.id,
             email: verified.email,
-            requestKind: 'trial',
+            requestKind: kind,
+            accountKind: isFreeJobs ? 'free_jobs' : 'trial',
             loginUrl: verified.trialLoginUrl || undefined,
             loginId: verified.trialLoginId,
             tenantDbName: verified.trialTenantDbName || undefined,
-            trialEndsAt: verified.trialEndsAt || undefined,
+            trialEndsAt: isFreeJobs ? undefined : verified.trialEndsAt || undefined,
+            monthlyJobLimit: isFreeJobs ? 10 : undefined,
             credentialEmailSent: true,
           },
         });
       }
 
-      const provision = await syncEmployerTrialToPhase2(verified);
-      if (!provision) {
-        // Still land the lead in HQ so sales can follow up if provisioning failed.
+      const provision = await syncEmployerTrialToPhase2(verified, { freeJobs: isFreeJobs });
+      if (!provision || provision.error) {
         await syncEmployerDemoToHq(verified).catch(() => null);
+        const detail = String(provision?.message || '').trim();
         return res.status(502).json({
           success: false,
-          message:
-            'Email verified, but we could not create your try-free workspace yet. Please try again or contact HRyantra.',
+          message: detail
+            ? `Email verified, but workspace setup failed: ${detail}`
+            : isFreeJobs
+              ? 'Email verified, but we could not create your Free Jobs account yet. Please try again or contact HRyantra.'
+              : 'Email verified, but we could not create your try-free workspace yet. Please try again or contact HRyantra.',
         });
       }
 
@@ -543,21 +566,33 @@ async function verifyDemoRequestOtp(req, res) {
         loginId: provision.loginId,
         loginUrl: provision.loginUrl,
         planStartDate: provision.subscriptionPlan?.planStartDate || provision.trialStartsAt,
-        planEndDate: provision.subscriptionPlan?.planEndDate || provision.trialEndsAt,
+        planEndDate: isFreeJobs
+          ? null
+          : provision.subscriptionPlan?.planEndDate || provision.trialEndsAt,
       });
 
       return res.json({
         success: true,
-        message: provision.credentialEmailSent
-          ? 'Email verified. Your 5-day try-free login was emailed to you.'
-          : 'Email verified. Your 5-day try-free workspace is ready.',
+        message: isFreeJobs
+          ? provision.credentialEmailSent
+            ? 'Email verified. Your Free Jobs login was emailed to you.'
+            : 'Email verified. Your Free Jobs account is ready.'
+          : provision.credentialEmailSent
+            ? 'Email verified. Your 5-day try-free login was emailed to you.'
+            : 'Email verified. Your 5-day try-free workspace is ready.',
         data: {
           requestId: verified.id,
           email: verified.email,
-          requestKind: 'trial',
+          requestKind: kind,
+          accountKind: isFreeJobs ? 'free_jobs' : 'trial',
           ...buildProvisionResponse(verified.id, verified.email, provision),
-          trialEndsAt: provision.trialEndsAt || provision.subscriptionPlan?.planEndDate,
-          trialDays: provision.trialDays || 5,
+          trialEndsAt: isFreeJobs
+            ? undefined
+            : provision.trialEndsAt || provision.subscriptionPlan?.planEndDate,
+          trialDays: isFreeJobs ? undefined : provision.trialDays || 5,
+          monthlyJobLimit: isFreeJobs
+            ? provision.monthlyJobLimit || 10
+            : undefined,
         },
       });
     }
@@ -584,11 +619,157 @@ async function verifyDemoRequestOtp(req, res) {
   }
 }
 
+/** Default USD list prices when HQ packages are not fetched at checkout time. */
+const EMPLOYER_PACKAGE_USD = {
+  starter: { monthly: 149, annual: 119 * 12 },
+  professional: { monthly: 399, annual: 319 * 12 },
+  enterprise: { monthly: 999, annual: 799 * 12 },
+};
+
+async function createEmployerPurchaseOrder(req, res) {
+  try {
+    const { requestId, email, packageSlug, billingCycle } = req.body || {};
+    const normalizedEmail = normalizeEmail(email);
+    if (!requestId || !normalizedEmail) {
+      return res.status(400).json({
+        success: false,
+        message: 'Request id and email are required',
+      });
+    }
+
+    const verified = await retryQuery(async () =>
+      prisma.employerDemoRequest.findFirst({
+        where: {
+          id: requestId,
+          email: normalizedEmail,
+          otpStatus: OtpStatus.VERIFIED,
+          requestKind: 'purchase',
+        },
+      }),
+    );
+    if (!verified) {
+      return res.status(400).json({
+        success: false,
+        message: 'Verified purchase request not found. Please complete signup again.',
+      });
+    }
+
+    const purchaseMeta = parsePurchaseOutcome(verified.outcome);
+    const slug = String(packageSlug || purchaseMeta?.packageSlug || 'starter')
+      .trim()
+      .toLowerCase();
+    const cycle =
+      String(billingCycle || purchaseMeta?.billingCycle || 'monthly').trim().toLowerCase() ===
+      'annual'
+        ? 'annual'
+        : 'monthly';
+    const prices = EMPLOYER_PACKAGE_USD[slug] || EMPLOYER_PACKAGE_USD.starter;
+    const usd = cycle === 'annual' ? prices.annual : prices.monthly;
+
+    const {
+      createRazorpayOrder,
+      getRazorpayPublicConfig,
+      usdToPaise,
+    } = require('../services/razorpay.service');
+    const amountPaise = usdToPaise(usd);
+    const amountInr = (amountPaise / 100).toFixed(2);
+    const description = `HRyantra ${slug} plan (${cycle})`;
+    const publicConfig = getRazorpayPublicConfig();
+
+    if (!publicConfig.enabled) {
+      return res.json({
+        success: true,
+        data: {
+          mode: 'clone',
+          orderId: `order_clone_emp_${Date.now()}`,
+          amount: amountPaise,
+          amountPaise,
+          amountInr,
+          currency: publicConfig.currency,
+          merchantName: publicConfig.merchantName,
+          merchantUpi: publicConfig.merchantUpi,
+          packageSlug: slug,
+          billingCycle: cycle,
+          description,
+        },
+      });
+    }
+
+    const order = await createRazorpayOrder({
+      amountPaise,
+      receipt: `emp_${Date.now()}`.slice(0, 40),
+      notes: {
+        type: 'phase1_employer_purchase',
+        requestId: String(verified.id),
+        email: normalizedEmail,
+        packageSlug: slug,
+        billingCycle: cycle,
+      },
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        mode: 'live',
+        orderId: order.id,
+        amount: order.amount,
+        amountPaise: order.amount,
+        amountInr,
+        currency: order.currency,
+        keyId: publicConfig.keyId,
+        merchantName: publicConfig.merchantName,
+        merchantUpi: publicConfig.merchantUpi,
+        packageSlug: slug,
+        billingCycle: cycle,
+        description,
+      },
+    });
+  } catch (error) {
+    console.error('createEmployerPurchaseOrder error:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to create payment order',
+    });
+  }
+}
+
 async function completeEmployerPurchase(req, res) {
   try {
-    const { requestId, email, paymentReference } = req.body;
+    const {
+      requestId,
+      email,
+      paymentReference,
+      razorpayOrderId,
+      razorpayPaymentId,
+      razorpaySignature,
+      packageSlug,
+      billingCycle,
+    } = req.body;
     const normalizedEmail = normalizeEmail(email);
-    const paymentRef = String(paymentReference || '').trim();
+
+    const {
+      getRazorpayPublicConfig,
+      verifyRazorpayPaymentSignature,
+      assertRazorpayPaymentCaptured,
+      usdToPaise,
+    } = require('../services/razorpay.service');
+    const publicConfig = getRazorpayPublicConfig();
+
+    let paymentRef = String(paymentReference || '').trim();
+    if (publicConfig.enabled) {
+      if (!razorpayOrderId || !razorpayPaymentId || !razorpaySignature) {
+        return res.status(400).json({
+          success: false,
+          message: 'Complete Razorpay payment is required',
+        });
+      }
+      verifyRazorpayPaymentSignature({
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        signature: razorpaySignature,
+      });
+      paymentRef = String(razorpayPaymentId);
+    }
 
     if (!requestId || !normalizedEmail || !paymentRef) {
       return res.status(400).json({
@@ -612,6 +793,32 @@ async function completeEmployerPurchase(req, res) {
       return res.status(400).json({
         success: false,
         message: 'Verified purchase request not found. Please complete signup again.',
+      });
+    }
+
+    if (publicConfig.enabled) {
+      const purchaseMeta = parsePurchaseOutcome(verified.outcome);
+      const slug = String(packageSlug || purchaseMeta?.packageSlug || 'starter')
+        .trim()
+        .toLowerCase();
+      const cycle =
+        String(billingCycle || purchaseMeta?.billingCycle || 'monthly').trim().toLowerCase() ===
+        'annual'
+          ? 'annual'
+          : 'monthly';
+      const prices = EMPLOYER_PACKAGE_USD[slug] || EMPLOYER_PACKAGE_USD.starter;
+      const usd = cycle === 'annual' ? prices.annual : prices.monthly;
+      await assertRazorpayPaymentCaptured({
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        expectedAmountPaise: usdToPaise(usd),
+        expectedNotes: {
+          type: 'phase1_employer_purchase',
+          requestId: String(verified.id),
+          email: normalizedEmail,
+          packageSlug: slug,
+          billingCycle: cycle,
+        },
       });
     }
 
@@ -682,5 +889,6 @@ module.exports = {
   sendDemoRequestOtp,
   resendDemoRequestOtp,
   verifyDemoRequestOtp,
+  createEmployerPurchaseOrder,
   completeEmployerPurchase,
 };
