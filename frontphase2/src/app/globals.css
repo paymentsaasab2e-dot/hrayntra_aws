@@ -416,20 +416,11 @@ html {
     max-width: 100%;
   }
 
-  /* Viewport-locked CRM pages. The shell fills the space under the command bar and scrolls inside it. */
+  /* Viewport-locked CRM list pages — only the table panel scrolls */
   .ph2-main-surface:has(.ph2-page-shell) {
-    display: flex;
-    flex-direction: column;
     height: 100dvh;
     max-height: 100dvh;
     overflow: hidden;
-  }
-
-  .ph2-main-surface:has(.ph2-page-shell) > .ph2-page-shell {
-    flex: 1 1 auto;
-    min-height: 0;
-    height: auto !important;
-    max-height: 100%;
   }
 
   /** HQ console uses the same lock when a Phase 2–style page shell is present */
@@ -639,48 +630,7 @@ html {
   background-clip: padding-box;
 }
 
-/* Right-hand page scrollbar. Always painted, including short pages. */
-.ph2-viewport-scroll {
-  min-height: 0;
-  max-width: 100%;
-  overflow-x: hidden;
-  overflow-y: scroll;
-  scrollbar-gutter: stable;
-  scrollbar-width: auto;
-  scrollbar-color: #475569 #e2e8f0;
-  overscroll-behavior: contain;
-}
-
-/*
-  Page shells were viewport-locked, so this bar had nothing to scroll and the
-  inner table bar sat below the fold. Let the page grow and scroll here.
-*/
-.ph2-viewport-scroll .ph2-page-shell,
-.ph2-viewport-scroll .ph2-page-shell > main,
-.ph2-viewport-scroll .ph2-page-scroll {
-  height: auto !important;
-  max-height: none !important;
-  overflow: visible !important;
-}
-
-.ph2-viewport-scroll .ph2-page-shell {
-  min-height: 100%;
-}
-
-.ph2-viewport-scroll .ph2-page-shell > main,
-.ph2-viewport-scroll .ph2-page-scroll,
-.ph2-viewport-scroll .ph2-table-body-scroll {
-  flex: none !important;
-}
-
-.ph2-viewport-scroll .ph2-table-body-scroll {
-  height: auto !important;
-  max-height: none !important;
-  overflow-y: visible !important;
-}
-
-/* CRM list tables — visible scrollbars on both axes */
-.ph2-page-scroll,
+/* CRM list tables — thin indigo scrollbars on both axes */
 .ph2-table-body-scroll,
 .leads-table-body-scroll,
 .team-table-body-scroll {
@@ -689,8 +639,8 @@ html {
   overflow-x: auto;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  scrollbar-width: auto;
-  scrollbar-color: #475569 #e2e8f0;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(129 140 248 / 0.5) transparent;
   overscroll-behavior: contain;
 }
 
@@ -761,40 +711,35 @@ table tbody td .text-sm {
   }
 }
 
-.ph2-viewport-scroll::-webkit-scrollbar,
-.ph2-page-scroll::-webkit-scrollbar,
 .ph2-table-body-scroll::-webkit-scrollbar,
 .leads-table-body-scroll::-webkit-scrollbar,
 .team-table-body-scroll::-webkit-scrollbar {
-  width: 14px;
-  height: 14px;
+  width: 6px;
+  height: 6px;
 }
 
-.ph2-viewport-scroll::-webkit-scrollbar-track,
-.ph2-page-scroll::-webkit-scrollbar-track,
 .ph2-table-body-scroll::-webkit-scrollbar-track,
 .leads-table-body-scroll::-webkit-scrollbar-track,
 .team-table-body-scroll::-webkit-scrollbar-track {
-  background: #e2e8f0;
+  background: transparent;
   border-radius: 999px;
+  margin: 2px;
 }
 
-.ph2-viewport-scroll::-webkit-scrollbar-thumb,
-.ph2-page-scroll::-webkit-scrollbar-thumb,
 .ph2-table-body-scroll::-webkit-scrollbar-thumb,
 .leads-table-body-scroll::-webkit-scrollbar-thumb,
 .team-table-body-scroll::-webkit-scrollbar-thumb {
-  background: #475569;
+  background: rgb(165 180 252 / 0.55);
   border-radius: 999px;
-  border: 3px solid #e2e8f0;
+  border: 1px solid transparent;
+  background-clip: padding-box;
 }
 
-.ph2-viewport-scroll::-webkit-scrollbar-thumb:hover,
-.ph2-page-scroll::-webkit-scrollbar-thumb:hover,
 .ph2-table-body-scroll::-webkit-scrollbar-thumb:hover,
 .leads-table-body-scroll::-webkit-scrollbar-thumb:hover,
 .team-table-body-scroll::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgb(129 140 248 / 0.75);
+  background-clip: padding-box;
 }
 
 .ph2-table-body-scroll::-webkit-scrollbar-corner,
