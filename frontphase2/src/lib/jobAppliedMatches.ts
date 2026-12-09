@@ -568,6 +568,8 @@ export async function loadJobAppliedCandidates(
     silent?: boolean;
     pipelineSeed?: JobCandidateItem[];
     fallbackRecruiter?: string;
+    /** Optional early paint hook (same rows when AI overlay is not fetched). */
+    onAppliedReady?: (rows: JobCandidateItem[]) => void;
   },
 ): Promise<JobCandidateItem[]> {
   const response = await apiGetMatches({
@@ -589,7 +591,13 @@ export async function loadJobAppliedCandidates(
     // Applied scores alone are still usable if AI list fails.
   }
   const seed = options?.pipelineSeed ?? [];
-  return mergeJobCandidatesWithAppliedMatches(seed, matchRows, options?.fallbackRecruiter ?? 'Unassigned');
+  const merged = mergeJobCandidatesWithAppliedMatches(
+    seed,
+    matchRows,
+    options?.fallbackRecruiter ?? 'Unassigned',
+  );
+  options?.onAppliedReady?.(merged);
+  return merged;
 }
 
 export type ResolveMatchForSubmitResult = {
