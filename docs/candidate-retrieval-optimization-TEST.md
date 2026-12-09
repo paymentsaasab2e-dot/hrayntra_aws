@@ -2,6 +2,14 @@
 
 Branch: `speed-proven-phase2` (do not enable on production until validated).
 
+## Status (2026-12-09) — superseded for list path
+
+**Do not enable `CANDIDATE_ORG_CACHE_ENABLED=1` on testing or main when `TCD_ENABLED=1`.**
+
+`candidate.controller.getAll` serves **TCD first**. The ~60s org L1/L2 cache is only used when TCD is off. With TCD + TJD + Dashboard tile cache + list slims live, the 1-minute org cache is **redundant** and risky if carried into `main` via testing `.env` copies.
+
+Removed from AWS testing `.env` on 2026-12-09: `CANDIDATE_ORG_CACHE_ENABLED` set to `0`; TTL/WARM/L1_MAX/ENV vars stripped. Code modules remain flag-gated (default off) for `/candidate-speed` experiments only.
+
 ## Audit summary (verified)
 
 | Topic | Finding |
