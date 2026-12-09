@@ -1,6 +1,6 @@
 import { prisma } from '../../config/prisma.js';
 import { getPaginationParams, formatPaginationResponse } from '../../utils/pagination.js';
-import { prepareListWithAuditMeta } from '../../utils/listAuditMeta.js';
+import { prepareListWithAuditMeta, buildAuditMeta } from '../../utils/listAuditMeta.js';
 import { ENTITY_TYPES } from '../../services/activityService.js';
 import { attachAuditMetaToEntity } from '../../utils/listAuditMeta.js';
 import activityService from '../../services/activityService.js';
@@ -13,6 +13,7 @@ import {
   findReusableCompanyContact,
   isPlaceholderContactEmail,
 } from '../../utils/clientContactDedupe.js';
+import { env } from '../../config/env.js';
 
 export const contactService = {
   async getAll(filters = {}) {
@@ -70,8 +71,10 @@ export const contactService = {
     // Company filter
     if (companyId) {
       where.companyId = companyId;
-      await collapseDuplicateContactsForCompany(companyId);
-    } else {
+      if (!env.CONTACTS_SLIM_ENABLED) {
+        await collapseDuplicateContactsForCompany(companyId);
+      }
+    } else if (!env.CONTACTS_SLIM_ENABLED) {
       await collapseDuplicateContactsForAllCompanies();
     }
 
@@ -133,9 +136,14 @@ export const contactService = {
       prisma.contact.count({ where }),
     ]);
 
-    const withAudit = await prepareListWithAuditMeta(contacts, ENTITY_TYPES.CONTACT, {
-      useOwnerAsCreator: true,
-    });
+    const withAudit = env.CONTACTS_SLIM_ENABLED
+      ? contacts.map((row) => ({
+          ...row,
+          auditMeta: buildAuditMeta({ ...row, createdBy: row.owner || null }),
+        }))
+      : await prepareListWithAuditMeta(contacts, ENTITY_TYPES.CONTACT, {
+          useOwnerAsCreator: true,
+        });
     return formatPaginationResponse(withAudit, page, limit, total);
   },
 
