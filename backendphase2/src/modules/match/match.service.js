@@ -5,6 +5,7 @@ import {
   candidateService,
   loadMatchPipelineCandidatePool,
   loadAppliedMatchCandidatePool,
+  loadAppliedMatchCandidatePoolSlim,
   ensureCandidateMaterializedForMatch,
 } from '../candidate/candidate.service.js';
 import { sendMatchSubmissionEmail } from '../../emails/email.service.js';
@@ -757,7 +758,8 @@ export const matchService = {
       }
     }
 
-    if (jobId) {
+    // Job-drawer fast path: prune-on-every-list adds ~60ms; keep prune on missing-candidate retry below.
+    if (jobId && !env.JOB_DRAWER_CANDIDATES_FAST_ENABLED) {
       await pruneOrphanedCandidateLinks(prisma, { jobId: String(jobId) });
     }
 
@@ -890,7 +892,12 @@ export const matchService = {
     }
 
     if (source === 'applied' && jobId) {
-      const pool = await loadAppliedMatchCandidatePool(req, String(jobId));
+      // List reads: slim pool (no portal + CV enrich). Run-pipeline keeps the full pool.
+      const useSlimAppliedPool =
+        env.JOB_DRAWER_CANDIDATES_FAST_ENABLED && !shouldRunAppliedPipeline;
+      const pool = useSlimAppliedPool
+        ? await loadAppliedMatchCandidatePoolSlim(String(jobId))
+        : await loadAppliedMatchCandidatePool(req, String(jobId));
       const poolById = new Map(pool.candidates.map((candidate) => [candidate.id, candidate]));
       const poolIdSet = new Set(pool.candidates.map((candidate) => candidate.id));
       // Anyone linked to this job (applied, assigned, pipeline, portal) — keep AI/manual match scores too.

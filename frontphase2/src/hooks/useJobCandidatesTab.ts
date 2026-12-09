@@ -501,6 +501,14 @@ export function useJobCandidatesTab(options: UseJobCandidatesTabOptions) {
           silent: isSilent,
           pipelineSeed: activeSeed,
           fallbackRecruiter: recruiterFallbackForJob,
+          onAppliedReady: (early) => {
+            // First paint from applied /matches; AI overlay merges in after.
+            displayJobCandidatesRef.current = early;
+            setDisplayJobCandidates(early);
+            setShowMatchScores(early.some((row) => parseJobCandidateScore(row.score) > 0));
+            if (!isSilent) setAppliedCandidatesLoading(false);
+            options.onJobCandidatesChange?.(early);
+          },
         });
         displayJobCandidatesRef.current = merged;
         setDisplayJobCandidates(merged);

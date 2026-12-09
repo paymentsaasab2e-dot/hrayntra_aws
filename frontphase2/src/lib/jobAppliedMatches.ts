@@ -542,6 +542,8 @@ export async function loadJobAppliedCandidates(
     silent?: boolean;
     pipelineSeed?: JobCandidateItem[];
     fallbackRecruiter?: string;
+    /** Optional early paint hook (same rows when AI overlay is not fetched). */
+    onAppliedReady?: (rows: JobCandidateItem[]) => void;
   },
 ): Promise<JobCandidateItem[]> {
   // Applied GET already returns job-linked matches (including AI/manual scores).
@@ -556,7 +558,13 @@ export async function loadJobAppliedCandidates(
   });
   const matchRows = unwrapMatchRows(response);
   const seed = options?.pipelineSeed ?? [];
-  return mergeJobCandidatesWithAppliedMatches(seed, matchRows, options?.fallbackRecruiter ?? 'Unassigned');
+  const merged = mergeJobCandidatesWithAppliedMatches(
+    seed,
+    matchRows,
+    options?.fallbackRecruiter ?? 'Unassigned',
+  );
+  options?.onAppliedReady?.(merged);
+  return merged;
 }
 
 export type ResolveMatchForSubmitResult = {
