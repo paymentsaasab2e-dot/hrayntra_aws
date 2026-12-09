@@ -70,10 +70,9 @@ export function DashboardWelcomeFallback({
   const links = useMemo(() => {
     void modulesTick;
     if (!mounted) return [];
-    const byPermission = isSuperAdmin()
-      ? WORKSPACE_LINKS
-      : WORKSPACE_LINKS.filter((item) => hasAnyPermission(item.permissions));
-    return byPermission.filter((item) => linkAllowedByHqModules(item.route));
+    const byHq = WORKSPACE_LINKS.filter((item) => linkAllowedByHqModules(item.route));
+    if (isSuperAdmin()) return byHq;
+    return byHq.filter((item) => hasAnyPermission(item.permissions));
   }, [mounted, hasAnyPermission, isSuperAdmin, modulesTick]);
 
   return (

@@ -32,7 +32,27 @@ import {
 } from '@/lib/api';
 
 type BillingTab = 'candidate' | 'employer';
-type EmployerView = 'transactions' | 'cycles' | 'purchases';
+type EmployerView = 'purchases' | 'spends' | 'cycles' | 'landing';
+type CandidateView = 'purchases' | 'spends';
+
+function isEmployerPurchaseType(type: string) {
+  const t = String(type || '').toUpperCase();
+  return (
+    t === 'COIN_PURCHASE' ||
+    t === 'PLAN_UPGRADE' ||
+    t === 'PLAN_QUEUED' ||
+    t === 'FREE_JOB_PACK' ||
+    t === 'JOB_POSTING_PREMIUM' ||
+    t === 'LANDING_PURCHASE' ||
+    t === 'SUBSCRIPTION' ||
+    t === 'GRANT'
+  );
+}
+
+function isEmployerSpendType(type: string) {
+  const t = String(type || '').toUpperCase();
+  return t === 'COIN_SPEND' || t === 'SPEND';
+}
 type DrawerState = {
   kind: 'candidate' | 'employer';
   entityKey: string;
@@ -107,6 +127,8 @@ function TypePill({ type }: { type: string }) {
     COIN_PURCHASE: 'bg-amber-50 text-amber-700 ring-amber-200',
     COIN_SPEND: 'bg-orange-50 text-orange-700 ring-orange-200',
     LANDING_PURCHASE: 'bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-200',
+    FREE_JOB_PACK: 'bg-teal-50 text-teal-700 ring-teal-200',
+    JOB_POSTING_PREMIUM: 'bg-cyan-50 text-cyan-700 ring-cyan-200',
   };
   return (
     <span
@@ -123,6 +145,7 @@ function formatTxAmount(row: { amount: number; direction: string; unit: string }
   const prefix = row.direction === 'debit' ? '−' : '+';
   const value = Number(row.amount) || 0;
   if (row.unit === 'INR') return `${prefix}₹${value}`;
+  if (row.unit === 'USD') return `${prefix}$${value}`;
   return `${prefix}${value}`;
 }
 
@@ -200,8 +223,9 @@ function filterPurchaseRequests(rows: HqBillingPurchaseRequestRow[], needle: str
 
 
 export default function HqBillingPage() {
-  const [tab, setTab] = useState<BillingTab>('employer');
-  const [employerView, setEmployerView] = useState<EmployerView>('transactions');
+  const [tab, setTab] = useState<BillingTab>('candidate');
+  const [employerView, setEmployerView] = useState<EmployerView>('purchases');
+  const [candidateView, setCandidateView] = useState<CandidateView>('purchases');
   const [data, setData] = useState<HqBillingPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -228,14 +252,23 @@ export default function HqBillingPage() {
 
   const needle = search.trim().toLowerCase();
 
-  const candidateTransactions = useMemo(
-    () => filterCandidateTransactions(data?.candidate?.transactions || [], needle),
-    [data, needle],
-  );
-  const employerTransactions = useMemo(
-    () => filterEmployerTransactions(data?.employer?.transactions || [], needle),
-    [data, needle],
-  );
+  const candidateTransactions = useMemo(() => {
+    const rows = filterCandidateTransactions(data?.candidate?.transactions || [], needle);
+    if (candidateView === 'purchases') {
+      return rows.filter((row) => String(row.type || '').toUpperCase() === 'PURCHASE');
+    }
+    return rows.filter((row) => String(row.type || '').toUpperCase() === 'SPEND');
+  }, [data, needle, candidateView]);
+  const employerTransactions = useMemo(() => {
+    const rows = filterEmployerTransactions(data?.employer?.transactions || [], needle);
+    if (employerView === 'purchases') {
+      return rows.filter((row) => isEmployerPurchaseType(row.type));
+    }
+    if (employerView === 'spends') {
+      return rows.filter((row) => isEmployerSpendType(row.type));
+    }
+    return rows;
+  }, [data, needle, employerView]);
   const tenantCycles = useMemo(
     () => filterTenantCycles(data?.employer?.tenantCycles || [], needle),
     [data, needle],
@@ -266,7 +299,7 @@ export default function HqBillingPage() {
   return (
     <HqModulePageLayout
       title="Billing"
-      subtitle="Every Phase 1 & Phase 2 transaction — click a row to see full purchase & spend history."
+      subtitle="Two ledgers: Candidate / Employee (Phase 1) and Employer (Phase 2). Who bought what, amount, and when."
       icon={<CreditCard className="h-5 w-5" />}
       actions={
         <HqSecondaryButton onClick={() => void load()} disabled={loading}>
@@ -287,19 +320,10 @@ export default function HqBillingPage() {
       <div className="mb-5 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => setTab('employer')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'employer'
-              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
-              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <Briefcase className="h-4 w-4" />
-          Entrepreneur (Phase 2)
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('candidate')}
+          onClick={() => {
+            setTab('candidate');
+            setSearch('');
+          }}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
             tab === 'candidate'
               ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
@@ -307,7 +331,22 @@ export default function HqBillingPage() {
           }`}
         >
           <UserRound className="h-4 w-4" />
-          Candidate (Phase 1)
+          Candidate / Employee (Phase 1)
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('employer');
+            setSearch('');
+          }}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+            tab === 'employer'
+              ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/30'
+              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Briefcase className="h-4 w-4" />
+          Employer (Phase 2)
         </button>
       </div>
 
@@ -327,9 +366,10 @@ export default function HqBillingPage() {
               <div className="flex min-w-max items-center gap-1 overflow-x-auto">
                 {(
                   [
-                    { id: 'transactions' as const, label: 'All transactions' },
+                    { id: 'purchases' as const, label: 'Purchase' },
+                    { id: 'spends' as const, label: 'Spend' },
                     { id: 'cycles' as const, label: 'Tenant billing cycles' },
-                    { id: 'purchases' as const, label: 'Landing purchases' },
+                    { id: 'landing' as const, label: 'Landing purchases' },
                   ] as const
                 ).map((item) => (
                   <button
@@ -353,11 +393,13 @@ export default function HqBillingPage() {
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder={
-                    employerView === 'transactions'
-                      ? 'Search transactions…'
-                      : employerView === 'cycles'
-                        ? 'Search tenants…'
-                        : 'Search purchases…'
+                    employerView === 'purchases'
+                      ? 'Search purchases…'
+                      : employerView === 'spends'
+                        ? 'Search spends…'
+                        : employerView === 'cycles'
+                          ? 'Search tenants…'
+                          : 'Search landing purchases…'
                   }
                   className="h-9 w-full rounded-xl border border-indigo-100/90 bg-white/95 py-2 pl-10 pr-3 text-sm outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-500/25"
                 />
@@ -365,7 +407,7 @@ export default function HqBillingPage() {
             </div>
 
             <div className={HQ_TABLE_BODY_SCROLL_CLASS}>
-              {employerView === 'transactions' ? (
+              {employerView === 'purchases' || employerView === 'spends' ? (
                 <table className={HQ_TABLE_CLASS}>
                   <thead>
                     <tr>
@@ -404,7 +446,14 @@ export default function HqBillingPage() {
                             <div className="text-[10px] font-normal uppercase text-slate-400">{row.unit}</div>
                           </td>
                           <td className="px-4 py-3 text-slate-600">{row.actorEmail || row.email || '—'}</td>
-                          <td className="px-4 py-3 text-slate-600">{row.description || '—'}</td>
+                          <td className="px-4 py-3 text-slate-600">
+                            <div className="font-medium text-slate-800">
+                              {row.productName || row.label || '—'}
+                            </div>
+                            {row.description ? (
+                              <div className="mt-0.5 text-[11px] text-slate-500">{row.description}</div>
+                            ) : null}
+                          </td>
                           <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{row.reference || '—'}</td>
                           <td className="px-4 py-3 text-slate-600">{formatDateTime(row.occurredAt)}</td>
                         </tr>
@@ -412,7 +461,13 @@ export default function HqBillingPage() {
                     ) : (
                       <tr>
                         <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                          {loading ? 'Loading entrepreneur transactions…' : 'No entrepreneur transactions found.'}
+                          {loading
+                            ? employerView === 'spends'
+                              ? 'Loading spends…'
+                              : 'Loading purchases…'
+                            : employerView === 'spends'
+                              ? 'No spend entries found.'
+                              : 'No purchase entries found.'}
                         </td>
                       </tr>
                     )}
@@ -534,7 +589,7 @@ export default function HqBillingPage() {
 
           <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
             <Building2 className="h-3.5 w-3.5" />
-            Phase 2 coin purchases & spends are logged from now on. Subscriptions and landing requests are included.
+            Employer ledger: AI coins, Free Jobs packs, plan upgrades, subscriptions, and landing purchases.
           </p>
         </>
       ) : (
@@ -550,9 +605,26 @@ export default function HqBillingPage() {
 
           <div className={HQ_TABLE_CARD_CLASS}>
             <div className={HQ_TOOLBAR_ROW_CLASS}>
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                <Coins className="h-4 w-4 text-amber-500" />
-                All candidate transactions
+              <div className="flex min-w-max items-center gap-1 overflow-x-auto">
+                {(
+                  [
+                    { id: 'purchases' as const, label: 'Purchase' },
+                    { id: 'spends' as const, label: 'Spend' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setCandidateView(item.id)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize transition ${
+                      candidateView === item.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-500 hover:bg-indigo-50/60 hover:text-slate-800'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
               </div>
               <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-400" />
@@ -560,7 +632,11 @@ export default function HqBillingPage() {
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search candidates, type, transaction ID…"
+                  placeholder={
+                    candidateView === 'purchases'
+                      ? 'Search purchases, pack, payment ID…'
+                      : 'Search spends, service, candidate…'
+                  }
                   className="h-9 w-full rounded-xl border border-indigo-100/90 bg-white/95 py-2 pl-10 pr-3 text-sm outline-none focus:border-indigo-300 focus:ring-2 focus:ring-indigo-500/25"
                 />
               </div>
@@ -618,7 +694,13 @@ export default function HqBillingPage() {
                   ) : (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                        {loading ? 'Loading candidate transactions…' : 'No candidate transactions found.'}
+                        {loading
+                          ? candidateView === 'spends'
+                            ? 'Loading spends…'
+                            : 'Loading purchases…'
+                          : candidateView === 'spends'
+                            ? 'No spend entries found.'
+                            : 'No purchase entries found.'}
                       </td>
                     </tr>
                   )}
@@ -629,7 +711,7 @@ export default function HqBillingPage() {
 
           <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
             <Building2 className="h-3.5 w-3.5" />
-            Phase 1 candidate purchases, spends, and grants from the job portal token ledger. Click any row for full history.
+            Candidate / employee token packs (Razorpay), spends, and grants from Phase 1. Click a row for full history.
           </p>
         </>
       )}

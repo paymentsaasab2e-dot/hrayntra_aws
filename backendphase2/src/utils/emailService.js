@@ -66,6 +66,8 @@ export async function sendCredentialInvite({
   loginBaseUrl,
   trialDays,
   trialEndsAt,
+  accountKind,
+  monthlyJobLimit,
 }) {
   const base = String(env.FRONTEND_URL || '').replace(/\/$/, '');
   const tenant = String(tenantDbName || '').trim();
@@ -76,23 +78,34 @@ export async function sendCredentialInvite({
   const loginLink = loginBaseUrl && String(loginBaseUrl).trim()
     ? withTenantOnLoginUrl(String(loginBaseUrl).trim(), tenant)
     : defaultLoginLink;
-  const isTryFreeInvite = Boolean(trialDays || trialEndsAt);
-  const passwordLabel = isTryFreeInvite ? 'Password' : 'Temporary Password';
+  const kind = String(accountKind || '').trim().toLowerCase();
+  const isFreeJobsInvite = kind === 'free_jobs' || kind === 'free';
+  const isTryFreeInvite = !isFreeJobsInvite && Boolean(trialDays || trialEndsAt);
+  const isFinalPasswordInvite = isTryFreeInvite || isFreeJobsInvite;
+  const passwordLabel = isFinalPasswordInvite ? 'Password' : 'Temporary Password';
+  const jobLimit = Number(monthlyJobLimit) > 0 ? Number(monthlyJobLimit) : 10;
   const workspaceNote = tenant
     ? `<p style="font-size: 14px; color: #1e40af; margin: 0 0 16px 0; padding: 12px 14px; background: #eff6ff; border-radius: 6px; border: 1px solid #bfdbfe;">
           <strong>Use your company login link</strong> below so HRyantra opens the correct workspace.
           Enter your Login ID and password on the login screen — do not use a reset-password link for first sign-in.
         </p>`
     : '';
-  const trialNote = isTryFreeInvite
+  const trialNote = isFreeJobsInvite
     ? `<p style="font-size: 14px; color: #0f766e; margin: 0 0 16px 0;">
+          This is your <strong>Free Jobs</strong> employer account — it does not expire.
+          You can publish up to <strong>${jobLimit} jobs per month</strong> on the free plan.
+          Upgrade to Premium only when you need more posts. Applicants stay free.
+          Sign in with the credentials below. This password is your final login password.
+        </p>`
+    : isTryFreeInvite
+      ? `<p style="font-size: 14px; color: #0f766e; margin: 0 0 16px 0;">
           Your try-free access lasts <strong>${trialDays || '—'} day(s)</strong>
           ${trialEndsAt ? ` and ends on <strong>${trialEndsAt}</strong>` : ''}.
           Sign in to HRyantra with the credentials below. This password is your final login password.
         </p>`
-    : '';
+      : '';
   // Invite/resend: company login only. No /reset-password URL in the email.
-  const resetPasswordBlock = isTryFreeInvite
+  const resetPasswordBlock = isFinalPasswordInvite
     ? `<p style="font-size: 14px; color: #6b7280; margin-top: 24px;">
         You can change your password later from your account settings if you wish.
       </p>`
@@ -135,7 +148,7 @@ export async function sendCredentialInvite({
     </div>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="${loginLink}" style="display: inline-block; background: #2563eb; color: white; text-decoration: none; padding: 12px 30px; border-radius: 6px; font-weight: 600; font-size: 16px;">${isTryFreeInvite ? 'Sign in to your workspace' : 'Open company login'}</a>
+      <a href="${loginLink}" style="display: inline-block; background: #2563eb; color: white; text-decoration: none; padding: 12px 30px; border-radius: 6px; font-weight: 600; font-size: 16px;">${isFinalPasswordInvite ? 'Sign in to your workspace' : 'Open company login'}</a>
     </div>
     
     <p style="font-size: 13px; color: #374151; margin: 0 0 6px 0;">
@@ -172,9 +185,11 @@ export async function sendCredentialInvite({
     const result = await getResend().emails.send({
       from: getEmailFromForTrigger('team.invite_email'),
       to: recipient,
-      subject: trialDays
-        ? `Your ${trialDays}-day HRYANTRA try-free access`
-        : `Welcome to HRYANTRA - Your Login Credentials`,
+      subject: isFreeJobsInvite
+        ? `Your HRYANTRA Free Jobs account`
+        : trialDays
+          ? `Your ${trialDays}-day HRYANTRA try-free access`
+          : `Welcome to HRYANTRA - Your Login Credentials`,
       html,
     });
 

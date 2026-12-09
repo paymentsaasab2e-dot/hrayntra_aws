@@ -5,7 +5,9 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { usePermissions } from '../hooks/usePermissions';
 import { MODULE_ACCESS_MAP } from '../lib/rbac/moduleAccess';
 import { matchesQuickSearch, buildQuickSearchHaystack } from '../lib/quickSearch';
-import { crmNavItems, recruitmentNavItems } from '../lib/navConfig';
+import { crmNavItems, peopleNavItems, recruitmentNavItems } from '../lib/navConfig';
+import { TodayStrip } from './TodayStrip';
+import { JobPublishQuotaMeter } from './jobs/JobPublishQuotaMeter';
 import { useUser } from '../hooks/useUser';
 import { NavItem, NavGroupFlyout } from './sidenavParts/NavItems';
 
@@ -26,6 +28,7 @@ import {
   NOTIFICATIONS_UPDATED_EVENT,
   isOrgBillingNavEnabled,
   isOrgModuleEnabled,
+  isCachedFreeJobsWorkspace,
   getAccessToken,
   getCachedOrgSubscriptionPlanName,
   getCachedOrgPlanUsage,
@@ -49,7 +52,8 @@ import {
   Target,
   Users, 
   Briefcase, 
-  UserRound, 
+  UserRound,
+  UsersRound, 
   GitBranch, 
   Zap, 
   Award, 
@@ -119,6 +123,7 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
     typeof getCachedOrgSubscriptionPlan
   >>(null);
   const [recruitmentMode, setRecruitmentMode] = useState<'agency' | 'standalone'>('agency');
+  const [freeJobsFlatNav, setFreeJobsFlatNav] = useState(false);
   const [searchResults, setSearchResults] = useState<GlobalSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -145,6 +150,7 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
       setOrgPlanUsage(getCachedOrgPlanUsage());
       setOrgSubscriptionPlan(getCachedOrgSubscriptionPlan());
       setRecruitmentMode(getCachedOrgRecruitmentMode());
+      setFreeJobsFlatNav(isCachedFreeJobsWorkspace());
       setHqModulesTick((n) => n + 1);
     };
     sync();
@@ -550,6 +556,10 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
     canViewMatches ||
     canViewRecruitmentClients ||
     canViewBilling;
+  // PeopleCore: full tenants with Candidates. Free Jobs workspace never sees HR.
+  const canViewPeopleNav = mounted && canViewCandidates && !freeJobsFlatNav;
+  const isPeopleRouteActive =
+    (pathname || '') === '/people' || (pathname || '').startsWith('/people/');
   const isRecruitmentClientsRoute =
     pathname === '/client' && searchParams.get('scope') === 'recruitment';
   const isRecruitmentRouteActive =
@@ -825,8 +835,10 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
           onScroll={persistScrollPosition}
           className="sidenav-scrollbar flex-1 overflow-y-auto overflow-x-hidden py-2"
         >
-          {/* CRM — hover flyout: Dashboard → Leads → Clients */}
-          {mounted && (canViewLeads || canViewClients || canViewDashboard) && (
+          {/* CRM — Free Jobs tenants never get CRM / Leads (recruitment-only). */}
+          {mounted &&
+            !freeJobsFlatNav &&
+            (canViewLeads || canViewClients || canViewDashboard) && (
             <NavGroupFlyout
               icon={Building2}
               imageSrc="/crmlog.png"
@@ -840,8 +852,43 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             />
           )}
 
-          {/* Recruitment — hover flyout: Dashboard first, then Jobs → … */}
-          {mounted && canViewRecruitmentNav && (
+          {mounted && freeJobsFlatNav && canViewRecruitmentNav ? (
+            <>
+              {canViewJobs ? (
+                <NavItem
+                  icon={Briefcase}
+                  label="Jobs"
+                  href="/job"
+                  collapsed={navCollapsed}
+                  onNavigate={handleNavigate}
+                  accent="amber"
+                  active={(pathname || '') === '/job' || (pathname || '').startsWith('/job/')}
+                />
+              ) : null}
+              {canViewCandidates ? (
+                <NavItem
+                  icon={UserRound}
+                  label="Candidates"
+                  href="/candidate"
+                  collapsed={navCollapsed}
+                  onNavigate={handleNavigate}
+                  accent="violet"
+                  active={
+                    (pathname || '') === '/candidate' ||
+                    (pathname || '').startsWith('/candidate/')
+                  }
+                />
+              ) : null}
+              {!navCollapsed ? (
+                <div className="px-2 pb-1">
+                  <JobPublishQuotaMeter className="!h-8 !w-full !justify-start !border-white/15 !bg-white/10 !text-sky-100" />
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {/* Recruitment — hover flyout (full tenants only) */}
+          {mounted && canViewRecruitmentNav && !freeJobsFlatNav && (
             <NavGroupFlyout
               icon={Briefcase}
               imageSrc="/image-removebg-preview.png"
@@ -865,6 +912,31 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             />
           )}
 
+          {mounted && canViewPeopleNav && (
+            <NavGroupFlyout
+              icon={UsersRound}
+              label="People"
+              collapsed={navCollapsed}
+              accent="teal"
+              active={isPeopleRouteActive}
+              onNavigate={handleNavigate}
+              expandInline={mobileNavOpen}
+              items={peopleNavItems({ canViewEmployees: canViewPeopleNav })}
+            />
+          )}
+
+          <SuiteFrame fold={Boolean(mounted && freeJobsFlatNav)}>
+          {mounted && freeJobsFlatNav && canViewRecruitmentDashboard ? (
+            <NavItem
+              icon={LayoutDashboard}
+              label="Dashboard"
+              href="/recruitment"
+              collapsed={navCollapsed}
+              onNavigate={handleNavigate}
+              accent="indigo"
+              active={(pathname || '') === '/recruitment' || (pathname || '').startsWith('/recruitment/')}
+            />
+          ) : null}
           <Divider />
 
           {(mounted && isOrgModuleEnabled('tasks_activities') && (showAll || hasAnyPermission(MODULE_ACCESS_MAP.Tasks))) && (
@@ -876,7 +948,7 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
           )}
 
           {(mounted &&
-            (isOrgModuleEnabled('clients') || isOrgModuleEnabled('jobs')) &&
+            isOrgModuleEnabled('clients') &&
             (showAll || hasAnyPermission(MODULE_ACCESS_MAP.CompanyPage))) && (
             <NavItem icon={Building2} label="Company Page" href="/company-page" collapsed={navCollapsed} onNavigate={handleNavigate} accent="blue" />
           )}
@@ -959,6 +1031,7 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
           {mounted && isOrgModuleEnabled('settings') && (
             <NavItem icon={Settings} label="Settings" href="/setting" collapsed={navCollapsed} onNavigate={handleNavigate} accent="slate" />
           )}
+          </SuiteFrame>
           
         </div>
 
@@ -1000,14 +1073,20 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
                   Purchase plan
                 </a>
               </div>
-            ) : orgPlanName ? (
+            ) : orgPlanName || isCachedFreeJobsWorkspace() ? (
               <div className="hry-plan-card mb-3 rounded-xl border border-white/12 bg-white/[0.06] p-2.5 backdrop-blur-md">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[10px] font-medium uppercase tracking-wider text-sky-400">Active Plan</span>
                   <span className="text-[10px] text-sky-400/70">Live</span>
                 </div>
-                <div className="truncate text-xs font-medium text-sky-300">{orgPlanName}</div>
-                {orgPlanUsage ? (
+                <div className="truncate text-xs font-medium text-sky-300">
+                  {isCachedFreeJobsWorkspace() ? 'Free Jobs' : orgPlanName}
+                </div>
+                {isCachedFreeJobsWorkspace() ? (
+                  <div className="mt-1 text-[10px] text-sky-300/80">
+                    Free account · up to 10 job posts / month
+                  </div>
+                ) : orgPlanUsage ? (
                   <div className="mt-1 text-[10px] text-sky-300/80">
                     {orgPlanUsage.maxUsers == null
                       ? `${orgPlanUsage.activeUsers} users`
@@ -1072,17 +1151,22 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
       <motion.main
         animate={{ marginLeft: SIDEBAR_W }}
         transition={{ duration: 0.28, ease: [0.4, 0, 0.2, 1] }}
-        className="ph2-main-surface min-h-screen min-w-0 max-w-full overflow-y-auto pt-[calc(3.5rem+var(--ph2-impersonation-banner-h,0px))]"
+        className="ph2-main-surface flex h-dvh min-h-0 min-w-0 max-w-full flex-col overflow-hidden pt-[calc(3.5rem+var(--ph2-impersonation-banner-h,0px))]"
       >
+        <div className="shrink-0 px-3 pt-2 sm:px-4">
+          <TodayStrip />
+        </div>
         <PageErrorBoundary key={pathname || 'page'}>
-          {children || (
-            <div className="p-6">
-              <div className="mb-6">
-                <h1 className="text-xl font-bold text-slate-800">Dashboard</h1>
-                <p className="text-sm text-slate-500">Welcome back, {profile.name}!</p>
+          <div className="ph2-viewport-scroll min-h-0 w-full flex-1">
+            {children || (
+              <div className="p-6">
+                <div className="mb-6">
+                  <h1 className="text-xl font-bold text-slate-800">Dashboard</h1>
+                  <p className="text-sm text-slate-500">Welcome back, {profile.name}!</p>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </PageErrorBoundary>
       </motion.main>
 
@@ -1094,6 +1178,19 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
   );
 }
 
+function SuiteFrame({ fold, children }: { fold: boolean; children: React.ReactNode }) {
+  if (!fold) return <>{children}</>;
+  return (
+    <details className="group mx-2 my-1">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-2 text-xs font-semibold text-slate-200 [&::-webkit-details-marker]:hidden">
+        More
+        <ChevronDown aria-hidden="true" className="ml-auto h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
 function SidenavShellFallback({ children }: { children?: React.ReactNode }) {
   return (
     <div className={`hry-premium min-h-screen bg-[#EEF2FF] ${dashTextFont}`}>
@@ -1102,7 +1199,7 @@ function SidenavShellFallback({ children }: { children?: React.ReactNode }) {
         style={{ backgroundColor: 'var(--hry-navy, #0b1220)' }}
         aria-hidden
       />
-      <div className="ph2-main-surface min-h-screen min-w-0 max-w-full pt-[calc(3.5rem+var(--ph2-impersonation-banner-h,0px))]">
+      <div className="ph2-main-surface ph2-viewport-scroll min-h-screen min-w-0 max-w-full pt-[calc(3.5rem+var(--ph2-impersonation-banner-h,0px))]">
         {children}
       </div>
     </div>

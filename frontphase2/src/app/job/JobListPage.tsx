@@ -26,8 +26,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { AiCoinLockBadge, useAiCoinGate } from '../../components/coins/AiCoinGate';
-import { TokenCoinIcon } from '../../components/coins/TokenCoinIcon';
+import { useAiCoinGate } from '../../components/coins/AiCoinGate';
 import { downloadCsv } from '../../utils/csv';
 import { ExportColumnsModal } from '../../components/export/ExportColumnsModal';
 import { buildJobsCsvColumns, JOBS_EXPORT_COLUMNS } from '../../lib/export/jobsExportColumns';
@@ -64,6 +63,8 @@ import { CreateTaskModal } from '../../components/CreateTaskModal';
 import type { JobForDrawer, JobCandidateItem } from '../../components/drawers/JobDetailsDrawer';
 
 import { PageErrorBoundary } from '../../components/PageErrorBoundary';
+import { JobPublishQuotaMeter } from '../../components/jobs/JobPublishQuotaMeter';
+import { HeaderMore } from '../../components/HeaderMore';
 
 import {
   SmartSearchActiveKeywordsBar,
@@ -139,7 +140,6 @@ import {
   mapCandidateProfile,
 } from '../../lib/mapCandidateProfile';
 import { candidateTableRowToProfileStub } from '../../lib/candidateTableToProfileStub';
-import { DRAWER_QUERY, patchDrawerQuery } from '../../lib/drawerUrlState';
 import {
   pickCandidateOwnerLabel,
   resolveCandidateExperienceYears,
@@ -237,6 +237,22 @@ const JobAiCreateWizard = nextDynamic(
   () =>
     import('../../components/jobs/JobAiCreateWizard').then((mod) => ({
       default: mod.JobAiCreateWizard,
+    })),
+  { ssr: false },
+);
+
+const JobPostingQuotaMeter = nextDynamic(
+  () =>
+    import('../../components/jobs/JobPostingQuotaMeter').then((mod) => ({
+      default: mod.JobPostingQuotaMeter,
+    })),
+  { ssr: false },
+);
+
+const JobPostingPremiumModal = nextDynamic(
+  () =>
+    import('../../components/jobs/JobPostingPremiumModal').then((mod) => ({
+      default: mod.JobPostingPremiumModal,
     })),
   { ssr: false },
 );
@@ -951,7 +967,6 @@ export function JobListPage() {
     selectedJob,
     setSelectedJob,
     pendingDeepLinkJobIdRef,
-    pendingNestedCandidateIdRef,
     currentPage,
     setCurrentPage,
     pageSize,
@@ -1069,7 +1084,74 @@ export function JobListPage() {
     handleCloseJob,
   } = useJobList();
 
+  const [jobPostingQuota, setJobPostingQuota] = useState<{
+    used: number;
+    limit: number;
+    tier?: string;
+    canPublish: boolean;
+  } | null>(null);
+  const [jobPostingQuotaLoading, setJobPostingQuotaLoading] = useState(false);
+  const [premiumModalOpen, setPremiumModalOpen] = useState(false);
+  const [premiumModalSnapshot, setPremiumModalSnapshot] = useState<
+    import('../../lib/api').JobPostingQuotaSnapshot | null
+  >(null);
+
+  const refreshJobPostingQuota = useCallback(async () => {
+    setJobPostingQuotaLoading(true);
+    try {
+      const { apiGetJobPostingPlan } = await import('../../lib/api');
+      const res = await apiGetJobPostingPlan();
+      const snap = res.data?.snapshot;
+      if (snap) {
+        setJobPostingQuota({
+          used: snap.used,
+          limit: snap.limit,
+          tier: snap.tier,
+          canPublish: snap.canPublish,
+        });
+        setPremiumModalSnapshot(snap);
+      }
+    } catch {
+      /* non-blocking */
+    } finally {
+      setJobPostingQuotaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshJobPostingQuota();
+    const onExceeded = (event: Event) => {
+      const detail = (event as CustomEvent).detail as {
+        quota?: import('../../lib/api').JobPostingQuotaSnapshot | null;
+      };
+      if (detail?.quota) {
+        setPremiumModalSnapshot(detail.quota);
+        setJobPostingQuota({
+          used: detail.quota.used,
+          limit: detail.quota.limit,
+          tier: detail.quota.tier,
+          canPublish: detail.quota.canPublish,
+        });
+      }
+      setPremiumModalOpen(true);
+    };
+    const onRefresh = () => void refreshJobPostingQuota();
+    window.addEventListener('hryantra:job-posting-quota-exceeded', onExceeded);
+    window.addEventListener('hryantra:job-posting-quota-refresh', onRefresh);
+    return () => {
+      window.removeEventListener('hryantra:job-posting-quota-exceeded', onExceeded);
+      window.removeEventListener('hryantra:job-posting-quota-refresh', onRefresh);
+    };
+  }, [refreshJobPostingQuota]);
+
   const openCreateJob = (mode: 'ai' | 'manual') => {
+    if (jobPostingQuota && !jobPostingQuota.canPublish && mode !== 'ai') {
+      setPremiumModalOpen(true);
+      return;
+    }
+    if (mode === 'ai' && jobPostingQuota && !jobPostingQuota.canPublish) {
+      toast.message('Publish quota is used up. You can still draft with AI. Publishing stays blocked until the quota resets.');
+    }
     if (mode === 'ai' && jobAiGate.locked) {
       void jobAiGate.confirmAndUnlock();
       return;
@@ -1082,91 +1164,85 @@ export function JobListPage() {
 
   return (
     <>
+      <JobPostingPremiumModal
+        open={premiumModalOpen}
+        onClose={() => setPremiumModalOpen(false)}
+        initialSnapshot={premiumModalSnapshot}
+        onActivated={(snap) => {
+          setJobPostingQuota({
+            used: snap.used,
+            limit: snap.limit,
+            tier: snap.tier,
+            canPublish: snap.canPublish,
+          });
+          setPremiumModalSnapshot(snap);
+        }}
+      />
       <Ph2ModulePageLayout
         title="Jobs"
         icon={<Briefcase className="h-5 w-5" strokeWidth={2.2} />}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <ShowSummaryCardsButton
-              open={showSummaryCards}
-              onToggle={() => setShowSummaryCards((open) => !open)}
-            />
-                  <button
-                    type="button"
-              onClick={() => void reloadMyJobsAndMetrics()}
-              className={PH2_HEADER_PILL_ICON}
-              title="Refresh jobs"
-                  >
-              <RefreshCcw size={16} strokeWidth={2.25} className="shrink-0" />
-                  </button>
-            {canDeleteJob ? (
-                  <button
-                    type="button"
-                onClick={() => setRecycleBinDrawerOpen(true)}
-                className={PH2_HEADER_PILL_ICON}
-                title="Deleted jobs"
-                  >
-                <Inbox size={17} strokeWidth={2.25} />
-                  </button>
-            ) : null}
-                <button
-                  type="button"
-                  onClick={() => void openExportModal()}
-              className={PH2_HEADER_PILL}
-                  title="Export visible jobs to CSV"
-                >
-              <Download size={16} className="text-indigo-500" strokeWidth={2.25} />
-              <span className="hidden sm:inline">Export</span>
-                </button>
+            <JobPublishQuotaMeter />
             {canCreateJob ? (
-              <div
-                role="group"
-                aria-label="Create job"
-                className="inline-flex h-9 overflow-hidden rounded-full shadow-[0_8px_18px_-8px_rgba(91,82,224,0.45)]"
+              <button
+                type="button"
+                onClick={() => openCreateJob('manual')}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#5B52E0] px-4 text-xs font-semibold text-white hover:bg-[#4F46D8]"
               >
+                <Plus size={14} className="text-white" strokeWidth={2.5} />
+                Create job
+              </button>
+            ) : null}
+            <HeaderMore>
+              <ShowSummaryCardsButton
+                open={showSummaryCards}
+                onToggle={() => setShowSummaryCards((open) => !open)}
+              />
+              <button
+                type="button"
+                onClick={() => void reloadMyJobsAndMetrics()}
+                className={PH2_HEADER_PILL_ICON}
+                title="Refresh jobs"
+              >
+                <RefreshCcw size={16} strokeWidth={2.25} className="shrink-0" />
+              </button>
+              {canDeleteJob ? (
                 <button
                   type="button"
-                  aria-pressed={createJobMode === 'ai'}
+                  onClick={() => setRecycleBinDrawerOpen(true)}
+                  className={PH2_HEADER_PILL_ICON}
+                  title="Deleted jobs"
+                >
+                  <Inbox size={17} strokeWidth={2.25} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void openExportModal()}
+                className={PH2_HEADER_PILL}
+                title="Export visible jobs to CSV"
+              >
+                <Download size={16} className="text-indigo-500" strokeWidth={2.25} />
+                <span>Export</span>
+              </button>
+              {canCreateJob ? (
+                <button
+                  type="button"
                   onClick={() => openCreateJob('ai')}
-                  className={`inline-flex items-center gap-1.5 px-3.5 text-xs font-semibold transition-colors ${
-                    jobAiGate.locked
-                      ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                      : 'bg-[#EDE9FE] text-[#5B52E0] hover:bg-[#E4DFFC]'
-                  }`}
+                  className={`${PH2_HEADER_PILL} ${jobAiGate.locked ? 'text-amber-800' : ''}`}
                   title={
                     jobAiGate.locked
                       ? `Locked — needs ${jobAiGate.cost} coins (you have ${jobAiGate.coins})`
                       : `Create a job with AI (${jobAiGate.cost} coins when you generate)`
                   }
                 >
-                  {jobAiGate.locked ? (
-                    <Lock size={14} className="text-amber-600" strokeWidth={2.25} />
-                  ) : (
-                    <Sparkles size={14} className="text-[#7C73ED]" strokeWidth={2.25} />
-                  )}
-                  <span className="hidden sm:inline">Create with AI</span>
-                  {jobAiGate.locked ? (
-                    <AiCoinLockBadge featureId="ai.job_from_prompt" />
-                  ) : jobAiGate.cost > 0 ? (
-                    <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#5B52E0]">
-                      <TokenCoinIcon className="h-3.5 w-3.5" />
-                      {jobAiGate.cost}
-                    </span>
-                  ) : null}
+                  {jobAiGate.locked ? <Lock size={14} /> : <Sparkles size={14} />}
+                  <span>Create with AI</span>
                 </button>
-                <button
-                  type="button"
-                  aria-pressed={createJobMode === 'manual'}
-                  onClick={() => openCreateJob('manual')}
-                  className="inline-flex items-center gap-1.5 bg-[#5B52E0] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#4F46D8]"
-                  title="Create a job manually"
-                >
-                  <Plus size={14} className="text-white" strokeWidth={2.5} />
-                  <span className="hidden sm:inline">Create Manually</span>
-                </button>
-              </div>
-            ) : null}
-              </div>
+              ) : null}
+            </HeaderMore>
+          </div>
         }
       >
         <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col overflow-hidden">
@@ -1420,6 +1496,7 @@ export function JobListPage() {
           setCreateJobDrawerOpen(false);
           setDuplicateFromJobId(null);
           void reloadMyJobsAndMetrics();
+          void refreshJobPostingQuota();
         }}
       />
       ) : null}
@@ -1434,6 +1511,7 @@ export function JobListPage() {
           setJobAiWizardOpen(false);
           toast.success('Job published');
           void reloadMyJobsAndMetrics();
+          void refreshJobPostingQuota();
         }}
       />
       ) : null}
@@ -1450,32 +1528,10 @@ export function JobListPage() {
           setScheduleInterviewOpen(false);
           setSchedulePrefill(null);
           setPendingStageAfterInterview(null);
-          setCandidateProfileDrawerOpen(false);
-          setSelectedCandidateProfile(null);
-          setCandidateDrawerMode('view');
-          setCandidateEditOpenToken(null);
-          pendingDeepLinkJobIdRef.current = null;
-          pendingNestedCandidateIdRef.current = null;
-          patchDrawerQuery({
-            [DRAWER_QUERY.jobId]: null,
-            [DRAWER_QUERY.jobTab]: null,
-            [DRAWER_QUERY.candidateId]: null,
-            [DRAWER_QUERY.candidateTab]: null,
-          });
-          const sp = new URLSearchParams(searchParams.toString());
-          let changed = false;
-          for (const key of [
-            DRAWER_QUERY.jobId,
-            DRAWER_QUERY.jobTab,
-            DRAWER_QUERY.candidateId,
-            DRAWER_QUERY.candidateTab,
-          ]) {
-            if (sp.has(key)) {
-              sp.delete(key);
-              changed = true;
-            }
-          }
-          if (changed) {
+          if (searchParams.get('jobId')) {
+            const sp = new URLSearchParams(searchParams.toString());
+            sp.delete('jobId');
+            pendingDeepLinkJobIdRef.current = null;
             const qs = sp.toString();
             router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
           }
@@ -1497,7 +1553,17 @@ export function JobListPage() {
           setEditJobDrawerOpen(true);
         } : undefined}
         onPublish={canUpdateJob ? handlePublishJob : undefined}
-        onClone={canCreateJob ? handleCloneJob : undefined}
+        onClone={
+          canCreateJob
+            ? (job) => {
+                if (jobPostingQuota && !jobPostingQuota.canPublish) {
+                  setPremiumModalOpen(true);
+                  return;
+                }
+                handleCloneJob(job);
+              }
+            : undefined
+        }
         onCloseJob={canUpdateJob ? handleCloseJob : undefined}
         onAddToPipeline={
           canUpdateCandidate
@@ -1583,18 +1649,6 @@ export function JobListPage() {
           setSelectedCandidateProfile(null);
           setCandidateDrawerMode('view');
           setCandidateEditOpenToken(null);
-          pendingNestedCandidateIdRef.current = null;
-          patchDrawerQuery({
-            [DRAWER_QUERY.candidateId]: null,
-            [DRAWER_QUERY.candidateTab]: null,
-          });
-          if (searchParams.get(DRAWER_QUERY.candidateId) || searchParams.get(DRAWER_QUERY.candidateTab)) {
-            const sp = new URLSearchParams(searchParams.toString());
-            sp.delete(DRAWER_QUERY.candidateId);
-            sp.delete(DRAWER_QUERY.candidateTab);
-            const qs = sp.toString();
-            router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-          }
         }}
         onRejectCandidate={
           canUpdateCandidate
