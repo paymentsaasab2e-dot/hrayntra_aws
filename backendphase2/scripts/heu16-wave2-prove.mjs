@@ -14,8 +14,14 @@ const mk = (u, q = {}) => ({
   headers: {},
 });
 
-async function warm(label, fn, rounds = 5) {
-  await fn();
+async function warm(label, fn, rounds = 5, { discardFirst = true } = {}) {
+  if (discardFirst) {
+    try {
+      await fn();
+    } catch {
+      /* still measure */
+    }
+  }
   const times = [];
   for (let i = 0; i < rounds; i += 1) {
     const t0 = performance.now();
@@ -61,9 +67,20 @@ await runWithTenantContext(tenant, async () => {
   });
 
   const results = [];
-  results.push(await warm('billing_summary', () => billingService.getSummary({}, u)));
-  // second pass hits cache when slim
-  results.push(await warm('billing_summary_cached', () => billingService.getSummary({}, u), 4));
+  // Unique filters so each sample misses the short TTL cache (measures rebuild cost).
+  results.push(
+    await warm(
+      'billing_summary_rebuild',
+      () => billingService.getSummary({ search: `probe-${Date.now()}-${Math.random()}` }, u),
+      4,
+      { discardFirst: false },
+    ),
+  );
+  // Same key → cache hits
+  const billKey = { dateRange: 'last_30_days', search: '' };
+  await billingService.getSummary(billKey, u);
+  results.push(await warm('billing_summary_cached', () => billingService.getSummary(billKey, u), 4, { discardFirst: false }));
+
   results.push(await warm('contacts_list', () => contactService.getAll({ page: 1, limit: 50 })));
   if (job?.id) {
     results.push(await warm('job_getById', () => jobService.getById(job.id, mk(u))));
@@ -71,8 +88,17 @@ await runWithTenantContext(tenant, async () => {
   if (cand?.id) {
     results.push(await warm('candidate_getById', () => candidateService.getById(cand.id, mk(u))));
   }
-  results.push(await warm('reports_summary', () => reportService.getSummary({}, u)));
-  results.push(await warm('reports_summary_cached', () => reportService.getSummary({}, u), 4));
+  results.push(
+    await warm(
+      'reports_summary_rebuild',
+      () => reportService.getSummary({ recruiterId: String(Date.now() + Math.random()) }, u),
+      3,
+      { discardFirst: false },
+    ),
+  );
+  const repKey = { dateRange: 'last_30_days' };
+  await reportService.getSummary(repKey, u);
+  results.push(await warm('reports_summary_cached', () => reportService.getSummary(repKey, u), 4, { discardFirst: false }));
 
   for (const r of results) console.log(JSON.stringify(r));
   console.log('HEU16_PROVE_DONE');
