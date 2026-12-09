@@ -279,6 +279,12 @@ export const env = {
    */
   PIPELINE_SLIM_ENABLED: process.env.PIPELINE_SLIM_ENABLED === '1',
   /**
+   * Job drawer Candidates tab: skip prune-on-list + full applied pool (portal + CV enrich)
+   * on GET /matches?source=applied list reads. Run-pipeline still uses the full pool.
+   * Default off — L1 = set 0 + recreate.
+   */
+  JOB_DRAWER_CANDIDATES_FAST_ENABLED: process.env.JOB_DRAWER_CANDIDATES_FAST_ENABLED === '1',
+  /**
    * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
    * Ignored when TJD_ENABLED=1. Never set on live.
    */

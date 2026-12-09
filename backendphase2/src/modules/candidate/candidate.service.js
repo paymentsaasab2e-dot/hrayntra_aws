@@ -3274,10 +3274,126 @@ async function loadAppliedMatchCandidatePool(req, jobId) {
   };
 }
 
+/**
+ * List-only applied pool for job drawer Candidates (JOB_DRAWER_CANDIDATES_FAST).
+ * Same tenant link sources as the full pool, but skips portal DB fan-out and
+ * enrichCandidatesForMatchPipeline (those dominate warm applied /matches).
+ * Run AI Applied Matches still uses loadAppliedMatchCandidatePool.
+ */
+async function loadAppliedMatchCandidatePoolSlim(jobId) {
+  const jobIdStr = String(jobId || '').trim();
+  if (!jobIdStr) {
+    return {
+      candidates: [],
+      tenantCount: 0,
+      commonCount: 0,
+      portalCount: 0,
+      mergedCount: 0,
+      phase1TombstoneReincluded: 0,
+      commonIncluded: false,
+      portalIncluded: false,
+      slim: true,
+    };
+  }
+
+  const leanCandidateSelect = {
+    id: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    skills: true,
+    experience: true,
+    experienceYears: true,
+    phone: true,
+    location: true,
+    city: true,
+    country: true,
+    currentTitle: true,
+    currentCompany: true,
+    noticePeriod: true,
+    avatar: true,
+    resume: true,
+    linkedIn: true,
+    salary: true,
+    hotlist: true,
+    assignedJobs: true,
+    stage: true,
+    designation: true,
+    updatedAt: true,
+    source: true,
+    assignedToId: true,
+    assignedTo: { select: { id: true, name: true } },
+  };
+
+  const [applicationRows, pipelineRows, matchRows, assignedCandidates] = await Promise.all([
+    prisma.application.findMany({
+      where: { jobId: jobIdStr },
+      select: { candidateId: true },
+    }),
+    prisma.pipelineEntry.findMany({
+      where: { jobId: jobIdStr },
+      select: { candidateId: true },
+    }),
+    prisma.match.findMany({
+      where: { jobId: jobIdStr },
+      select: { candidateId: true, evaluation: true },
+    }),
+    prisma.candidate.findMany({
+      where: {
+        isDeleted: { not: true },
+        assignedJobs: { has: jobIdStr },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: matchAppliedPoolMax(),
+      select: leanCandidateSelect,
+    }),
+  ]);
+
+  const linkedIdSet = new Set([
+    ...applicationRows.map((row) => String(row.candidateId || '').trim()).filter(Boolean),
+    ...pipelineRows.map((row) => String(row.candidateId || '').trim()).filter(Boolean),
+    ...matchRows
+      .filter((row) => isAppliedMatchEvaluation(row.evaluation))
+      .map((row) => String(row.candidateId || '').trim())
+      .filter(Boolean),
+  ]);
+  assignedCandidates.forEach((row) => linkedIdSet.add(row.id));
+
+  const byId = new Map();
+  for (const row of assignedCandidates) byId.set(row.id, row);
+
+  const extraIds = [...linkedIdSet].filter((id) => !byId.has(id));
+  for (let i = 0; i < extraIds.length; i += ID_IN_CHUNK_SIZE) {
+    const chunk = extraIds.slice(i, i + ID_IN_CHUNK_SIZE);
+    const rows = await prisma.candidate.findMany({
+      where: {
+        isDeleted: { not: true },
+        id: { in: chunk },
+      },
+      select: leanCandidateSelect,
+    });
+    for (const row of rows) byId.set(row.id, row);
+  }
+
+  const candidates = Array.from(byId.values());
+  return {
+    candidates,
+    tenantCount: candidates.length,
+    commonCount: 0,
+    portalCount: 0,
+    mergedCount: candidates.length,
+    phase1TombstoneReincluded: 0,
+    commonIncluded: false,
+    portalIncluded: false,
+    slim: true,
+  };
+}
+
 export {
   getCandidateOrThrow,
   loadMatchPipelineCandidatePool,
   loadAppliedMatchCandidatePool,
+  loadAppliedMatchCandidatePoolSlim,
   ensureCandidateMaterializedForMatch,
 };
 
