@@ -1,4 +1,5 @@
 import { prisma, getJobPortalPrismaClient } from '../../config/prisma.js';
+import { env } from '../../config/env.js';
 import { USER_BRIEF_SELECT } from '../../utils/listAuditMeta.js';
 import { buildSuperAdminOwnerScope, isSuperAdminUser } from '../../utils/superAdminScope.js';
 import { canViewAllAssignments, hasAnyPermission as hasAnyPermissionScope } from '../../utils/permissionScope.js';
@@ -66,6 +67,53 @@ export const candidateDetailInclude = {
   },
 };
 
+/** Lean drawer: keep core relations, drop heavy match/pipeline fan-out. */
+export const candidateDetailIncludeLean = {
+  assignedTo: {
+    select: { id: true, name: true, email: true, avatar: true },
+  },
+  createdBy: {
+    select: USER_BRIEF_SELECT,
+  },
+  interviews: {
+    include: {
+      interviewer: {
+        select: { id: true, name: true, email: true, avatar: true },
+      },
+      job: { select: { id: true, title: true } },
+      client: { select: { id: true, companyName: true } },
+    },
+    orderBy: { scheduledAt: 'desc' },
+    take: 20,
+  },
+  placements: {
+    select: {
+      id: true,
+      status: true,
+      clientId: true,
+      jobId: true,
+      joiningDate: true,
+      createdAt: true,
+    },
+    take: 20,
+  },
+  applications: {
+    select: {
+      id: true,
+      jobId: true,
+      status: true,
+      appliedAt: true,
+      job: { select: { id: true, title: true } },
+    },
+    orderBy: { appliedAt: 'desc' },
+    take: 20,
+  },
+};
+
+function detailIncludeForRequest() {
+  return env.CANDIDATE_DRAWER_LEAN_ENABLED ? candidateDetailIncludeLean : candidateDetailInclude;
+}
+
 /**
  * Fetch candidate details for candidate drawer with segmented fallbacks and timing telemetry.
  */
@@ -117,7 +165,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
   try {
     candidate = await prisma.candidate.findFirst({
       where: accessScope ? { AND: [baseTenantWhere, accessScope] } : baseTenantWhere,
-      include: candidateDetailInclude,
+      include: detailIncludeForRequest(),
     });
   } catch (err) {
     if (!/ObjectID|Malformed/i.test(err?.message || '')) {
@@ -150,7 +198,9 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
         ? await fetchPortalCareerPreferencesRaw(portalPrisma, id)
         : null;
       if (mergeCareerPreferencesIntoCandidate) mergeCareerPreferencesIntoCandidate(commonCandidate, careerPrefs);
-      if (hydrateAndPersistCandidateCvProfile) await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
+      if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
+        await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
+      }
       const res = buildCandidateResponse
         ? await buildCandidateResponse(
             enrichCandidateDetailJobTitles
@@ -169,7 +219,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
     if (portalPrisma) {
       candidate = await portalPrisma.candidate.findFirst({
         where: { id },
-        include: candidateDetailInclude,
+        include: detailIncludeForRequest(),
       });
       if (candidate) {
         const commonRow = await fetchCandidateCommonByCandidateId(id, { requireVerified: false });
@@ -180,7 +230,9 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
           ? await fetchPortalCareerPreferencesRaw(portalPrisma, candidate.id)
           : null;
         if (mergeCareerPreferencesIntoCandidate) mergeCareerPreferencesIntoCandidate(candidate, careerPrefs);
-        if (hydrateAndPersistCandidateCvProfile) await hydrateAndPersistCandidateCvProfile(candidate, portalPrisma);
+        if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
+          await hydrateAndPersistCandidateCvProfile(candidate, portalPrisma);
+        }
         const res = buildCandidateResponse
           ? await buildCandidateResponse(
               enrichCandidateDetailJobTitles
@@ -199,7 +251,9 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
         ? await fetchPortalCareerPreferencesRaw(portalPrisma, id)
         : null;
       if (mergeCareerPreferencesIntoCandidate) mergeCareerPreferencesIntoCandidate(commonCandidate, careerPrefs);
-      if (hydrateAndPersistCandidateCvProfile) await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
+      if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
+        await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
+      }
       const res = buildCandidateResponse
         ? await buildCandidateResponse(
             enrichCandidateDetailJobTitles
@@ -237,7 +291,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
     try {
       const portalRow = await portalClientForPrefs.candidate.findFirst({
         where: { id },
-        include: candidateDetailInclude,
+        include: detailIncludeForRequest(),
       });
       if (portalRow && mergePortalAndTenantCandidateRow) {
         candidate = mergePortalAndTenantCandidateRow(portalRow, candidate);
@@ -251,7 +305,9 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
     ? await fetchPortalCareerPreferencesRaw(portalClientForPrefs, candidate.id)
     : null;
   if (mergeCareerPreferencesIntoCandidate) mergeCareerPreferencesIntoCandidate(candidate, careerPrefs);
-  if (hydrateAndPersistCandidateCvProfile) await hydrateAndPersistCandidateCvProfile(candidate, portalClientForPrefs);
+  if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
+    await hydrateAndPersistCandidateCvProfile(candidate, portalClientForPrefs);
+  }
 
   const durationMs = Math.round(performance.now() - tStart);
   if (req?.res && !req.res.headersSent) {

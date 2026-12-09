@@ -2031,74 +2031,125 @@ export const jobService = {
       }
     }
 
-    const jobInclude = {
-      client: true,
-      assignedTo: {
-        select: JOB_ASSIGNEE_SELECT,
-      },
-      createdBy: {
-        select: USER_BRIEF_SELECT,
-      },
-      manager: {
-        select: { id: true, name: true, email: true },
-      },
-      pipelineStages: {
-        include: {
-          entries: {
+    const leanDrawer = Boolean(env.JOB_DRAWER_LEAN_ENABLED);
+    const jobInclude = leanDrawer
+      ? {
+          client: {
+            select: {
+              id: true,
+              companyName: true,
+              logo: true,
+              industry: true,
+              status: true,
+              assignedToId: true,
+              emails: true,
+              teamMemberEmail: true,
+            },
+          },
+          assignedTo: { select: JOB_ASSIGNEE_SELECT },
+          createdBy: { select: USER_BRIEF_SELECT },
+          manager: { select: { id: true, name: true, email: true } },
+          // Stages only — entries/matches load via Pipeline / Candidates tabs.
+          pipelineStages: {
+            select: {
+              id: true,
+              name: true,
+              order: true,
+              color: true,
+              systemRole: true,
+            },
+            orderBy: { order: 'asc' },
+          },
+          notes: {
+            include: {
+              createdBy: {
+                select: { id: true, name: true, email: true, avatar: true },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+          },
+          files: {
+            include: {
+              uploadedBy: {
+                select: { id: true, name: true, email: true },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+          },
+        }
+      : {
+          client: true,
+          assignedTo: {
+            select: JOB_ASSIGNEE_SELECT,
+          },
+          createdBy: {
+            select: USER_BRIEF_SELECT,
+          },
+          manager: {
+            select: { id: true, name: true, email: true },
+          },
+          pipelineStages: {
+            include: {
+              entries: {
+                include: {
+                  candidate: {
+                    select: { id: true, firstName: true, lastName: true, email: true, avatar: true },
+                  },
+                },
+              },
+            },
+            orderBy: { order: 'asc' },
+          },
+          matches: {
+            include: {
+              candidate: true,
+            },
+          },
+          applications: {
             include: {
               candidate: {
-                select: { id: true, firstName: true, lastName: true, email: true, avatar: true },
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                },
+              },
+            },
+            orderBy: { appliedAt: 'desc' },
+          },
+          interviews: {
+            include: {
+              candidate: {
+                select: { id: true, firstName: true, lastName: true, email: true },
               },
             },
           },
-        },
-        orderBy: { order: 'asc' },
-      },
-      matches: {
-        include: {
-          candidate: true,
-        },
-      },
-      applications: {
-        include: {
-          candidate: {
-            select: {
-              id: true,
-              firstName: true,
-              lastName: true,
-              email: true,
+          notes: {
+            include: {
+              createdBy: {
+                select: { id: true, name: true, email: true, avatar: true },
+              },
             },
+            orderBy: { createdAt: 'desc' },
           },
-        },
-        orderBy: { appliedAt: 'desc' },
-      },
-      interviews: {
-        include: {
-          candidate: {
-            select: { id: true, firstName: true, lastName: true, email: true },
+          files: {
+            include: {
+              uploadedBy: {
+                select: { id: true, name: true, email: true },
+              },
+            },
+            orderBy: { createdAt: 'desc' },
           },
-        },
-      },
-      notes: {
-        include: {
-          createdBy: {
-            select: { id: true, name: true, email: true, avatar: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      },
-      files: {
-        include: {
-          uploadedBy: {
-            select: { id: true, name: true, email: true },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      },
-    };
+        };
 
     // Drop dangling candidate FKs before include — Mongo has no referential integrity.
-    await pruneOrphanedCandidateLinks(prisma, { jobId: id });
+    // Lean drawer skips prune-on-every-open (keep prune on missing-candidate retry).
+    if (!leanDrawer) {
+      await pruneOrphanedCandidateLinks(prisma, { jobId: id });
+    }
 
     let job;
     try {
