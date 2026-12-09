@@ -285,6 +285,30 @@ export const env = {
    */
   JOB_DRAWER_CANDIDATES_FAST_ENABLED: process.env.JOB_DRAWER_CANDIDATES_FAST_ENABLED === '1',
   /**
+   * Slim Billing summary: skip Activity audit hydrate, leaner client/placement includes,
+   * short in-process TTL cache. Default off — L1 = set 0 + recreate.
+   */
+  BILLING_SLIM_ENABLED: process.env.BILLING_SLIM_ENABLED === '1',
+  /**
+   * Slim Contacts list: skip all-company dedupe writes + Activity last-updater on GET /contacts.
+   * Default off — L1 = set 0 + recreate.
+   */
+  CONTACTS_SLIM_ENABLED: process.env.CONTACTS_SLIM_ENABLED === '1',
+  /**
+   * Lean Job drawer getById: lighter includes for GET /jobs/:id. Default off — L1 = set 0 + recreate.
+   */
+  JOB_DRAWER_LEAN_ENABLED: process.env.JOB_DRAWER_LEAN_ENABLED === '1',
+  /**
+   * Lean Candidate drawer getById: lighter includes for GET /candidates/:id.
+   * Default off — L1 = set 0 + recreate.
+   */
+  CANDIDATE_DRAWER_LEAN_ENABLED: process.env.CANDIDATE_DRAWER_LEAN_ENABLED === '1',
+  /**
+   * Slim Reports summary: skip heavy fan-out pieces / short TTL cache on GET /reports/summary.
+   * Default off — L1 = set 0 + recreate.
+   */
+  REPORTS_SLIM_ENABLED: process.env.REPORTS_SLIM_ENABLED === '1',
+  /**
    * Testing A/B only: force pre-slim Jobs list (nested Prisma `_count` include).
    * Ignored when TJD_ENABLED=1. Never set on live.
    */

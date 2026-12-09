@@ -1,9 +1,48 @@
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-import { prisma } from '../../config/prisma.js';
+import { prisma, getActiveTenantDbName } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { getPaginationParams, formatPaginationResponse } from '../../utils/pagination.js';
+
+const REPORTS_SUMMARY_TTL_MS = Math.max(
+  5_000,
+  Number(process.env.REPORTS_SUMMARY_CACHE_TTL_MS || 45_000) || 45_000,
+);
+const reportsSummaryMemory = new Map();
+const REPORTS_SUMMARY_MEM_MAX = 120;
+const REPORTS_SLIM_TAKE = 500;
+
+function reportsSummaryCacheKey(query, user) {
+  const q = query || {};
+  return [
+    getActiveTenantDbName() || 'tenant',
+    String(user?.id || ''),
+    String(q.dateRange || ''),
+    String(q.clientId || ''),
+    String(q.jobId || ''),
+    String(q.recruiterId || ''),
+    String(q.entities || q.entity || ''),
+  ].join('|');
+}
+
+function getCachedReportsSummary(key) {
+  const hit = reportsSummaryMemory.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    reportsSummaryMemory.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function setCachedReportsSummary(key, payload) {
+  if (reportsSummaryMemory.size >= REPORTS_SUMMARY_MEM_MAX) {
+    const first = reportsSummaryMemory.keys().next().value;
+    if (first) reportsSummaryMemory.delete(first);
+  }
+  reportsSummaryMemory.set(key, { payload, expiresAt: Date.now() + REPORTS_SUMMARY_TTL_MS });
+}
 import {
   buildJobsModuleExport,
   buildClientsModuleExport,
@@ -902,8 +941,16 @@ function countBy(items, keyGetter) {
 }
 
 async function getReportsSummary(query = {}, user = null) {
+  const slim = Boolean(env.REPORTS_SLIM_ENABLED);
+  const cacheKey = slim ? reportsSummaryCacheKey(query, user) : null;
+  if (cacheKey) {
+    const cached = getCachedReportsSummary(cacheKey);
+    if (cached) return cached;
+  }
+
   const filters = parseSummaryFilters(query);
   const filterOptions = await buildReportFilterOptions(user);
+  const slimTake = slim ? REPORTS_SLIM_TAKE : undefined;
 
   const jobsWhere = combineWhere(
     jobScope(user),
@@ -1056,6 +1103,7 @@ async function getReportsSummary(query = {}, user = null) {
           client: { select: { companyName: true } },
         },
         orderBy: { updatedAt: 'desc' },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeClients, () =>
@@ -1063,6 +1111,7 @@ async function getReportsSummary(query = {}, user = null) {
       where: clientsWhere,
       select: { id: true, companyName: true, status: true, industry: true, location: true, assignedToId: true, createdAt: true, updatedAt: true },
       orderBy: { updatedAt: 'desc' },
+      ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeCandidates, () =>
@@ -1084,6 +1133,7 @@ async function getReportsSummary(query = {}, user = null) {
         assignedJobs: true,
       },
       orderBy: { updatedAt: 'desc' },
+      ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeInterviews, () =>
@@ -1097,6 +1147,7 @@ async function getReportsSummary(query = {}, user = null) {
         createdById: true,
       },
       orderBy: { scheduledAt: 'desc' },
+      ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includePlacements, () =>
@@ -1117,12 +1168,14 @@ async function getReportsSummary(query = {}, user = null) {
         candidateId: true,
       },
       orderBy: { updatedAt: 'desc' },
+      ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeTasks, () =>
       prisma.task.findMany({
       where: tasksWhere,
       select: { id: true, status: true, dueDate: true, createdAt: true, assignedToId: true, createdById: true },
+      ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeActivities, () =>
@@ -1140,7 +1193,7 @@ async function getReportsSummary(query = {}, user = null) {
           entityType: true,
         },
         orderBy: { createdAt: 'desc' },
-        take: 500,
+        take: slim ? Math.min(200, REPORTS_SLIM_TAKE) : 500,
       })
     ),
     loadIfEnabled(includeLeads, () =>
@@ -1148,12 +1201,14 @@ async function getReportsSummary(query = {}, user = null) {
         where: leadsWhere,
         select: { id: true, status: true, source: true, createdAt: true, assignedToId: true, companyName: true },
         orderBy: { updatedAt: 'desc' },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeAiMatches, () =>
       prisma.match.findMany({
         where: matchesWhere,
         select: { id: true, jobId: true, createdById: true, createdAt: true, candidateId: true, status: true, score: true },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeAiApplied, () =>
@@ -1168,6 +1223,7 @@ async function getReportsSummary(query = {}, user = null) {
           appliedAt: true,
         },
         orderBy: { appliedAt: 'desc' },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includePipeline, () =>
@@ -1175,6 +1231,7 @@ async function getReportsSummary(query = {}, user = null) {
         where: pipelineWhere,
         select: { id: true, jobId: true, candidateId: true, movedAt: true, stage: { select: { name: true } } },
         orderBy: { movedAt: 'desc' },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeBilling, () =>
@@ -1182,6 +1239,7 @@ async function getReportsSummary(query = {}, user = null) {
         where: billingWhere,
         select: { id: true, amount: true, status: true, createdAt: true, invoiceDate: true, clientId: true },
         orderBy: { createdAt: 'desc' },
+        ...(slimTake ? { take: slimTake } : {}),
       })
     ),
     loadIfEnabled(includeTeam, () =>
@@ -1552,7 +1610,7 @@ async function getReportsSummary(query = {}, user = null) {
       performer: recruiterMap.get(activity.performedById) || 'Unknown',
     }));
 
-  return {
+  const payload = {
     filters: {
       dateRange: filters.dateRange,
       startDate: filters.startDate,
@@ -1648,6 +1706,8 @@ async function getReportsSummary(query = {}, user = null) {
       aiAppliedMatches: applications.length,
     },
   };
+  if (cacheKey) setCachedReportsSummary(cacheKey, payload);
+  return payload;
 }
 
 function tabToDatasetRows(tabKey, summary) {

@@ -22,6 +22,46 @@ import {
   prependWatermarkCsv,
 } from '../setting/exportWatermark.service.js';
 import { matchesQuickSearch } from '../../utils/quickSearch.js';
+import { env } from '../../config/env.js';
+import { getActiveTenantDbName } from '../../config/prisma.js';
+
+const BILLING_SUMMARY_TTL_MS = Math.max(
+  5_000,
+  Number(process.env.BILLING_SUMMARY_CACHE_TTL_MS || 45_000) || 45_000,
+);
+const billingSummaryMemory = new Map();
+const BILLING_SUMMARY_MEM_MAX = 200;
+
+function billingSummaryCacheKey(query, user) {
+  const q = query || {};
+  return [
+    getActiveTenantDbName() || 'tenant',
+    String(user?.id || ''),
+    String(q.dateRange || ''),
+    String(q.clientId || ''),
+    String(q.recruiterId || ''),
+    String(q.search || ''),
+    String(q.invoiceStatus || ''),
+  ].join('|');
+}
+
+function getCachedBillingSummary(key) {
+  const hit = billingSummaryMemory.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    billingSummaryMemory.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function setCachedBillingSummary(key, payload) {
+  if (billingSummaryMemory.size >= BILLING_SUMMARY_MEM_MAX) {
+    const first = billingSummaryMemory.keys().next().value;
+    if (first) billingSummaryMemory.delete(first);
+  }
+  billingSummaryMemory.set(key, { payload, expiresAt: Date.now() + BILLING_SUMMARY_TTL_MS });
+}
 
 const EXPORT_DIR = path.join(process.cwd(), 'uploads', 'reports');
 const DEFAULT_SETTINGS = {
@@ -1435,62 +1475,111 @@ export const billingService = {
   },
 
   async getSummary(query, user) {
+    const slim = Boolean(env.BILLING_SLIM_ENABLED);
+    const cacheKey = slim ? billingSummaryCacheKey(query, user) : null;
+    if (cacheKey) {
+      const cached = getCachedBillingSummary(cacheKey);
+      if (cached) return cached;
+    }
+
     const dateRange = normalizeDateRange(query?.dateRange);
     const clientId = String(query?.clientId || '').trim();
     const recruiterId = String(query?.recruiterId || '').trim();
     const search = String(query?.search || '').trim();
     const invoiceStatus = String(query?.invoiceStatus || '').trim();
 
-    const [settings, billingRecordsRaw, placementsRaw, clientsRaw, commissionsRaw, placementBillingsRaw, recruiters] =
-      await Promise.all([
-        loadBillingSettings(user?.id),
-        prisma.billingRecord.findMany({
-          where: recruiterScopedBillingWhere(user, clientId, dateRange),
-          include: {
-            client: {
-              select: {
-                id: true,
-                companyName: true,
-                assignedToId: true,
-                assignedTo: { select: { id: true, name: true } },
-              },
+    const billingRecordInclude = {
+      client: {
+        select: {
+          id: true,
+          companyName: true,
+          assignedToId: true,
+          assignedTo: { select: { id: true, name: true } },
+        },
+      },
+      placement: slim
+        ? {
+            select: {
+              id: true,
+              recruiterId: true,
+              candidate: { select: { id: true, firstName: true, lastName: true } },
+              job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
+              recruiter: { select: { id: true, name: true, email: true } },
             },
-            placement: {
-              include: {
-                candidate: { select: { id: true, firstName: true, lastName: true } },
-                job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
-                recruiter: { select: { id: true, name: true, email: true } },
-                billing: true,
+          }
+        : {
+            include: {
+              candidate: { select: { id: true, firstName: true, lastName: true } },
+              job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
+              recruiter: { select: { id: true, name: true, email: true } },
+              billing: true,
+            },
+          },
+    };
+
+    const placementInclude = slim
+      ? {
+          client: {
+            select: {
+              id: true,
+              companyName: true,
+              assignedToId: true,
+              assignedTo: { select: { id: true, name: true } },
+              status: true,
+              industry: true,
+              location: true,
+              sla: true,
+            },
+          },
+          candidate: { select: { id: true, firstName: true, lastName: true, email: true } },
+          job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
+          recruiter: { select: { id: true, name: true, email: true } },
+          _count: { select: { billing: true, billingRecords: true } },
+        }
+      : {
+          client: {
+            select: {
+              id: true,
+              companyName: true,
+              assignedToId: true,
+              assignedTo: { select: { id: true, name: true } },
+              status: true,
+              industry: true,
+              location: true,
+              sla: true,
+            },
+          },
+          candidate: { select: { id: true, firstName: true, lastName: true, email: true } },
+          job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
+          recruiter: { select: { id: true, name: true, email: true } },
+          billing: true,
+          billingRecords: true,
+          commission: true,
+        };
+
+    const clientArgs = slim
+      ? {
+          where: recruiterScopedClientWhere(user, clientId),
+          select: {
+            id: true,
+            companyName: true,
+            status: true,
+            industry: true,
+            location: true,
+            sla: true,
+            assignedTo: { select: { id: true, name: true, email: true } },
+            _count: {
+              select: {
+                jobs: true,
+                contacts: true,
+                placements: true,
+                billingRecords: true,
               },
             },
           },
-          orderBy: [{ createdAt: 'desc' }],
-        }),
-        prisma.placement.findMany({
-          where: recruiterScopedPlacementWhere(user, clientId, recruiterId, dateRange),
-          include: {
-            client: {
-              select: {
-                id: true,
-                companyName: true,
-                assignedToId: true,
-                assignedTo: { select: { id: true, name: true } },
-                status: true,
-                industry: true,
-                location: true,
-                sla: true,
-              },
-            },
-            candidate: { select: { id: true, firstName: true, lastName: true, email: true } },
-            job: { select: { id: true, title: true, assignedToId: true, createdById: true } },
-            recruiter: { select: { id: true, name: true, email: true } },
-            billing: true,
-            billingRecords: true,
-            commission: true,
-          },
-          orderBy: [{ createdAt: 'desc' }],
-        }),
-        prisma.client.findMany({
+          orderBy: [{ updatedAt: 'desc' }],
+        }
+      : {
           where: recruiterScopedClientWhere(user, clientId),
           include: {
             assignedTo: { select: { id: true, name: true, email: true } },
@@ -1521,7 +1610,22 @@ export const billingService = {
             },
           },
           orderBy: [{ updatedAt: 'desc' }],
+        };
+
+    const [settings, billingRecordsRaw, placementsRaw, clientsRaw, commissionsRaw, placementBillingsRaw, recruiters] =
+      await Promise.all([
+        loadBillingSettings(user?.id),
+        prisma.billingRecord.findMany({
+          where: recruiterScopedBillingWhere(user, clientId, dateRange),
+          include: billingRecordInclude,
+          orderBy: [{ createdAt: 'desc' }],
         }),
+        prisma.placement.findMany({
+          where: recruiterScopedPlacementWhere(user, clientId, recruiterId, dateRange),
+          include: placementInclude,
+          orderBy: [{ createdAt: 'desc' }],
+        }),
+        prisma.client.findMany(clientArgs),
         prisma.placementCommission.findMany({
           where: recruiterScopedCommissionWhere(user, recruiterId, clientId, dateRange),
           include: {
@@ -1561,7 +1665,17 @@ export const billingService = {
         }),
       ]);
 
-    const billingRecordsWithAudit = await enrichBillingRecordsWithAudit(billingRecordsRaw);
+    const billingRecordsWithAudit = slim
+      ? billingRecordsRaw.map((record) => ({
+          ...record,
+          auditMeta: {
+            createdAt: record.createdAt ?? null,
+            updatedAt: record.updatedAt ?? null,
+            createdBy: null,
+            updatedBy: null,
+          },
+        }))
+      : await enrichBillingRecordsWithAudit(billingRecordsRaw);
 
     const invoicesMapped = billingRecordsWithAudit.map((record) => {
       const invoiceStatusValue = deriveInvoiceStatus(record);
@@ -1651,7 +1765,9 @@ export const billingService = {
               ? 'Fixed fee'
               : 'Not set',
         fee: feeValue,
-        invoiceGenerated: placement.billingRecords.length > 0 || placement.billing.length > 0,
+        invoiceGenerated: slim
+          ? (placement._count?.billingRecords || 0) > 0 || (placement._count?.billing || 0) > 0
+          : (placement.billingRecords?.length || 0) > 0 || (placement.billing?.length || 0) > 0,
         status: placement.status || 'PENDING',
         recruiter: placement.recruiter?.name || placement.client?.assignedTo?.name || '-',
       };
@@ -1689,11 +1805,13 @@ export const billingService = {
     const clientsMapped = clientsRaw.map((client) => {
       const invoiceStats = clientStatsById.get(client.id) || {
         invoices: client._count?.billingRecords || 0,
-        totalBilled: sumBy(client.billingRecords || [], (record) => record.amount),
-        outstanding: sumBy(
-          (client.billingRecords || []).filter((record) => !record.paidAt && record.status !== 'PAID'),
-          (record) => record.amount
-        ),
+        totalBilled: slim ? 0 : sumBy(client.billingRecords || [], (record) => record.amount),
+        outstanding: slim
+          ? 0
+          : sumBy(
+              (client.billingRecords || []).filter((record) => !record.paidAt && record.status !== 'PAID'),
+              (record) => record.amount
+            ),
       };
 
       return {
@@ -1803,7 +1921,7 @@ export const billingService = {
     const missingInvoiceNumberCount = billingRecordsRaw.filter((item) => !item.invoiceNumber).length;
     const pendingCommissionsCount = commissions.filter((item) => item.status !== 'Paid').length;
 
-    return {
+    const payload = {
       filters: {
         dateRange,
         clientId: clientId || '',
@@ -1874,6 +1992,8 @@ export const billingService = {
       },
       settings,
     };
+    if (cacheKey) setCachedBillingSummary(cacheKey, payload);
+    return payload;
   },
 
   async exportTab(tab, format, query, user) {
