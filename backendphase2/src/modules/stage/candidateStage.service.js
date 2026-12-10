@@ -1,6 +1,7 @@
 import { prisma } from '../../config/prisma.js';
 import { getJobPortalPrismaClient } from '../../config/prisma.js';
 import { invalidateOrgCandidateCaches } from '../../services/candidateRetrieval/invalidation.service.js';
+import { tcdSyncService } from '../candidate/tenant-candidate-directory/tcd.sync.service.js';
 import { env, isLoopbackPublicUrl, normalizePublicUrl } from '../../config/env.js';
 import {
   buildPublicUploadsAccessUrl,
@@ -984,7 +985,7 @@ export async function updateCandidateStage({
     status = 'ACTIVE';
   }
 
-  await prisma.candidate.update({
+  const updatedCandidate = await prisma.candidate.update({
     where: { id: candidateId },
     data: {
       stage: label,
@@ -992,6 +993,11 @@ export async function updateCandidateStage({
       status,
     },
   });
+  // Write-through to TCD so immediate /candidate refreshes reflect the new stage
+  // instead of snapping back to the previous stage until the indexer polls.
+  if (updatedCandidate) {
+    await tcdSyncService.syncFromCandidateWrite(updatedCandidate);
+  }
   // Stage/status changed in the tenant DB → the org's candidate lists are stale. This catches
   // non-HTTP callers (workers, portal events) that the request middleware cannot see.
   void invalidateOrgCandidateCaches('stage.update');
