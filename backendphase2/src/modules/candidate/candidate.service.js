@@ -6243,7 +6243,9 @@ export const candidateService = {
         }
       }
       candidates = requestedIds.map((id) => byId.get(id)).filter(Boolean);
-      total = candidates.length;
+      // Total must be the full match count, not this page's length. The DB query above
+      // already pages with skip/take, so pagination stays correct.
+      total = requestedIds.length;
     }
 
     // Resolve linked job ids (assign, apply, pipeline, match, interview) into titles for list UI.
