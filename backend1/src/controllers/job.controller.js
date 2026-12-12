@@ -18,7 +18,7 @@ const cache = {
   lastFetched: 0,
   TTL: 300000, // 5 minutes
   /** Bump when job list payload shape changes so old cache entries cannot hide new fields (e.g. screening questions). */
-  version: 9,
+  version: 10,
 };
 
 function invalidateJobsListCache() {
@@ -169,9 +169,24 @@ async function getAllJobs(req, res) {
     // Build where clause
     const where = {};
 
-    // Phase 2 superadmin jobs are written into the same MongoDB collection.
-    // Some of those records may not carry backend1's legacy `isActive` flag,
-    // so we avoid filtering them out from the candidate-facing listing.
+    // Phase 2 mirrors Closed / On Hold / Draft / Filled as non-OPEN. Never show
+    // those on the candidate Explore Jobs list. Legacy rows with null status
+    // stay visible so older portal jobs are not wiped.
+    const inactivePortalStatuses = [
+      'CLOSED',
+      'ON_HOLD',
+      'FILLED',
+      'DRAFT',
+      'PAUSED',
+      'INACTIVE',
+      'UNPUBLISHED',
+      'REJECTED',
+    ];
+    if (String(includeInactive || '').trim() !== '1' && String(includeInactive || '').trim() !== 'true') {
+      where.NOT = {
+        status: { in: inactivePortalStatuses },
+      };
+    }
 
     if (location) {
       where.location = {
@@ -637,11 +652,22 @@ async function recommendJobs(req, res) {
 
     const jobs = await prisma.job.findMany({
       where: {
-        OR: [
-          { title: { contains: query, mode: 'insensitive' } },
-          { skills: { hasSome: [query] } },
-          { industry: { contains: query, mode: 'insensitive' } },
-          { jobCategory: { contains: query, mode: 'insensitive' } },
+        AND: [
+          {
+            NOT: {
+              status: {
+                in: ['CLOSED', 'ON_HOLD', 'FILLED', 'DRAFT', 'PAUSED', 'INACTIVE', 'UNPUBLISHED', 'REJECTED'],
+              },
+            },
+          },
+          {
+            OR: [
+              { title: { contains: query, mode: 'insensitive' } },
+              { skills: { hasSome: [query] } },
+              { industry: { contains: query, mode: 'insensitive' } },
+              { jobCategory: { contains: query, mode: 'insensitive' } },
+            ],
+          },
         ],
       },
       include: {

@@ -998,6 +998,13 @@ function shouldPublishJobToHryantraPortal(distributionPlatforms) {
   return true;
 }
 
+/** Portal / Phase 1 only lists OPEN jobs. Hold + closed outcomes sync as CLOSED. */
+function mapTenantJobStatusToPortal(status) {
+  const key = String(status || '').trim().toUpperCase();
+  if (key === 'OPEN' || key === 'ACTIVE' || key === 'PUBLISHED') return 'OPEN';
+  return 'CLOSED';
+}
+
 async function syncJobToPortal(job, payload = {}) {
   const jobForSync = (await loadJobForPortalSync(job?.id)) || job;
   const mergedForSync = {
@@ -1121,7 +1128,10 @@ async function syncJobToJobPortalDb(job, payload = {}) {
     keyResponsibilities: Array.isArray(job.keyResponsibilities) ? job.keyResponsibilities : [],
     candidateRequirements: Array.isArray(job.candidateRequirements) ? job.candidateRequirements : [],
     type: job.type ? String(job.type) : 'FULL_TIME',
-    status: ['CLOSED', 'FILLED'].includes(String(job.status || '').toUpperCase()) ? 'CLOSED' : 'OPEN',
+    // Phase 1 / apply links only treat OPEN as live. Closed, filled, on-hold,
+    // and draft must not appear as open roles on the candidate portal.
+    status: mapTenantJobStatusToPortal(job.status),
+    isActive: mapTenantJobStatusToPortal(job.status) === 'OPEN',
     // Origin tenant — backend1 reads this on every apply to route the new
     // Application / Match / pipeline write into the correct tenant DB.
     // Carrying it on every Job means the system supports as many agencies /
@@ -2942,6 +2952,15 @@ export const jobService = {
         await syncJobToPortal(updatedJob, data);
       } catch (syncError) {
         console.error(`Failed to sync job ${id} to job portal DB:`, syncError?.message || syncError);
+      }
+
+      // Status-only updates take this branch — without TJD write-through the Jobs
+      // list (TJD_ENABLED=1) keeps showing the previous status after refresh.
+      // Await so an immediate Jobs-list reload cannot race a stale TJD document.
+      try {
+        await tjdSyncService.syncFromJobWrite(id);
+      } catch (err) {
+        console.warn('[tjd] update sync skipped:', err?.message || err);
       }
 
       return enrichJobWithAssessments(updatedJob);

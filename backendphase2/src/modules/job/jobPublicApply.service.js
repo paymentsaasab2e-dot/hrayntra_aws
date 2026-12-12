@@ -252,9 +252,23 @@ function formatPublicJob(job) {
   const recruiterProfile =
     buildRecruiterProfile(job.assignedTo) ||
     (job.recruiterProfile && typeof job.recruiterProfile === 'object' ? job.recruiterProfile : null);
+  const statusKey = String(job.status || '').trim().toUpperCase();
+  const acceptingApplications = statusKey === 'OPEN' || statusKey === 'ACTIVE' || statusKey === 'PUBLISHED';
+  let closedReason = null;
+  if (!acceptingApplications) {
+    if (statusKey === 'ON_HOLD') closedReason = 'on_hold';
+    else if (statusKey === 'FILLED') closedReason = 'filled';
+    else if (statusKey === 'DRAFT') closedReason = 'draft';
+    else closedReason = 'closed';
+  }
+
   const payload = {
     id: job.id,
     title: job.title,
+    status: statusKey || null,
+    statusLabel: String(job.statusLabel || '').trim() || null,
+    acceptingApplications,
+    closedReason,
     company: showCompany
       ? String(job.postingCompanyName || '').trim() || client?.companyName || null
       : null,
@@ -467,11 +481,12 @@ export const jobPublicApplyService = {
 
   async getPublicApplyPage(token) {
     const cleanToken = String(token || '').trim();
+    // Load by token even when Closed / On Hold so the apply page can show
+    // "this job is closed" instead of a generic 404.
     const matches = await prisma.job.findMany({
       where: {
         applyLinkToken: cleanToken,
         isDeleted: { not: true },
-        status: { in: ['OPEN', 'DRAFT'] },
       },
       include: {
         client: { select: { companyName: true, logo: true } },
@@ -493,11 +508,14 @@ export const jobPublicApplyService = {
       );
     }
     const job = matches[0];
-    const schema = resolveJobFormSchema(job);
     await hydrateApplyJobPublicProfile(job);
+    const formatted = formatPublicJob(job);
+    const schema = formatted.acceptingApplications ? resolveJobFormSchema(job) : null;
     return {
-      job: formatPublicJob(job),
+      job: formatted,
       formSchema: schema,
+      acceptingApplications: Boolean(formatted.acceptingApplications),
+      closedReason: formatted.closedReason,
     };
   },
 
@@ -507,7 +525,6 @@ export const jobPublicApplyService = {
       where: {
         applyLinkToken: cleanToken,
         isDeleted: { not: true },
-        status: { in: ['OPEN', 'DRAFT'] },
       },
       include: {
         client: { select: { companyName: true } },
@@ -518,6 +535,14 @@ export const jobPublicApplyService = {
     const job = matches[0];
     if (!job) {
       throw Object.assign(new Error('Apply link not found'), { statusCode: 404 });
+    }
+    const statusKey = String(job.status || '').trim().toUpperCase();
+    if (!['OPEN', 'ACTIVE', 'PUBLISHED'].includes(statusKey)) {
+      const message =
+        statusKey === 'ON_HOLD'
+          ? 'This job is on hold and is not accepting applications'
+          : 'This job is closed and is not accepting applications';
+      throw Object.assign(new Error(message), { statusCode: 409 });
     }
 
     const schema = resolveJobFormSchema(job);
