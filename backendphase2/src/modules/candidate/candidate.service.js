@@ -6020,10 +6020,12 @@ export const candidateService = {
       perfMarks.merge = Math.round(candidatePerfNow() - tMerge);
 
       total = mergedTotal;
-      // Extreme deep pages: clamp to the last safe window inside MAX_K (never grow K to 100k+).
-      // Users still get rows; totals remain exact/cached for numbered UX.
-      const sliceSkip = deepClamped ? Math.max(0, Math.min(skip, merged.length - limit)) : skip;
-      const pageIndex = merged.slice(Math.max(0, sliceSkip), Math.max(0, sliceSkip) + limit);
+      // Slice the in-memory merge window for normal pages (K covers skip+limit).
+      // Deep pages (skip beyond MAX_K) must NOT clamp back to the first window — that made
+      // every deep page (and often mid pages after a short merge) look like page 1.
+      let pageIndex = !deepClamped
+        ? merged.slice(Math.max(0, skip), Math.max(0, skip) + limit)
+        : [];
       // Keep footer in sync with post-dedupe rows when the merge window holds the full set
       // (avoids "Showing 1-7 of 7" while the table only renders 6 after email collisions).
       if (
@@ -6031,24 +6033,29 @@ export const candidateService = {
         Array.isArray(merged) &&
         merged.length > 0 &&
         Number(mergedTotal) > merged.length &&
-        skip + limit >= merged.length
+        skip + limit >= merged.length &&
+        pageIndex.length > 0
       ) {
+        // Only shrink total when this request actually exhausted the merge window with rows.
+        // Empty pageIndex means we still need the offset fallback below — do not collapse total.
         total = merged.length;
       }
-      if (deepClamped) {
+      if (deepClamped || (skip > 0 && !pageIndex.length && Number(mergedTotal) > skip)) {
         logCandidatePerf({
-          deepPage: 1,
+          deepPage: deepClamped ? 1 : 0,
           requestedSkip: skip,
-          effectiveSkip: Math.max(0, sliceSkip),
+          mergeLen: merged.length,
           maxK,
-          note: 'clamped-to-safe-window',
+          note: deepClamped
+            ? 'deep-page-offset-fallback'
+            : 'merge-window-miss-offset-fallback',
         });
       }
-      candidates = await hydratePageFromIndex(pageIndex);
+      candidates = pageIndex.length ? await hydratePageFromIndex(pageIndex) : [];
 
       // Safety net: never blank All Candidates when tenant CRM has rows
       // (merge/hydrate filters or common-pool timeouts must not wipe the table).
-      // Also covers filtered search: SQL already matched; empty merge must not hide them.
+      // Also covers filtered search / deep pages: use true skip/take instead of re-serving page 1.
       if (!candidates.length) {
         try {
           const [fallbackTotal, fallbackRows] = await Promise.all([
@@ -6065,11 +6072,28 @@ export const candidateService = {
             logCandidatePerf({
               mergeFallback: 'tenant-page',
               fallbackTotal,
-              note: 'multi-source returned empty; using tenant CRM page',
+              skip,
+              note: 'multi-source empty or deep; using tenant CRM page with skip',
             });
             total = Math.max(Number(total) || 0, fallbackTotal);
             candidates = await attachPlacementsToCandidates(fallbackRows);
             perfMarks.sourceCounts = `${perfMarks.sourceCounts || ''};fallback=tenant`;
+          } else if (loadCommonPool && skip > 0) {
+            // Tenant CRM exhausted for this offset — page Phase 1 common directly.
+            const commonPage = await fetchCandidateCommonListIndex(req, {
+              take: limit,
+              skip,
+              search,
+            });
+            if (commonPage.length) {
+              candidates = await hydratePageFromIndex(commonPage);
+              perfMarks.sourceCounts = `${perfMarks.sourceCounts || ''};fallback=common-skip`;
+              logCandidatePerf({
+                mergeFallback: 'common-skip',
+                skip,
+                n: commonPage.length,
+              });
+            }
           }
         } catch (fallbackErr) {
           console.warn(

@@ -41,9 +41,10 @@ function toObjectId(id) {
 
 export const tcdRepository = {
   /**
-   * Keyset page. tenantDbName is mandatory — never list across tenants.
+   * Keyset or offset page. tenantDbName is mandatory — never list across tenants.
+   * Prefer `cursor` for infinite-scroll; numbered UI pages pass `skip` (no cursor).
    */
-  async list({ tenantDbName, filter = {}, cursor = null, limit = 25 }) {
+  async list({ tenantDbName, filter = {}, cursor = null, skip = 0, limit = 25 }) {
     const tenant = requireTenant(tenantDbName);
     const collection = await getCollection();
     const { $and: extraAnd, $or: extraOr, ...rest } = filter;
@@ -61,11 +62,14 @@ export const tcdRepository = {
       });
     }
     if (andParts.length) where.$and = andParts;
-    return collection
-      .find(where)
-      .sort(LIST_SORT)
-      .limit(Math.max(1, Math.min(200, Number(limit) || 25)))
-      .toArray();
+    const take = Math.max(1, Math.min(200, Number(limit) || 25));
+    const offset =
+      cursor?.sortAt && cursor?.id
+        ? 0
+        : Math.max(0, Math.min(50_000, Number(skip) || 0));
+    let query = collection.find(where).sort(LIST_SORT);
+    if (offset > 0) query = query.skip(offset);
+    return query.limit(take).toArray();
   },
 
   async count({ tenantDbName, filter = {} }) {

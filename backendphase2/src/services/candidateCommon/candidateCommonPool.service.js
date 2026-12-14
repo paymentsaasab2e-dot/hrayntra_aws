@@ -419,69 +419,47 @@ export async function fetchCandidateCommonListIndex(req, options = {}) {
   const requestedLimit = Number.isFinite(Number(options.take)) && Number(options.take) > 0
     ? Math.min(envMax, Number(options.take))
     : envMax;
+  const skip = Math.max(0, Math.min(50_000, Number(options.skip) || 0));
   const search = String(options.search || req?.query?.search || '').trim();
   const searchActive = Boolean(search);
   const fetchLimit = roundCommonIndexTake(requestedLimit, envMax, searchActive);
   const tenantKey = getActiveTenantDbName() || '__global__';
-  const cacheKey = `${tenantKey}|${search.toLowerCase()}|${fetchLimit}`;
+  // Offset pages must not reuse the first-window cache (would replay page-1 rows).
+  const cacheKey =
+    skip > 0
+      ? null
+      : `${tenantKey}|${search.toLowerCase()}|${fetchLimit}`;
 
-  const cached = commonListIndexCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < COMMON_LIST_INDEX_TTL_MS) {
-    return cached.rows.slice(0, requestedLimit);
-  }
-
-  const inflight = commonListIndexInflight.get(cacheKey);
-  if (inflight) {
-    const rows = await inflight;
-    return rows.slice(0, requestedLimit);
-  }
-
-  const loadPromise = (async () => {
+  const buildWhere = () => {
     const where = { isVerified: true };
-    if (searchActive) {
-      // Mirror tenant classifier — avoid scanning unrelated snapshot fields.
-      const looksLikeId = /^[a-fA-F0-9]{24}$/.test(search);
-      const looksLikeEmail = search.includes('@');
-      const digitsOnly = search.replace(/\D/g, '');
-      const looksLikePhone =
-        digitsOnly.length >= 7 &&
-        digitsOnly.length === search.replace(/[\s()+.-]/g, '').replace(/\D/g, '').length;
-      if (looksLikeId) {
-        where.OR = [{ candidateId: search }, { id: search }];
-      } else if (looksLikeEmail) {
-        where.email = { contains: search, mode: 'insensitive' };
-      } else if (looksLikePhone) {
-        where.OR = [
-          { phone: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: digitsOnly, mode: 'insensitive' } },
-        ];
-      } else {
-        where.OR = [
-          { firstName: { contains: search, mode: 'insensitive' } },
-          { lastName: { contains: search, mode: 'insensitive' } },
-          { email: { contains: search, mode: 'insensitive' } },
-        ];
-      }
+    if (!searchActive) return where;
+    // Mirror tenant classifier — avoid scanning unrelated snapshot fields.
+    const looksLikeId = /^[a-fA-F0-9]{24}$/.test(search);
+    const looksLikeEmail = search.includes('@');
+    const digitsOnly = search.replace(/\D/g, '');
+    const looksLikePhone =
+      digitsOnly.length >= 7 &&
+      digitsOnly.length === search.replace(/[\s()+.-]/g, '').replace(/\D/g, '').length;
+    if (looksLikeId) {
+      where.OR = [{ candidateId: search }, { id: search }];
+    } else if (looksLikeEmail) {
+      where.email = { contains: search, mode: 'insensitive' };
+    } else if (looksLikePhone) {
+      where.OR = [
+        { phone: { contains: search, mode: 'insensitive' } },
+        { phone: { contains: digitsOnly, mode: 'insensitive' } },
+      ];
+    } else {
+      where.OR = [
+        { firstName: { contains: search, mode: 'insensitive' } },
+        { lastName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ];
     }
+    return where;
+  };
 
-    const rows = await commonPrisma.candidateCommon.findMany({
-      where,
-      orderBy: [{ updatedAt: 'desc' }, { syncedAt: 'desc' }],
-      take: fetchLimit,
-      select: {
-        id: true,
-        candidateId: true,
-        firstName: true,
-        lastName: true,
-        email: true,
-        assignedJobs: true,
-        matchJobIds: true,
-        source: true,
-        syncedAt: true,
-        updatedAt: true,
-      },
-    });
-
+  const mapAndScope = async (rows) => {
     let mapped = rows
       .map((row) => {
         const id = String(row.candidateId || row.id || '').trim();
@@ -508,14 +486,64 @@ export async function fetchCandidateCommonListIndex(req, options = {}) {
         return rowHasTenantJobLink(row, allowed);
       });
     }
+    return mapped;
+  };
 
-    commonListIndexCache.set(cacheKey, { at: Date.now(), rows: mapped });
+  const indexSelect = {
+    id: true,
+    candidateId: true,
+    firstName: true,
+    lastName: true,
+    email: true,
+    assignedJobs: true,
+    matchJobIds: true,
+    source: true,
+    syncedAt: true,
+    updatedAt: true,
+  };
+
+  if (skip > 0) {
+    const rows = await commonPrisma.candidateCommon.findMany({
+      where: buildWhere(),
+      orderBy: [{ updatedAt: 'desc' }, { syncedAt: 'desc' }],
+      skip,
+      take: requestedLimit,
+      select: indexSelect,
+    });
+    return mapAndScope(rows);
+  }
+
+  if (cacheKey) {
+    const cached = commonListIndexCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < COMMON_LIST_INDEX_TTL_MS) {
+      return cached.rows.slice(0, requestedLimit);
+    }
+
+    const inflight = commonListIndexInflight.get(cacheKey);
+    if (inflight) {
+      const rows = await inflight;
+      return rows.slice(0, requestedLimit);
+    }
+  }
+
+  const loadPromise = (async () => {
+    const rows = await commonPrisma.candidateCommon.findMany({
+      where: buildWhere(),
+      orderBy: [{ updatedAt: 'desc' }, { syncedAt: 'desc' }],
+      take: fetchLimit,
+      select: indexSelect,
+    });
+
+    const mapped = await mapAndScope(rows);
+    if (cacheKey) {
+      commonListIndexCache.set(cacheKey, { at: Date.now(), rows: mapped });
+    }
     return mapped;
   })().finally(() => {
-    commonListIndexInflight.delete(cacheKey);
+    if (cacheKey) commonListIndexInflight.delete(cacheKey);
   });
 
-  commonListIndexInflight.set(cacheKey, loadPromise);
+  if (cacheKey) commonListIndexInflight.set(cacheKey, loadPromise);
   const mapped = await loadPromise;
   return mapped.slice(0, requestedLimit);
 }

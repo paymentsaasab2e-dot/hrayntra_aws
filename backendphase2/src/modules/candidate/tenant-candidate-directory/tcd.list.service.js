@@ -58,7 +58,7 @@ export const tcdListService = {
       throw err;
     }
 
-    const { page, limit } = getPaginationParams(req);
+    const { page, limit, skip } = getPaginationParams(req);
     const extra = {};
     const requestedIds = [
       ...new Set(
@@ -106,13 +106,17 @@ export const tcdListService = {
     }
 
     const cursor = decodeTcdCursor(req.query?.cursor);
-    const fetchLimit = includeCommonPool ? (limit + 1) * 2 : limit + 1;
+    // Numbered pages send ?page=&limit= without a cursor. Previously skip was ignored, so
+    // every page returned the first window (UI chrome moved, rows stayed identical).
+    const useOffset = !cursor && skip > 0;
+    const fetchLimit = includeCommonPool ? Math.min(200, (limit + 1) * 2) : limit + 1;
 
     const tQuery = Date.now();
     const listPromise = tcdRepository.list({
       tenantDbName,
       filter: extra,
       cursor,
+      skip: useOffset ? skip : 0,
       limit: fetchLimit,
     });
     const countPromise = cursor

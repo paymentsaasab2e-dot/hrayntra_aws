@@ -876,7 +876,9 @@ export function useCandidateList() {
         if (isFirstLoad) {
           setLoading(true);
           setError(null);
-        } else if (!hasLoadedCandidatesOnceRef.current) {
+        } else {
+          // Page/filter changes must show table loading — otherwise the previous
+          // page's rows stay on screen while chrome (Showing X–Y) already moved.
           setTableLoading(true);
         }
       }
@@ -1115,8 +1117,11 @@ export function useCandidateList() {
       candidatesFilterSig,
     );
     const cachedRows = cached?.data?.candidates;
+    const cachePageMatches =
+      typeof cached?.data?.page === 'number' ? cached.data.page === currentPage : true;
     const canUseCache =
       !smartSearchCandidateIds.length &&
+      cachePageMatches &&
       Array.isArray(cachedRows) &&
       cachedRows.length > 0;
     if (canUseCache) {
@@ -1126,9 +1131,21 @@ export function useCandidateList() {
       }
       setLoading(false);
       setTableLoading(false);
+    } else {
+      // Avoid leaving page N−1 rows under page N chrome while the fetch runs.
+      setTableLoading(true);
     }
-    void loadCandidates({ silent: canUseCache });
-  }, [loadCandidates, smartSearchSessionReady, smartSearchCandidateIds.length]);
+    void loadCandidates({ silent: canUseCache, page: currentPage });
+  }, [
+    loadCandidates,
+    smartSearchSessionReady,
+    smartSearchCandidateIds.length,
+    currentPage,
+    pageSize,
+    listTab,
+    debouncedSearch,
+    candidatesFilterSig,
+  ]);
 
   // Reusable auto-refresh: polls while visible, refreshes on tab focus and on
   // candidate / job-pipeline change events.
