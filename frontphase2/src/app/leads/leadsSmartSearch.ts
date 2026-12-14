@@ -88,12 +88,14 @@ export function buildLeadsListApiParams(filters: {
   priorityFilter: string;
   searchQuery: string;
   matchingLeadIds?: string[];
+  duplicatesOnly?: boolean;
   currentPage: number;
   pageSize: number;
 }) {
   if (filters.matchingLeadIds && filters.matchingLeadIds.length > 0) {
     return {
       ids: filters.matchingLeadIds.join(','),
+      duplicates: filters.duplicatesOnly ? '1' : undefined,
       page: filters.currentPage,
       limit: filters.pageSize,
     };
@@ -106,9 +108,15 @@ export function buildLeadsListApiParams(filters: {
     assignedToId: filters.recruiterFilter || undefined,
     priority: filters.priorityFilter || undefined,
     search: search || undefined,
+    duplicates: filters.duplicatesOnly ? '1' : undefined,
     page: filters.currentPage,
     limit: filters.pageSize,
   };
+}
+
+/** Import-created duplicate names end with " copy" / " copy N". */
+export function isLeadDuplicateCopyName(companyName?: string | null) {
+  return /\scopy(?:\s+\d+)?$/i.test(String(companyName || '').trim());
 }
 
 export const LEADS_SMART_SEARCH_EXAMPLES = [

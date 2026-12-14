@@ -221,6 +221,25 @@ export const leadController = {
     }
   },
 
+  async mergeLeads(req, res) {
+    try {
+      const { primaryId, duplicateId, fieldChoices } = req.body || {};
+      if (!primaryId || !duplicateId) {
+        return sendError(res, 400, 'primaryId and duplicateId are required');
+      }
+      const result = await leadService.mergeLeads(
+        primaryId,
+        duplicateId,
+        req.user?.id,
+        req,
+        fieldChoices || {},
+      );
+      sendResponse(res, 200, result.message || 'Leads merged successfully', result);
+    } catch (error) {
+      sendError(res, error.statusCode || 400, error.message, error);
+    }
+  },
+
   async delete(req, res) {
     try {
       const result = await leadService.delete(req.params.id, req.user.id, req);

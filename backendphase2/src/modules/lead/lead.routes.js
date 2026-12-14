@@ -38,6 +38,11 @@ router.post('/duplicate-check', requireAnyPermission(['leads_create']), leadCont
 router.post('/import/preview', requireAnyPermission(['leads_create']), importUpload.single('file'), leadController.previewImport);
 router.post('/import/check-duplicates', requireAnyPermission(['leads_create']), leadController.checkImportDuplicates);
 router.post('/import', requireAnyPermission(['leads_create']), leadController.importLeads);
+router.post(
+  '/merge',
+  requireAnyPermission(['leads_update', 'leads_delete']),
+  leadController.mergeLeads,
+);
 router.get('/:id', requireAnyPermission(['leads_read']), leadController.getById);
 router.get('/:id/activities', requireAnyPermission(['leads_read']), leadController.getActivities);
 router.post(

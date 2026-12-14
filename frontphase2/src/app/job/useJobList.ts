@@ -701,6 +701,9 @@ export interface JobsListViewProps {
   isColumnVisible?: (columnId: string) => boolean;
   /** Selected Pipeline stage keys from Columns menu (without prefix). */
   visiblePipelineStageKeys?: string[] | null;
+  selectedJobIds?: string[];
+  onToggleJobSelection?: (jobId: string) => void;
+  onToggleSelectAllVisible?: () => void;
 }
 
 // No fallback mock data - use empty array if API fails

@@ -24,12 +24,14 @@ import {
   Share2,
   Sparkles,
   Lock,
+  GitMerge,
 } from 'lucide-react';
 import { HeaderMore } from '../../components/HeaderMore';
 import { useAiCoinGate } from '../../components/coins/AiCoinGate';
 import {
   buildLeadSearchHaystack,
   buildLeadsListApiParams,
+  isLeadDuplicateCopyName,
   LEAD_SMART_SEARCH_FIELD_GUIDE,
   LEADS_SMART_SEARCH_EXAMPLES,
   parseLeadsSmartSearchPrompt,
@@ -58,6 +60,7 @@ import { isLeadSource, LEAD_SOURCE_OPTIONS } from '../../components/drawers/Lead
 import { LeadImportDrawer } from '../../components/drawers/LeadImportDrawer';
 import { ShareLeadFormMemberModal } from '../../components/leads/ShareLeadFormMemberModal';
 import { LeadFormAccessButton } from '../../components/leads/LeadFormAccessPopup';
+import { MergeLeadsModal } from '../../components/leads/MergeLeadsModal';
 import ModuleRecycleBinDrawer from '../../components/ModuleRecycleBinDrawer';
 import PaginationAll from '../../components/PaginationAll';
 import type { Lead, LeadStatus, Priority } from './types';
@@ -599,6 +602,7 @@ export default function RecruitmentAgencyDashboard() {
   const leadAiGate = useAiCoinGate('ai.lead_chat');
   const [leads, setLeads] = useState<Lead[]>([]);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [mergeLeadsOpen, setMergeLeadsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
@@ -631,6 +635,7 @@ export default function RecruitmentAgencyDashboard() {
   const [sourceFilter, setSourceFilter] = useState('');
   const [recruiterFilter, setRecruiterFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
+  const [duplicatesOnly, setDuplicatesOnly] = useState(false);
   const [smartSearchLeadIds, setSmartSearchLeadIds] = useState<string[]>([]);
   const [selectedDynamicColumnLabels, setSelectedDynamicColumnLabels] = useTenantScopedStringArray(
     LEADS_DYNAMIC_COLUMNS_STORAGE_KEY,
@@ -910,6 +915,7 @@ export default function RecruitmentAgencyDashboard() {
             priorityFilter,
             searchQuery: debouncedSearchQuery,
             matchingLeadIds: smartSearchLeadIds,
+            duplicatesOnly,
             currentPage,
             pageSize,
           }),
@@ -967,7 +973,7 @@ export default function RecruitmentAgencyDashboard() {
     };
 
     fetchLeads();
-  }, [statusFilter, sourceFilter, debouncedSearchQuery, currentPage, recruiterFilter, priorityFilter, smartSearchLeadIds, pageSize]);
+  }, [statusFilter, sourceFilter, debouncedSearchQuery, currentPage, recruiterFilter, priorityFilter, duplicatesOnly, smartSearchLeadIds, pageSize]);
 
   useEffect(() => {
     setCurrentPage((page) => (page === 1 ? page : 1));
@@ -1048,6 +1054,7 @@ export default function RecruitmentAgencyDashboard() {
     !!sourceFilter ||
     !!recruiterFilter ||
     !!priorityFilter ||
+    duplicatesOnly ||
     smartSearchLeadIds.length > 0 ||
     !!searchQuery.trim() ||
     leadsSmartSearch.activeKeywords.length > 0;
@@ -1121,6 +1128,18 @@ export default function RecruitmentAgencyDashboard() {
       });
     }
 
+    if (duplicatesOnly) {
+      chips.push({
+        id: 'manual-duplicates',
+        label: 'Duplicates',
+        kind: 'text' as const,
+        onRemove: () => {
+          setCurrentPage(1);
+          setDuplicatesOnly(false);
+        },
+      });
+    }
+
     if (
       searchQuery.trim() &&
       !leadsSmartSearch.activeKeywords.some(
@@ -1146,6 +1165,7 @@ export default function RecruitmentAgencyDashboard() {
     sourceFilter,
     recruiterFilter,
     priorityFilter,
+    duplicatesOnly,
     searchQuery,
     recruiterNameById,
   ]);
@@ -1158,6 +1178,7 @@ export default function RecruitmentAgencyDashboard() {
     setSourceFilter('');
     setRecruiterFilter('');
     setPriorityFilter('');
+    setDuplicatesOnly(false);
     setSmartSearchLeadIds([]);
     setSelectedDynamicColumnLabels([]);
   }, [leadsSmartSearch]);
@@ -1182,6 +1203,7 @@ export default function RecruitmentAgencyDashboard() {
           priorityFilter,
           searchQuery,
           matchingLeadIds: smartSearchLeadIds,
+          duplicatesOnly,
           currentPage: page,
           pageSize: batchSize,
         }),
@@ -1199,7 +1221,7 @@ export default function RecruitmentAgencyDashboard() {
     }
 
     return collected;
-  }, [statusFilter, sourceFilter, recruiterFilter, priorityFilter, smartSearchLeadIds, searchQuery]);
+  }, [statusFilter, sourceFilter, recruiterFilter, priorityFilter, duplicatesOnly, smartSearchLeadIds, searchQuery]);
 
   const adjustLeadMetricCounts = useCallback((previousStatus?: LeadStatus, nextStatus?: LeadStatus) => {
     const getKey = (status?: LeadStatus) => {
@@ -1647,6 +1669,7 @@ export default function RecruitmentAgencyDashboard() {
     const nextSource = options?.resetFilters ? '' : sourceFilter;
     const nextRecruiter = options?.resetFilters ? '' : recruiterFilter;
     const nextPriority = options?.resetFilters ? '' : priorityFilter;
+    const nextDuplicatesOnly = options?.resetFilters ? false : duplicatesOnly;
     const nextSearch = options?.resetFilters ? '' : searchQuery;
     const nextPage = options?.resetFilters ? 1 : currentPage;
 
@@ -1655,6 +1678,7 @@ export default function RecruitmentAgencyDashboard() {
       setSourceFilter('');
       setRecruiterFilter('');
       setPriorityFilter('');
+      setDuplicatesOnly(false);
       setSearchQuery('');
       setSmartSearchLeadIds([]);
       setCurrentPage(1);
@@ -1672,6 +1696,7 @@ export default function RecruitmentAgencyDashboard() {
           priorityFilter: nextPriority,
           searchQuery: nextSearch,
           matchingLeadIds: options?.resetFilters ? [] : smartSearchLeadIds,
+          duplicatesOnly: nextDuplicatesOnly,
           currentPage: nextPage,
           pageSize,
         }),
@@ -1712,7 +1737,16 @@ export default function RecruitmentAgencyDashboard() {
     setSelectedLeadIds([]);
     setBulkStatus('');
     setBulkAssignedTo('');
+    setMergeLeadsOpen(false);
   };
+
+  const selectedLeadsForMerge = useMemo(
+    () => selectedLeadIds.map((id) => leads.find((lead) => lead.id === id)).filter(Boolean) as Lead[],
+    [selectedLeadIds, leads],
+  );
+
+  const canMergeSelectedLeads =
+    canUpdateLead && canDeleteLead && selectedLeadIds.length === 2 && selectedLeadsForMerge.length === 2;
 
   const executeBulkLeadDelete = async () => {
     try {
@@ -2213,6 +2247,24 @@ export default function RecruitmentAgencyDashboard() {
                   }
                 />
 
+                <button
+                  type="button"
+                  className={`flex h-8 sm:h-9 shrink-0 items-center gap-1 rounded-full px-2 sm:px-3 text-xs font-semibold transition-colors ${
+                    duplicatesOnly
+                      ? 'bg-amber-500 text-white shadow-sm hover:bg-amber-600'
+                      : 'border border-white/70 bg-white/80 text-amber-700 hover:border-amber-300 hover:bg-amber-50'
+                  }`}
+                  onClick={() => {
+                    setCurrentPage(1);
+                    setDuplicatesOnly((prev) => !prev);
+                  }}
+                  title="Show original leads next to their import duplicates (… copy)"
+                  aria-pressed={duplicatesOnly}
+                >
+                  <GitMerge size={15} className="shrink-0" strokeWidth={2.35} />
+                  <span className={LEADS_BTN_LABEL}>Duplicates</span>
+                </button>
+
                 <button 
                   type="button"
                   className="flex h-8 sm:h-9 shrink-0 items-center gap-1 rounded-full px-2 sm:px-3 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700"
@@ -2380,12 +2432,20 @@ export default function RecruitmentAgencyDashboard() {
                             }
                             className="px-4 py-12 text-center"
                           >
-                            <p className="text-sm font-medium text-slate-500">No leads match your filters</p>
-                            <p className="mt-1 text-xs text-slate-400">Try adjusting search or clear filters</p>
+                            <p className="text-sm font-medium text-slate-500">
+                              {duplicatesOnly ? 'No duplicate leads found' : 'No leads match your filters'}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {duplicatesOnly
+                                ? 'No original + “copy” pairs match the current filters'
+                                : 'Try adjusting search or clear filters'}
+                            </p>
                           </td>
                         </tr>
                       ) : (
-                        filteredLeads.map((lead) => (
+                        filteredLeads.map((lead) => {
+                          const isCopyDuplicate = isLeadDuplicateCopyName(lead.companyName);
+                          return (
                           <tr
                             key={lead.id}
                             className={`group border-b border-slate-100/90 transition-colors duration-150 ${
@@ -2395,7 +2455,11 @@ export default function RecruitmentAgencyDashboard() {
                                   ? 'bg-indigo-50/70 hover:bg-indigo-50/90'
                                   : selectedLeadId === lead.id
                                     ? 'bg-slate-50 hover:bg-slate-50'
-                                    : 'bg-white hover:bg-slate-50/80'
+                                    : duplicatesOnly && isCopyDuplicate
+                                      ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                                      : duplicatesOnly
+                                        ? 'bg-emerald-50/30 hover:bg-emerald-50/50'
+                                        : 'bg-white hover:bg-slate-50/80'
                             }`}
                           >
                             <td className={LEADS_STICKY_SELECT} onClick={(e) => e.stopPropagation()}>
@@ -2425,6 +2489,17 @@ export default function RecruitmentAgencyDashboard() {
                                 >
                                   {getLeadListDisplayName(lead)}
                                 </button>
+                                {duplicatesOnly ? (
+                                  <span
+                                    className={`shrink-0 rounded-full px-1.5 py-0 text-[10px] font-semibold ring-1 ${
+                                      isCopyDuplicate
+                                        ? 'bg-amber-100 text-amber-800 ring-amber-200/80'
+                                        : 'bg-emerald-100 text-emerald-800 ring-emerald-200/80'
+                                    }`}
+                                  >
+                                    {isCopyDuplicate ? 'Duplicate' : 'Original'}
+                                  </span>
+                                ) : null}
                                 {(() => {
                                   const conversion = getStatusForLead(lead.id);
                                   if (conversion.status === 'pending') {
@@ -2732,7 +2807,8 @@ export default function RecruitmentAgencyDashboard() {
                               </div>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -2906,7 +2982,11 @@ export default function RecruitmentAgencyDashboard() {
                   <p className="text-sm font-semibold text-white">
                     {selectedLeadIds.length} lead{selectedLeadIds.length > 1 ? 's' : ''} selected
                   </p>
-                  <p className="truncate text-xs text-slate-300/95">Use bulk actions to update or remove the selected leads.</p>
+                  <p className="truncate text-xs text-slate-300/95">
+                    {canMergeSelectedLeads
+                      ? 'Select Merge to combine these two leads into one.'
+                      : 'Use bulk actions to update or remove the selected leads. Select exactly 2 to merge.'}
+                  </p>
                 </div>
               </div>
 
@@ -2951,6 +3031,19 @@ export default function RecruitmentAgencyDashboard() {
                   </div>
                 )}
 
+                {canMergeSelectedLeads && (
+                  <button
+                    type="button"
+                    onClick={() => setMergeLeadsOpen(true)}
+                    disabled={bulkActionLoading}
+                    className="flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    title="Merge the two selected leads into one"
+                  >
+                    <GitMerge className="w-4 h-4" />
+                    Merge
+                  </button>
+                )}
+
                 {canDeleteLead && (
                   <button
                     type="button"
@@ -2976,6 +3069,15 @@ export default function RecruitmentAgencyDashboard() {
             </div>
           </div>
         )}
+        <MergeLeadsModal
+          isOpen={mergeLeadsOpen && selectedLeadsForMerge.length === 2}
+          leads={selectedLeadsForMerge}
+          onClose={() => setMergeLeadsOpen(false)}
+          onSuccess={async () => {
+            clearBulkSelection();
+            await handleRefresh({ silent: true });
+          }}
+        />
         {conversionRemarkModal ? (
           <div
             className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/45 p-4"

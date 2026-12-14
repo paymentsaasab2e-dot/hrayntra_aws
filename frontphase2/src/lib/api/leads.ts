@@ -64,6 +64,8 @@ export const apiGetLeads = async (params: {
   search?: string;
   /** Comma-separated lead ids from AI smart search (tenant DB row ids). */
   ids?: string;
+  /** When true, only original + "copy" duplicate company clusters. */
+  duplicates?: string | boolean;
   page?: number;
   limit?: number;
 } = {}) => {
@@ -268,6 +270,23 @@ export const apiCompleteLeadFollowUp = async (leadId: string, body: { remark: st
 export const apiDeleteLead = async (id: string) => {
   return apiFetch<{ message: string }>(`/leads/${id}`, {
     method: 'DELETE',
+    auth: true,
+  });
+};
+
+/** Merge a duplicate lead into a primary lead (notes/files/activities move; duplicate soft-deleted). */
+export const apiMergeLeads = async (payload: {
+  primaryId: string;
+  duplicateId: string;
+  fieldChoices?: Record<string, 'primary' | 'duplicate'>;
+}) => {
+  return apiFetch<{
+    message: string;
+    primary?: BackendLead;
+    duplicateId?: string;
+  }>('/leads/merge', {
+    method: 'POST',
+    body: payload,
     auth: true,
   });
 };

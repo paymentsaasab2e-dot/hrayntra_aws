@@ -24,6 +24,9 @@ import {
   Lock,
   ChevronDown,
   Loader2,
+  BadgeCheck,
+  X,
+  Check,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useAiCoinGate } from '../../components/coins/AiCoinGate';
@@ -582,9 +585,17 @@ const JobsListView = ({
   workspaceAlertsByEntityId,
   isColumnVisible = () => true,
   visiblePipelineStageKeys = null,
+  selectedJobIds = [],
+  onToggleJobSelection,
+  onToggleSelectAllVisible,
 }: JobsListViewProps) => {
   const rows = Array.isArray(jobs) ? jobs.filter((job) => job && job.id) : [];
   const statusList = Array.isArray(statusOptions) ? statusOptions : [];
+  const selectedIdSet = useMemo(() => new Set(selectedJobIds), [selectedJobIds]);
+  const allVisibleSelected =
+    rows.length > 0 && rows.every((job) => selectedIdSet.has(job.id));
+  const someVisibleSelected =
+    rows.length > 0 && rows.some((job) => selectedIdSet.has(job.id)) && !allVisibleSelected;
   const showAiAlertColumn = Boolean(
     workspaceAlertsByEntityId &&
       Object.values(workspaceAlertsByEntityId).some(
@@ -624,7 +635,16 @@ const JobsListView = ({
           <tr className="border-b border-indigo-100 bg-gradient-to-r from-slate-50 via-indigo-50 to-violet-50 text-indigo-950/70 uppercase text-xs font-bold tracking-[0.06em]">
             {show('select') ? (
               <th className="px-3 py-2 sm:px-4 w-10 first:pl-4">
-                <input type="checkbox" className="rounded border-slate-300" aria-label="Select all" />
+                <input
+                  type="checkbox"
+                  className="rounded border-slate-300"
+                  aria-label="Select all"
+                  checked={allVisibleSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someVisibleSelected;
+                  }}
+                  onChange={() => onToggleSelectAllVisible?.()}
+                />
               </th>
             ) : null}
             <th
@@ -663,15 +683,27 @@ const JobsListView = ({
               </td>
             </tr>
           ) : (
-            rows.map((job) => (
+            rows.map((job) => {
+              const isSelected = selectedIdSet.has(job.id);
+              return (
           <tr
             key={job.id}
             onClick={() => onJobClick?.(job)}
-            className="group cursor-pointer transition-colors duration-200 even:bg-slate-50/35 hover:bg-indigo-50/45"
+            className={`group cursor-pointer transition-colors duration-200 ${
+              isSelected
+                ? 'bg-indigo-50/80 hover:bg-indigo-50'
+                : 'even:bg-slate-50/35 hover:bg-indigo-50/45'
+            }`}
           >
                 {show('select') ? (
                   <td className="px-3 py-2 sm:px-4" onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" className="rounded border-slate-300" aria-label={`Select ${job.title}`} />
+                    <input
+                      type="checkbox"
+                      className="rounded border-slate-300"
+                      aria-label={`Select ${job.title}`}
+                      checked={isSelected}
+                      onChange={() => onToggleJobSelection?.(job.id)}
+                    />
                   </td>
                 ) : null}
                 <td className="align-middle px-3 py-2 sm:px-4" style={{ width: '16rem', maxWidth: '20rem' }}>
@@ -875,7 +907,8 @@ const JobsListView = ({
               </div>
             </td>
           </tr>
-            ))
+              );
+            })
           )}
       </tbody>
     </table>
@@ -885,6 +918,10 @@ const JobsListView = ({
 
 
 export function JobListPage() {
+  const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
+  const [bulkStatus, setBulkStatus] = useState('');
+  const [bulkActionLoading, setBulkActionLoading] = useState(false);
+
   const {
     router,
     pathname,
@@ -1160,6 +1197,98 @@ export function JobListPage() {
     setDuplicateFromJobId(null);
     setCreateJobDrawerOpen(false);
     setJobAiWizardOpen(true);
+  };
+
+  const clearJobBulkSelection = useCallback(() => {
+    setSelectedJobIds([]);
+    setBulkStatus('');
+  }, []);
+
+  const toggleJobSelection = useCallback((jobId: string) => {
+    setSelectedJobIds((prev) =>
+      prev.includes(jobId) ? prev.filter((id) => id !== jobId) : [...prev, jobId],
+    );
+  }, []);
+
+  const toggleSelectAllVisibleJobs = useCallback(() => {
+    const visibleIds = displayJobs.map((job) => job.id).filter(Boolean);
+    if (!visibleIds.length) return;
+    setSelectedJobIds((prev) => {
+      const allSelected = visibleIds.every((id) => prev.includes(id));
+      if (allSelected) {
+        return prev.filter((id) => !visibleIds.includes(id));
+      }
+      return Array.from(new Set([...prev, ...visibleIds]));
+    });
+  }, [displayJobs]);
+
+  const handleBulkJobStatusChange = async (nextStatus: string) => {
+    const ids = [...selectedJobIds];
+    if (!nextStatus || ids.length === 0 || !canUpdateJob) {
+      setBulkStatus('');
+      return;
+    }
+
+    try {
+      setBulkActionLoading(true);
+      await Promise.all(
+        ids.map((id) =>
+          apiUpdateJob(id, {
+            status: mapJobStatusLabelToBackend(nextStatus) as any,
+            statusLabel: nextStatus,
+          } as any),
+        ),
+      );
+
+      const archived = isArchivedFromJobsList(nextStatus);
+      setJobs((prev) =>
+        archived
+          ? prev.filter((job) => !ids.includes(job.id))
+          : prev.map((job) =>
+              ids.includes(job.id) ? { ...job, status: nextStatus as any } : job,
+            ),
+      );
+      clearJobBulkSelection();
+      toast.success(
+        archived
+          ? `Updated ${ids.length} job${ids.length === 1 ? '' : 's'} and removed from the active list.`
+          : `Updated status for ${ids.length} job${ids.length === 1 ? '' : 's'}.`,
+      );
+      await reloadMyJobsAndMetrics();
+    } catch (err: any) {
+      console.error('Failed to bulk update job status:', err);
+      void requestError(err?.message || 'Failed to update selected jobs');
+      setBulkStatus('');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
+  const handleBulkJobDelete = async () => {
+    if (selectedJobIds.length === 0 || !canDeleteJob) return;
+    const count = selectedJobIds.length;
+    if (
+      !(await requestConfirm(
+        `Delete ${count} selected job${count === 1 ? '' : 's'}? They will move to Recycle Bin.`,
+      ))
+    ) {
+      return;
+    }
+
+    try {
+      setBulkActionLoading(true);
+      const ids = [...selectedJobIds];
+      await Promise.all(ids.map((id) => apiDeleteJob(id)));
+      setJobs((prev) => prev.filter((job) => !ids.includes(job.id)));
+      clearJobBulkSelection();
+      toast.success(`Deleted ${count} job${count === 1 ? '' : 's'} successfully`);
+      await reloadMyJobsAndMetrics();
+    } catch (err: any) {
+      console.error('Failed to bulk delete jobs:', err);
+      void requestError(err?.message || 'Failed to delete selected jobs');
+    } finally {
+      setBulkActionLoading(false);
+    }
   };
 
   return (
@@ -1457,6 +1586,9 @@ export function JobListPage() {
                       workspaceAlertsByEntityId={workspaceAlertsByEntityId}
                       isColumnVisible={jobColumnVisibility.isVisible}
                       visiblePipelineStageKeys={visiblePipelineStageKeys}
+                      selectedJobIds={selectedJobIds}
+                      onToggleJobSelection={toggleJobSelection}
+                      onToggleSelectAllVisible={toggleSelectAllVisibleJobs}
                     />
                     </PageErrorBoundary>
                     </div>
@@ -1483,6 +1615,79 @@ export function JobListPage() {
           )}
         </div>
       </Ph2ModulePageLayout>
+
+      {selectedJobIds.length > 0 && (canUpdateJob || canDeleteJob) ? (
+        <div className="fixed bottom-6 left-1/2 z-40 w-[min(94vw,980px)] -translate-x-1/2 rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-3 text-white shadow-2xl shadow-slate-950/40 backdrop-blur">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
+                <BadgeCheck className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">
+                  {selectedJobIds.length} job{selectedJobIds.length > 1 ? 's' : ''} selected
+                </p>
+                <p className="truncate text-xs text-slate-300/95">
+                  Use bulk actions to update status or delete the selected jobs.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-shrink-0 items-center gap-2">
+              {canUpdateJob ? (
+                <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+                  <Check className="h-4 w-4 text-emerald-500/85" />
+                  <select
+                    value={bulkStatus}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setBulkStatus(next);
+                      void handleBulkJobStatusChange(next);
+                    }}
+                    disabled={bulkActionLoading}
+                    className="bg-transparent text-sm text-slate-100 outline-none"
+                    style={{ WebkitTextFillColor: '#f1f5f9' }}
+                  >
+                    <option value="" className="bg-white text-slate-900">
+                      Change Status
+                    </option>
+                    {(jobStatusOptions.length
+                      ? jobStatusOptions
+                      : ['Active', 'On Hold', 'Draft', 'Closed', 'Closed Won']
+                    ).map((status) => (
+                      <option key={status} value={status} className="bg-white text-slate-900">
+                        {status}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {canDeleteJob ? (
+                <button
+                  type="button"
+                  onClick={() => void handleBulkJobDelete()}
+                  disabled={bulkActionLoading}
+                  className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={clearJobBulkSelection}
+                disabled={bulkActionLoading}
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <X className="h-4 w-4" />
+                Clear
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {canCreateJob && createJobDrawerOpen ? (
       <CreateJobDrawer

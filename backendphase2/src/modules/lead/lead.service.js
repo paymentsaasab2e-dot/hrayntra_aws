@@ -414,6 +414,11 @@ async function reassignLeadOwnedRecords(fromId, toId) {
   const moves = [
     () => prisma.leadNote.updateMany({ where: { leadId: fromId }, data: { leadId: toId } }),
     () => prisma.leadFile.updateMany({ where: { leadId: fromId }, data: { leadId: toId } }),
+    () =>
+      prisma.activity.updateMany({
+        where: { entityType: 'LEAD', entityId: fromId },
+        data: { entityId: toId },
+      }),
   ];
   for (const move of moves) {
     try {
@@ -422,6 +427,86 @@ async function reassignLeadOwnedRecords(fromId, toId) {
       console.warn('Lead duplicate merge reassign skipped:', err?.message || err);
     }
   }
+}
+
+function stripLeadCopySuffix(name) {
+  return String(name || '')
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .replace(/\s+copy(?:\s+\d+)?$/i, '')
+    .trim();
+}
+
+function isLeadCopyCompanyName(name) {
+  return /\scopy(?:\s+\d+)?$/i.test(String(name || '').replace(/\u00a0/g, ' ').trim());
+}
+
+function leadCopyOrdinal(name) {
+  const match = String(name || '')
+    .replace(/\u00a0/g, ' ')
+    .trim()
+    .match(/\scopy(?:\s+(\d+))?$/i);
+  if (!match) return 0;
+  return match[1] ? Number(match[1]) || 1 : 1;
+}
+
+function leadDuplicateGroupKey(companyName) {
+  return normalizeCompanyNameKey(stripLeadCopySuffix(companyName));
+}
+
+/**
+ * Keep only company-name clusters with 2+ live leads (original + "copy" / "copy N"),
+ * ordered as original first, then copy ordinals, then createdAt.
+ */
+function orderDuplicateLeadRows(rows = []) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = leadDuplicateGroupKey(row.companyName);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+
+  const orderedIds = [];
+  const sortedGroups = [...groups.entries()]
+    .filter(([, members]) => members.length >= 2)
+    .sort((left, right) => left[0].localeCompare(right[0]));
+
+  for (const [, members] of sortedGroups) {
+    members.sort((a, b) => {
+      const aCopy = isLeadCopyCompanyName(a.companyName);
+      const bCopy = isLeadCopyCompanyName(b.companyName);
+      if (aCopy !== bCopy) return aCopy ? 1 : -1;
+      const byOrdinal = leadCopyOrdinal(a.companyName) - leadCopyOrdinal(b.companyName);
+      if (byOrdinal) return byOrdinal;
+      return (
+        new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+      );
+    });
+    for (const member of members) orderedIds.push(member.id);
+  }
+  return orderedIds;
+}
+
+function pickLeadMergeScalar(primaryValue, duplicateValue, choice) {
+  if (choice === 'duplicate') return duplicateValue;
+  if (choice === 'primary') return primaryValue;
+  if (primaryValue == null || primaryValue === '') return duplicateValue;
+  return primaryValue;
+}
+
+function mergeLeadStringLists(primaryList, duplicateList) {
+  const merged = [];
+  const seen = new Set();
+  for (const value of [...(primaryList || []), ...(duplicateList || [])]) {
+    const text = String(value || '').trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(text);
+  }
+  return merged;
 }
 
 async function mergeDuplicateLeadsByCompanyName() {
@@ -859,7 +944,8 @@ export const leadService = {
     const page = Math.max(Number.parseInt(String(req.query.page ?? '1'), 10) || 1, 1);
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '100'), 10) || 100, 1), 500);
     const skip = (page - 1) * limit;
-    const { status, source, assignedToId, search, type, priority, ids } = req.query;
+    const { status, source, assignedToId, search, type, priority, ids, duplicates } = req.query;
+    const duplicatesOnly = ['1', 'true', 'yes'].includes(String(duplicates || '').trim().toLowerCase());
 
     const baseFilters = {};
     if (status) baseFilters.status = status;
@@ -915,23 +1001,49 @@ export const leadService = {
       createdByField: 'createdBy',
     });
 
-    const [leads, total] = await Promise.all([
-      prisma.lead.findMany({
+    const leadListInclude = {
+      assignedTo: {
+        select: { id: true, name: true, email: true, avatar: true },
+      },
+      client: {
+        select: { id: true, companyName: true },
+      },
+    };
+
+    let leads;
+    let total;
+
+    if (duplicatesOnly) {
+      const slimRows = await prisma.lead.findMany({
         where,
-        skip,
-        take: limit,
-        include: {
-          assignedTo: {
-            select: { id: true, name: true, email: true, avatar: true },
-          },
-          client: {
-            select: { id: true, companyName: true },
-          },
-        },
-        orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
-      }),
-      prisma.lead.count({ where }),
-    ]);
+        select: { id: true, companyName: true, createdAt: true, updatedAt: true },
+        take: 8000,
+      });
+      const orderedIds = orderDuplicateLeadRows(slimRows);
+      total = orderedIds.length;
+      const pageIds = orderedIds.slice(skip, skip + limit);
+      if (!pageIds.length) {
+        leads = [];
+      } else {
+        const fetched = await prisma.lead.findMany({
+          where: { id: { in: pageIds } },
+          include: leadListInclude,
+        });
+        const byId = new Map(fetched.map((row) => [row.id, row]));
+        leads = pageIds.map((id) => byId.get(id)).filter(Boolean);
+      }
+    } else {
+      [leads, total] = await Promise.all([
+        prisma.lead.findMany({
+          where,
+          skip,
+          take: limit,
+          include: leadListInclude,
+          orderBy: [{ updatedAt: 'desc' }, { createdAt: 'desc' }],
+        }),
+        prisma.lead.count({ where }),
+      ]);
+    }
 
     await attachAssignees(leads);
     // Slim: resolve createdBy user ids + buildAuditMeta locally — skip Activity last-updater
@@ -2042,11 +2154,157 @@ export const leadService = {
     return client;
   },
 
+  /**
+   * Merge a duplicate lead into a primary lead.
+   * Moves notes, files, and activities; fills blank primary fields from the duplicate;
+   * soft-deletes the duplicate (Recycle Bin). Strips trailing " copy" / " copy N" from
+   * the kept company name when both names normalize to the same company.
+   */
+  async mergeLeads(primaryId, duplicateId, performedById, req = null, fieldChoices = {}) {
+    if (!primaryId || !duplicateId) {
+      throw new Error('primaryId and duplicateId are required');
+    }
+    if (primaryId === duplicateId) {
+      throw new Error('Cannot merge a lead with itself');
+    }
+
+    const [primaryWhere, duplicateWhere] = await Promise.all([
+      buildLeadAccessWhere(primaryId, req),
+      buildLeadAccessWhere(duplicateId, req),
+    ]);
+    const [primary, duplicate] = await Promise.all([
+      prisma.lead.findFirst({ where: { ...primaryWhere, isDeleted: { not: true } } }),
+      prisma.lead.findFirst({ where: { ...duplicateWhere, isDeleted: { not: true } } }),
+    ]);
+
+    if (!primary || !duplicate) {
+      throw new Error('One or both leads not found');
+    }
+
+    if (duplicate.convertedToClientId && !primary.convertedToClientId) {
+      const err = new Error(
+        'The selected duplicate is already converted to a client. Keep that lead as primary, then merge again.',
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    await reassignLeadOwnedRecords(duplicate.id, primary.id);
+
+    const choices = fieldChoices && typeof fieldChoices === 'object' ? fieldChoices : {};
+    const cleanedPrimaryName = stripLeadCopySuffix(primary.companyName) || primary.companyName;
+    const cleanedDuplicateName = stripLeadCopySuffix(duplicate.companyName) || duplicate.companyName;
+    let companyName;
+    if (choices.companyName === 'duplicate') {
+      companyName = cleanedDuplicateName || duplicate.companyName;
+    } else if (choices.companyName === 'primary') {
+      companyName = cleanedPrimaryName || primary.companyName;
+    } else {
+      companyName =
+        preferredCompanyDisplayName([cleanedPrimaryName, cleanedDuplicateName]) ||
+        cleanedPrimaryName ||
+        primary.companyName;
+    }
+
+    const emails = mergeLeadStringLists(primary.emails, duplicate.emails);
+    const phones = mergeLeadStringLists(primary.phones, duplicate.phones);
+    const assignedToIds = [
+      ...new Set(
+        [
+          ...(Array.isArray(primary.assignedToIds) ? primary.assignedToIds : []),
+          ...(Array.isArray(duplicate.assignedToIds) ? duplicate.assignedToIds : []),
+          primary.assignedToId,
+          duplicate.assignedToId,
+        ].filter(Boolean),
+      ),
+    ];
+
+    const primaryNotes = String(primary.notes || '').trim();
+    const duplicateNotes = String(duplicate.notes || '').trim();
+    let notes = pickLeadMergeScalar(primary.notes, duplicate.notes, choices.notes);
+    if (!choices.notes && primaryNotes && duplicateNotes && primaryNotes !== duplicateNotes) {
+      notes = `${primaryNotes}\n\n--- Merged from duplicate ---\n${duplicateNotes}`;
+    }
+
+    const updateData = {
+      companyName,
+      contactPerson: pickLeadMergeScalar(primary.contactPerson, duplicate.contactPerson, choices.contactPerson),
+      contactName: pickLeadMergeScalar(primary.contactName, duplicate.contactName, choices.contactName),
+      directorName: pickLeadMergeScalar(primary.directorName, duplicate.directorName, choices.directorName),
+      email: pickLeadMergeScalar(primary.email, duplicate.email, choices.email),
+      phone: pickLeadMergeScalar(primary.phone, duplicate.phone, choices.phone),
+      emails: emails.length ? emails : primary.emails,
+      phones: phones.length ? phones : primary.phones,
+      status: pickLeadMergeScalar(primary.status, duplicate.status, choices.status),
+      priority: pickLeadMergeScalar(primary.priority, duplicate.priority, choices.priority),
+      source: pickLeadMergeScalar(primary.source, duplicate.source, choices.source),
+      type: pickLeadMergeScalar(primary.type, duplicate.type, choices.type),
+      industry: pickLeadMergeScalar(primary.industry, duplicate.industry, choices.industry),
+      website: pickLeadMergeScalar(primary.website, duplicate.website, choices.website),
+      location: pickLeadMergeScalar(primary.location, duplicate.location, choices.location),
+      city: pickLeadMergeScalar(primary.city, duplicate.city, choices.city),
+      country: pickLeadMergeScalar(primary.country, duplicate.country, choices.country),
+      interestedNeeds: pickLeadMergeScalar(primary.interestedNeeds, duplicate.interestedNeeds, choices.interestedNeeds),
+      servicesNeeded: pickLeadMergeScalar(primary.servicesNeeded, duplicate.servicesNeeded, choices.servicesNeeded),
+      notes,
+      assignedToId: primary.assignedToId || duplicate.assignedToId || null,
+      assignedToIds,
+      convertedToClientId: primary.convertedToClientId || duplicate.convertedToClientId || null,
+      convertedAt: primary.convertedAt || duplicate.convertedAt || null,
+    };
+
+    const merged = await prisma.lead.update({
+      where: { id: primary.id },
+      data: updateData,
+      include: {
+        assignedTo: { select: { id: true, name: true, email: true, avatar: true } },
+      },
+    });
+
+    await prisma.lead.update({
+      where: { id: duplicate.id },
+      data: {
+        isDeleted: true,
+        deletedAt: new Date(),
+        deletedBy: performedById || null,
+      },
+    });
+
+    if (performedById) {
+      try {
+        await activityService.logLeadActivity({
+          entityId: primary.id,
+          performedById,
+          action: 'Lead Merged',
+          description: `Merged duplicate lead "${duplicate.companyName}" into "${merged.companyName}"`,
+          metadata: {
+            primaryId: primary.id,
+            duplicateId: duplicate.id,
+            duplicateCompanyName: duplicate.companyName,
+          },
+        });
+      } catch (err) {
+        console.error('Failed to create lead merge activity log:', err);
+      }
+    }
+
+    dbLogger.logUpdate('Lead', primary.id, {
+      mergedFrom: duplicate.id,
+      companyName: merged.companyName,
+    });
+
+    return {
+      message: 'Leads merged successfully',
+      primary: merged,
+      duplicateId: duplicate.id,
+    };
+  },
+
   async delete(id, performedById, req = null) {
     // Soft delete — flips isDeleted=true and stamps deletedAt/deletedBy so the row
     // shows up on the Recycle Bin page and can be restored.
     const lead = await prisma.lead.findFirst({
-      where: buildLeadAccessWhere(id, req),
+      where: await buildLeadAccessWhere(id, req),
     });
     if (!lead) {
       throw new Error('Lead not found');
