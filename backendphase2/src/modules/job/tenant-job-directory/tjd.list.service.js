@@ -25,7 +25,7 @@ export const tjdListService = {
       throw err;
     }
 
-    const { page, limit } = getPaginationParams(req);
+    const { page, limit, skip } = getPaginationParams(req);
     const status = str(req.query?.status);
     const clientId = str(req.query?.clientId);
     const assignedToId = str(req.query?.assignedToId);
@@ -74,12 +74,16 @@ export const tjdListService = {
     }
 
     const cursor = decodeTjdCursor(req.query?.cursor);
+    // Numbered Jobs pages send ?page=&limit= without a cursor. Previously skip was
+    // ignored, so every page returned the first window (footer moved, rows stayed).
+    const useOffset = !cursor && skip > 0;
     const tQuery = Date.now();
     const [docs, total] = await Promise.all([
       tjdRepository.list({
         tenantDbName,
         filter,
         cursor,
+        skip: useOffset ? skip : 0,
         limit: limit + 1,
       }),
       cursor ? Promise.resolve(null) : tjdRepository.count({ tenantDbName, filter }),
