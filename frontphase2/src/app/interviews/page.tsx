@@ -1208,6 +1208,7 @@ export default function InterviewsPage() {
                     {showListPagination ? (
                       <div className={PH2_TABLE_CARD_FOOTER_CLASS}>
                         <PaginationAll
+                          page={overviewPage}
                           initialPage={overviewPage}
                           totalPages={listTotalPages}
                           totalCount={listTotalCount}

@@ -45,6 +45,7 @@ import {
   LOCATION_DISPLAY_COLUMN_PREFIX,
 } from '../../lib/tableColumns/moduleTableColumns';
 import { fetchAllPaginated, totalPagesFromPagination } from '../../lib/export/fetchAllPaginated';
+import { resolveListPaginationTotal } from '../../lib/listPaginationTotal';
 import { fetchAllRecruitmentClientsForPicker } from '../../lib/recruitmentClients';
 import { formatDateDMY, formatDateTimeDMY } from '../../utils/dateDisplay';
 import { extractAuditMeta } from '../../utils/auditMeta';
@@ -231,23 +232,25 @@ const DEFAULT_PAGE_SIZE = 10;
 
 type JobsApiPayload = {
   jobs: BackendJob[];
-  total: number;
+  /** Absolute list total from API pagination; null when the API omitted it. */
+  total: number | null;
 };
 
 function parseJobsApiPayload(res: any): JobsApiPayload {
   let backendJobs: BackendJob[] = [];
-  let total = 0;
+  let total: number | null = null;
 
   if (res?.data) {
     if (Array.isArray(res.data)) {
       backendJobs = res.data;
-      total = backendJobs.length;
     } else if (Array.isArray(res.data.data)) {
       backendJobs = res.data.data;
-      total = res.data?.pagination?.total ?? backendJobs.length;
+      const apiTotal = res.data?.pagination?.total;
+      total = typeof apiTotal === 'number' && Number.isFinite(apiTotal) ? apiTotal : null;
     } else if (Array.isArray(res.data.items)) {
       backendJobs = res.data.items;
-      total = res.data?.pagination?.total ?? backendJobs.length;
+      const apiTotal = res.data?.pagination?.total;
+      total = typeof apiTotal === 'number' && Number.isFinite(apiTotal) ? apiTotal : null;
     }
   }
 
@@ -1746,16 +1749,24 @@ export function useJobList() {
           .filter((job): job is BackendJob => Boolean(job && typeof job === 'object' && (job as BackendJob).id))
           .map((job) => mapBackendJob(job));
         setJobs(mapped);
-        const total = parsed.total || mapped.length;
-        setTotalEntries(total);
-        if (!hasActiveFilters) {
-          writeJobsListCache({
+        setTotalEntries((previousTotal) => {
+          const total = resolveListPaginationTotal({
+            paginationTotal: parsed.total,
+            rowCount: mapped.length,
             page: currentPage,
             pageSize,
-            totalEntries: total,
-            jobs: mapped,
+            previousTotal,
           });
-        }
+          if (!hasActiveFilters) {
+            writeJobsListCache({
+              page: currentPage,
+              pageSize,
+              totalEntries: total,
+              jobs: mapped,
+            });
+          }
+          return total;
+        });
       } catch (err: any) {
         if (gate.isAbortError(err) || !gate.isCurrent(requestId)) return;
         if (!silent) {

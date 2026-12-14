@@ -1768,6 +1768,7 @@ export default function HqLeadsPage() {
               {!isDemosTab && !loading && !loadError ? (
                 <div className="mt-0 w-full shrink-0 border-t border-indigo-100/50 bg-gradient-to-r from-slate-50/40 via-white to-indigo-50/25 px-3 py-2 sm:px-4">
                   <PaginationAll
+                    page={currentPage}
                     initialPage={currentPage}
                     totalPages={Math.max(1, Math.ceil(filteredLeads.length / pageSize))}
                     totalCount={filteredLeads.length}

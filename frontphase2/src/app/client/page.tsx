@@ -64,6 +64,7 @@ import {
 import { SearchableToolbarFilterSelect } from '../../components/forms/SearchableToolbarFilterSelect';
 import PaginationAll from '../../components/PaginationAll';
 import { TABLE_PAGE_SIZE_OPTIONS, type TablePageSize } from '../../constants/tablePagination';
+import { resolveListPaginationTotal } from '../../lib/listPaginationTotal';
 import { INITIAL_CLIENTS } from './types';
 import type { Client } from './types';
 import {
@@ -640,8 +641,10 @@ export default function App() {
   }, [activeTab]);
 
   useEffect(() => {
+    // Only clamp when we have a real total below the current page — avoid
+    // snapping page 2 back to 1 while a short page-length fallback total is temporary.
     const totalPages = Math.max(1, Math.ceil(totalEntries / pageSize));
-    if (currentPage > totalPages) {
+    if (totalEntries > 0 && currentPage > totalPages) {
       setCurrentPage(totalPages);
     }
   }, [currentPage, totalEntries, pageSize]);
@@ -763,11 +766,16 @@ export default function App() {
         response.data && typeof response.data === 'object' && !Array.isArray(response.data)
           ? (response.data as { pagination?: { total?: number } }).pagination
           : undefined;
-      if (typeof pagination?.total === 'number') {
-        setTotalEntries(pagination.total);
-      } else {
-        setTotalEntries(backendClients.length);
-      }
+      setTotalEntries((previousTotal) =>
+        resolveListPaginationTotal({
+          paginationTotal:
+            typeof pagination?.total === 'number' ? pagination.total : null,
+          rowCount: Array.isArray(backendClients) ? backendClients.length : 0,
+          page: Math.min(Math.max(1, overrides?.page ?? currentPage), 10_000),
+          pageSize: Math.min(FETCH_LIMIT, Math.max(1, overrides?.limit ?? pageSize)),
+          previousTotal,
+        }),
+      );
 
       if (!Array.isArray(backendClients)) {
         if (!silent) setError('Unexpected API response format.');
@@ -1606,6 +1614,7 @@ export default function App() {
 
               <div className={PH2_TABLE_CARD_FOOTER_CLASS}>
                 <PaginationAll
+                  page={currentPage}
                   initialPage={currentPage}
                   totalPages={Math.max(1, Math.ceil(totalEntries / pageSize))}
                   totalCount={totalEntries}

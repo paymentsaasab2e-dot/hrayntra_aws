@@ -104,6 +104,7 @@ import {
 import { ShowSummaryCardsButton } from '../../components/layout/ShowSummaryCardsButton';
 import { TableBrandAvatar } from '../../components/ui/TableBrandAvatar';
 import { TABLE_PAGE_SIZE_OPTIONS, type TablePageSize } from '../../constants/tablePagination';
+import { resolveListPaginationTotal } from '../../lib/listPaginationTotal';
 import { requestError } from '../../lib/appDialog';
 import type { CsvColumn } from '../../utils/csv';
 import { SearchableToolbarFilterSelect } from '../../components/forms/SearchableToolbarFilterSelect';
@@ -941,11 +942,16 @@ export default function RecruitmentAgencyDashboard() {
         
         const mappedLeads = backendLeads.map(mapBackendLeadToFrontend);
         setLeads(mappedLeads);
-        if (pagination) {
-          setTotalEntries(pagination.total || 0);
-        } else {
-          setTotalEntries(mappedLeads.length);
-        }
+        setTotalEntries((previousTotal) =>
+          resolveListPaginationTotal({
+            paginationTotal:
+              typeof pagination?.total === 'number' ? pagination.total : null,
+            rowCount: mappedLeads.length,
+            page: currentPage,
+            pageSize,
+            previousTotal,
+          }),
+        );
       } catch (err: any) {
         console.error('Failed to fetch leads:', err);
         
@@ -983,19 +989,10 @@ export default function RecruitmentAgencyDashboard() {
     void loadLeadMetrics();
   }, []);
 
-  // Reusable auto-refresh: polls while visible, refreshes on tab focus and on
-  // `jobportal:leads-changed` (or jobs-changed). Same pattern as jobs page.
-  const leadsAutoLoad = useCallback(
-    async ({ silent }: { silent: boolean }) => {
-      await handleRefresh({ silent });
-    },
-    // handleRefresh closure pulls latest filters via state — fine to omit deps
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    []
-  );
-  usePageAutoRefresh(leadsAutoLoad, {
-    events: ['jobportal:leads-changed', 'jobportal:jobs-changed'],
-  });
+  // Assigned after handleRefresh is defined (avoids stale page=1 auto-refresh).
+  const handleRefreshRef = useRef<
+    ((options?: { silent?: boolean; resetFilters?: boolean }) => Promise<void>) | null
+  >(null);
 
   const recruiterNameById = useMemo(
     () => new Map(teamMembers.map((member) => [member.id, member.name])),
@@ -1718,11 +1715,16 @@ export default function RecruitmentAgencyDashboard() {
       
       const mappedLeads = backendLeads.map(mapBackendLeadToFrontend);
       setLeads(mappedLeads);
-      if (pagination) {
-        setTotalEntries(pagination.total || 0);
-      } else {
-        setTotalEntries(mappedLeads.length);
-      }
+      setTotalEntries((previousTotal) =>
+        resolveListPaginationTotal({
+          paginationTotal:
+            typeof pagination?.total === 'number' ? pagination.total : null,
+          rowCount: mappedLeads.length,
+          page: nextPage,
+          pageSize,
+          previousTotal,
+        }),
+      );
       void loadLeadMetrics();
     } catch (err: any) {
       console.error('Failed to refresh leads:', err);
@@ -1732,6 +1734,14 @@ export default function RecruitmentAgencyDashboard() {
       }
     }
   };
+
+  handleRefreshRef.current = handleRefresh;
+  const leadsAutoLoad = useCallback(async ({ silent }: { silent: boolean }) => {
+    await handleRefreshRef.current?.({ silent });
+  }, []);
+  usePageAutoRefresh(leadsAutoLoad, {
+    events: ['jobportal:leads-changed', 'jobportal:jobs-changed'],
+  });
 
   const clearBulkSelection = () => {
     setSelectedLeadIds([]);
@@ -2829,6 +2839,7 @@ export default function RecruitmentAgencyDashboard() {
                     setCurrentPage(1);
                   }}
                   itemLabel="leads"
+                  page={currentPage}
                   onPageChange={setCurrentPage}
                 />
               </div>

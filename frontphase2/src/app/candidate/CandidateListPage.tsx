@@ -901,6 +901,7 @@ export function CandidateListPage() {
                     </div>
                     <div className={`${PH2_TABLE_CARD_FOOTER_CLASS} !py-1.5`}>
                   <PaginationAll
+                    page={currentPage}
                     initialPage={currentPage}
                     totalPages={Math.max(1, Math.ceil(totalEntries / pageSize))}
                     totalCount={totalEntries}

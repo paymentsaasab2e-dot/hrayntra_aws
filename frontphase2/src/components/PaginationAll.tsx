@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 interface PaginationProps {
   totalPages?: number;
+  /** @deprecated Prefer `page` for controlled pagination. */
   initialPage?: number;
+  /** Controlled current page. When set, wins over internal state. */
+  page?: number;
   onPageChange?: (page: number) => void;
   totalCount?: number;
   pageSize?: number;
@@ -15,8 +18,9 @@ interface PaginationProps {
 }
 
 export default function PaginationAll({
-  totalPages = 6,
+  totalPages = 1,
   initialPage = 1,
+  page,
   onPageChange,
   totalCount,
   pageSize,
@@ -24,16 +28,28 @@ export default function PaginationAll({
   onPageSizeChange,
   itemLabel = 'results',
 }: PaginationProps) {
-  const [currentPage, setCurrentPage] = useState(initialPage);
+  const safeTotalPages = Math.max(1, Number(totalPages) || 1);
+  const controlledPage =
+    typeof page === 'number' && Number.isFinite(page) ? Math.max(1, page) : null;
+  const [uncontrolledPage, setUncontrolledPage] = useState(initialPage);
 
   useEffect(() => {
-    setCurrentPage(initialPage);
-  }, [initialPage]);
+    if (controlledPage == null) {
+      setUncontrolledPage(initialPage);
+    }
+  }, [initialPage, controlledPage]);
 
-  const handlePageChange = (page: number) => {
-    if (page < 1 || page > totalPages) return;
-    setCurrentPage(page);
-    onPageChange?.(page);
+  const currentPage = Math.min(
+    Math.max(1, controlledPage ?? uncontrolledPage),
+    safeTotalPages,
+  );
+
+  const handlePageChange = (nextPage: number) => {
+    if (nextPage < 1 || nextPage > safeTotalPages) return;
+    if (controlledPage == null) {
+      setUncontrolledPage(nextPage);
+    }
+    onPageChange?.(nextPage);
   };
 
   const hasCount = typeof totalCount === 'number' && totalCount >= 0;
@@ -45,22 +61,27 @@ export default function PaginationAll({
     pageSizeOptions.length > 0 &&
     typeof onPageSizeChange === 'function';
   const pageItems = useMemo((): Array<number | '...'> => {
-    const safeTotalPages = Math.max(totalPages, 1);
     const windowSize = 5;
-    const start = Math.min(Math.max(currentPage, 1), Math.max(1, safeTotalPages - windowSize + 1));
-    const end = Math.min(safeTotalPages, start + windowSize - 1);
+    const windowStart = Math.min(
+      Math.max(currentPage, 1),
+      Math.max(1, safeTotalPages - windowSize + 1),
+    );
+    const windowEnd = Math.min(safeTotalPages, windowStart + windowSize - 1);
     const pages: Array<number | '...'> = [];
 
-    for (let page = start; page <= end; page += 1) {
-      pages.push(page);
+    for (let item = windowStart; item <= windowEnd; item += 1) {
+      pages.push(item);
     }
 
-    if (end < safeTotalPages) {
+    if (windowEnd < safeTotalPages) {
       pages.push('...', safeTotalPages);
     }
 
     return pages;
-  }, [currentPage, totalPages]);
+  }, [currentPage, safeTotalPages]);
+
+  const navBtnClass =
+    'flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-colors duration-150 hover:text-black disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-black';
 
   return (
     <nav
@@ -102,9 +123,9 @@ export default function PaginationAll({
         <button
           type="button"
           onClick={() => handlePageChange(currentPage - 1)}
-          disabled={currentPage === 1}
+          disabled={currentPage <= 1}
           style={{ color: '#000000' }}
-          className="flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-colors duration-150 hover:text-black disabled:cursor-not-allowed disabled:hover:text-black"
+          className={navBtnClass}
           aria-label="Previous page"
         >
           <span aria-hidden="true" className="text-black">
@@ -139,9 +160,9 @@ export default function PaginationAll({
         <button
           type="button"
           onClick={() => handlePageChange(currentPage + 1)}
-          disabled={currentPage === totalPages}
+          disabled={currentPage >= safeTotalPages}
           style={{ color: '#000000' }}
-          className="flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-colors duration-150 hover:text-black disabled:cursor-not-allowed disabled:hover:text-black"
+          className={navBtnClass}
           aria-label="Next page"
         >
           <span className="hidden text-black sm:inline">next</span>

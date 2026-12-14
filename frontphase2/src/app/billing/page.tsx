@@ -1236,6 +1236,7 @@ export default function BillingPage() {
             {columns.length ? (
               <div className="flex shrink-0 items-center justify-between gap-4 border-t border-indigo-100/50 px-4 sm:px-5 py-3">
                 <PaginationAll
+                  page={currentPage}
                   initialPage={currentPage}
                   totalPages={Math.max(totalPages, 1)}
                   totalCount={tableRows.length}

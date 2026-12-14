@@ -1528,6 +1528,7 @@ export default function App() {
               </div>
               <div className={PH2_TABLE_CARD_FOOTER_CLASS}>
                 <PaginationAll
+                  page={currentPage}
                   initialPage={currentPage}
                   totalPages={Math.max(totalPages, 1)}
                   totalCount={filteredTasks.length}

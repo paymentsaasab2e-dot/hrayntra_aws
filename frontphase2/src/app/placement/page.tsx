@@ -616,6 +616,7 @@ function PlacementsPageContent() {
                     {!loading && placements.length > 0 ? (
                       <div className={PH2_TABLE_CARD_FOOTER_CLASS}>
                         <PaginationAll
+                          page={pagination.page}
                           initialPage={pagination.page}
                           totalPages={Math.max(pagination.totalPages, 1)}
                           totalCount={pagination.total}

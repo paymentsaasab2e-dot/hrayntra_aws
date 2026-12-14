@@ -789,6 +789,7 @@ export default function ActivityFeedPage() {
           {!activityLoading && rows.length > 0 ? (
             <div className={PH2_TABLE_CARD_FOOTER_CLASS}>
               <PaginationAll
+                page={page}
                 initialPage={page}
                 totalPages={totalPages}
                 totalCount={totalCount}

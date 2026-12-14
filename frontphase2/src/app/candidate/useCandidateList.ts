@@ -89,6 +89,7 @@ import { TableColumnsMenu } from '../../components/table/TableColumnsMenu';
 import { usePersistedColumnVisibility } from '../../hooks/usePersistedColumnVisibility';
 import { CANDIDATE_TABLE_COLUMNS } from '../../lib/tableColumns/moduleTableColumns';
 import { fetchAllPaginated, totalPagesFromPagination } from '../../lib/export/fetchAllPaginated';
+import { resolveListPaginationTotal } from '../../lib/listPaginationTotal';
 import { fetchAllAccessibleJobsForPlacementPicker } from '../../lib/myJobsListParams';
 import { CreateTaskModal } from '../../components/CreateTaskModal';
 import { Toaster, toast } from 'sonner';
@@ -235,10 +236,23 @@ function extractBackendCandidatesList(
 function extractCandidatesPaginationTotal(
   payload: { pagination?: { total?: number } } | BackendCandidate[] | undefined,
   fallbackLength: number,
+  opts?: { page?: number; pageSize?: number; previousTotal?: number },
 ): number {
-  if (!payload || Array.isArray(payload)) return fallbackLength;
-  const total = Number(payload.pagination?.total);
-  return Number.isFinite(total) && total >= 0 ? total : fallbackLength;
+  const apiTotal =
+    !payload || Array.isArray(payload)
+      ? null
+      : Number.isFinite(Number(payload.pagination?.total))
+        ? Number(payload.pagination?.total)
+        : null;
+  if (apiTotal != null && apiTotal >= 0) return apiTotal;
+  if (!opts) return fallbackLength;
+  return resolveListPaginationTotal({
+    paginationTotal: null,
+    rowCount: fallbackLength,
+    page: opts.page ?? 1,
+    pageSize: opts.pageSize ?? Math.max(fallbackLength, 1),
+    previousTotal: opts.previousTotal,
+  });
 }
 
 function cacheCandidateUiPagesFromBatch(opts: {
@@ -946,7 +960,10 @@ export function useCandidateList() {
                 | undefined;
               const backendCandidates = extractBackendCandidatesList(payload);
               const mapped = backendCandidates.map(mapBackendCandidate);
-              const total = extractCandidatesPaginationTotal(payload as any, mapped.length);
+              const total = extractCandidatesPaginationTotal(payload as any, mapped.length, {
+                page: apiPage,
+                pageSize,
+              });
               return { apiPage, mapped, backendCandidates, total };
             })
             .catch((err: unknown) => {
@@ -1003,7 +1020,10 @@ export function useCandidateList() {
         return;
       }
       const mapped = backendCandidates.map(mapBackendCandidate);
-      const total = extractCandidatesPaginationTotal(payload as any, mapped.length);
+      const total = extractCandidatesPaginationTotal(payload as any, mapped.length, {
+        page: activePage,
+        pageSize,
+      });
       paintPage(mapped, backendCandidates, total);
     } catch (err: any) {
       if (requestId !== loadCandidatesRequestIdRef.current) return;
