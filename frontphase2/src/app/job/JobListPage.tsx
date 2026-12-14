@@ -1617,78 +1617,83 @@ export function JobListPage() {
         </div>
       </Ph2ModulePageLayout>
 
-      {selectedJobIds.length > 0 && (canUpdateJob || canDeleteJob) ? (
-        <div className="fixed bottom-6 left-1/2 z-40 w-[min(94vw,980px)] -translate-x-1/2 rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-3 text-white shadow-2xl shadow-slate-950/40 backdrop-blur">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
-                <BadgeCheck className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-white">
-                  {selectedJobIds.length} job{selectedJobIds.length > 1 ? 's' : ''} selected
-                </p>
-                <p className="truncate text-xs text-slate-300/95">
-                  Use bulk actions to update status or delete the selected jobs.
-                </p>
-              </div>
-            </div>
+      {selectedJobIds.length > 0 && (canUpdateJob || canDeleteJob) && typeof document !== 'undefined'
+        ? createPortal(
+            <div className="pointer-events-none fixed inset-x-0 bottom-0 z-[120] flex justify-center px-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2">
+              <div className="pointer-events-auto mb-14 w-[min(94vw,980px)] rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-3 text-white shadow-2xl shadow-slate-950/40 backdrop-blur sm:mb-16">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
+                      <BadgeCheck className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-white">
+                        {selectedJobIds.length} job{selectedJobIds.length > 1 ? 's' : ''} selected
+                      </p>
+                      <p className="truncate text-xs text-slate-300/95">
+                        Use bulk actions to update status or delete the selected jobs.
+                      </p>
+                    </div>
+                  </div>
 
-            <div className="flex flex-shrink-0 items-center gap-2">
-              {canUpdateJob ? (
-                <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
-                  <Check className="h-4 w-4 text-emerald-500/85" />
-                  <select
-                    value={bulkStatus}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setBulkStatus(next);
-                      void handleBulkJobStatusChange(next);
-                    }}
-                    disabled={bulkActionLoading}
-                    className="bg-transparent text-sm text-slate-100 outline-none"
-                    style={{ WebkitTextFillColor: '#f1f5f9' }}
-                  >
-                    <option value="" className="bg-white text-slate-900">
-                      Change Status
-                    </option>
-                    {(jobStatusOptions.length
-                      ? jobStatusOptions
-                      : ['Active', 'On Hold', 'Draft', 'Closed', 'Closed Won']
-                    ).map((status) => (
-                      <option key={status} value={status} className="bg-white text-slate-900">
-                        {status}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-shrink-0 items-center gap-2">
+                    {canUpdateJob ? (
+                      <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+                        <Check className="h-4 w-4 text-emerald-500/85" />
+                        <select
+                          value={bulkStatus}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setBulkStatus(next);
+                            void handleBulkJobStatusChange(next);
+                          }}
+                          disabled={bulkActionLoading}
+                          className="bg-transparent text-sm text-slate-100 outline-none"
+                          style={{ WebkitTextFillColor: '#f1f5f9' }}
+                        >
+                          <option value="" className="bg-white text-slate-900">
+                            Change Status
+                          </option>
+                          {(jobStatusOptions.length
+                            ? jobStatusOptions
+                            : ['Active', 'On Hold', 'Draft', 'Closed', 'Closed Won']
+                          ).map((status) => (
+                            <option key={status} value={status} className="bg-white text-slate-900">
+                              {status}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
+
+                    {canDeleteJob ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleBulkJobDelete()}
+                        disabled={bulkActionLoading}
+                        className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete
+                      </button>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      onClick={clearJobBulkSelection}
+                      disabled={bulkActionLoading}
+                      className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <X className="h-4 w-4" />
+                      Clear
+                    </button>
+                  </div>
                 </div>
-              ) : null}
-
-              {canDeleteJob ? (
-                <button
-                  type="button"
-                  onClick={() => void handleBulkJobDelete()}
-                  disabled={bulkActionLoading}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
-                </button>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={clearJobBulkSelection}
-                disabled={bulkActionLoading}
-                className="flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                <X className="h-4 w-4" />
-                Clear
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {canCreateJob && createJobDrawerOpen ? (
       <CreateJobDrawer
