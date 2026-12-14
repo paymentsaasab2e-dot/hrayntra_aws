@@ -1298,6 +1298,8 @@ export function useJobList() {
     return Array.isArray(cached?.data?.jobs) ? (cached.data.jobs as Job[]) : [];
   });
   const [loading, setLoading] = useState(() => jobs.length === 0);
+  /** Page/filter refresh while rows are already on screen (keeps prior page from looking like the new page). */
+  const [tableLoading, setTableLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [jobCandidates, setJobCandidates] = useState<JobCandidateItem[]>([]);
   const [candidateProfileDrawerOpen, setCandidateProfileDrawerOpen] = useState(false);
@@ -1405,6 +1407,18 @@ export function useJobList() {
       jobSmartSearch.activeKeywords.length > 0,
   );
 
+  const jobsFilterSig = useMemo(
+    () =>
+      [
+        `search=${debouncedSearchFilter || ''}`,
+        `status=${statusFilter || ''}`,
+        `client=${clientFilterId || ''}`,
+        `recruiter=${recruiterFilterId || ''}`,
+        `smart=${(smartSearchJobIds || []).join(',')}`,
+      ].join('&'),
+    [debouncedSearchFilter, statusFilter, clientFilterId, recruiterFilterId, smartSearchJobIds],
+  );
+
   const handleClearToolbar = useCallback(() => {
     setCurrentPage(1);
     setSearchFilter('');
@@ -1490,9 +1504,9 @@ export function useJobList() {
   }, []);
 
   const buildJobsQueryParams = useCallback(
-    () =>
+    (pageOverride?: number) =>
       buildJobsListApiParams({
-        currentPage,
+        currentPage: pageOverride ?? currentPage,
         pageSize,
         searchFilter: debouncedSearchFilter,
         statusFilter,
@@ -1718,18 +1732,20 @@ export function useJobList() {
   }, [isStandaloneMode]);
 
   const loadJobsPageData = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean; page?: number }) => {
       const silent = opts?.silent === true;
+      const activePage = opts?.page ?? currentPage;
       const gate = jobsRequestGateRef.current;
       const isSearchRequest = Boolean(String(debouncedSearchFilter || '').trim());
       const { requestId, signal } = gate.beginRequest();
       if (!silent) {
         if (!hasVisibleJobsRef.current) setLoading(true);
+        else setTableLoading(true);
         setError(null);
       }
       try {
         const jobsRes = await apiGetJobs({
-          ...buildJobsQueryParams(),
+          ...buildJobsQueryParams(activePage),
           signal,
         });
         if (!gate.isCurrent(requestId)) return;
@@ -1753,17 +1769,20 @@ export function useJobList() {
           const total = resolveListPaginationTotal({
             paginationTotal: parsed.total,
             rowCount: mapped.length,
-            page: currentPage,
+            page: activePage,
             pageSize,
             previousTotal,
           });
           if (!hasActiveFilters) {
-            writeJobsListCache({
-              page: currentPage,
-              pageSize,
-              totalEntries: total,
-              jobs: mapped,
-            });
+            writeJobsListCache(
+              {
+                page: activePage,
+                pageSize,
+                totalEntries: total,
+                jobs: mapped,
+              },
+              jobsFilterSig,
+            );
           }
           return total;
         });
@@ -1779,7 +1798,10 @@ export function useJobList() {
           console.warn('[jobs] background refresh failed:', err);
         }
       } finally {
-        if (!silent && gate.isCurrent(requestId)) setLoading(false);
+        if (gate.isCurrent(requestId)) {
+          if (!silent) setLoading(false);
+          setTableLoading(false);
+        }
       }
 
       // Skip metrics refetch while typing/searching — keeps the table snappy.
@@ -1808,7 +1830,14 @@ export function useJobList() {
         if (gate.isCurrent(requestId)) setLoadingMetrics(false);
       }
     },
-    [buildJobsQueryParams, currentPage, debouncedSearchFilter, hasActiveFilters, pageSize]
+    [
+      buildJobsQueryParams,
+      currentPage,
+      debouncedSearchFilter,
+      hasActiveFilters,
+      jobsFilterSig,
+      pageSize,
+    ],
   );
 
   // Reset to page 1 when search text settles so results aren't on an empty deep page.
@@ -1817,18 +1846,42 @@ export function useJobList() {
   }, [debouncedSearchFilter]);
 
   useEffect(() => {
-    const cached = readJobsListCache(currentPage, pageSize);
+    const cached = readJobsListCache(currentPage, pageSize, jobsFilterSig);
+    const cachedJobs = cached?.data?.jobs;
+    const cachePageMatches =
+      typeof cached?.data?.page === 'number' ? cached.data.page === currentPage : true;
     const searching = Boolean(String(debouncedSearchFilter || '').trim());
+    const canUseCache =
+      !searching &&
+      cachePageMatches &&
+      Array.isArray(cachedJobs) &&
+      cachedJobs.length > 0;
+    if (canUseCache) {
+      setJobs(cachedJobs as Job[]);
+      if (typeof cached?.data?.totalEntries === 'number') {
+        setTotalEntries(cached.data.totalEntries);
+      }
+      setLoading(false);
+      setTableLoading(false);
+    } else if (hasVisibleJobsRef.current) {
+      setTableLoading(true);
+    }
     void loadJobsPageData({
-      silent: Boolean(cached?.data?.jobs?.length) || (searching && hasVisibleJobsRef.current),
+      silent: canUseCache,
+      page: currentPage,
     });
-  }, [loadJobsPageData]);
+  }, [loadJobsPageData, currentPage, pageSize, jobsFilterSig, debouncedSearchFilter]);
 
   // Reusable auto-refresh: polls while visible, refreshes on focus and on
   // `jobportal:jobs-changed`. Same pattern is now reused on candidates / leads /
   // clients / interviews / dashboard so they stay in sync without manual reload.
-  usePageAutoRefresh(loadJobsPageData, {
-    shouldSkip: () => isJobsListCacheFresh(readJobsListCache(currentPage, pageSize)),
+  const jobsAutoLoad = useCallback(
+    ({ silent }: { silent: boolean }) => loadJobsPageData({ silent, page: currentPage }),
+    [loadJobsPageData, currentPage],
+  );
+  usePageAutoRefresh(jobsAutoLoad, {
+    shouldSkip: () =>
+      isJobsListCacheFresh(readJobsListCache(currentPage, pageSize, jobsFilterSig)),
   });
   const { alertsByEntityId: workspaceAlertsByEntityId } = useWorkspaceEntityAlerts(
     'JOB',
@@ -2768,6 +2821,7 @@ export function useJobList() {
     jobs,
     setJobs,
     loading,
+    tableLoading,
     setLoading,
     error,
     setError,

@@ -876,8 +876,11 @@ export default function RecruitmentAgencyDashboard() {
     }
   };
 
-  // Fetch leads from API
+  // Fetch leads from API (request id drops stale page responses after fast page clicks).
+  const leadsFetchRequestIdRef = useRef(0);
   useEffect(() => {
+    const requestId = ++leadsFetchRequestIdRef.current;
+    const pageForRequest = currentPage;
     const fetchLeads = async () => {
       try {
         setLoading(true);
@@ -888,9 +891,10 @@ export default function RecruitmentAgencyDashboard() {
         if (!token) {
           // No token - use mock data for now
           console.warn('No authentication token found. Using mock data.');
+          if (requestId !== leadsFetchRequestIdRef.current) return;
           const total = INITIAL_LEADS.length;
           setTotalEntries(total);
-          const offset = (currentPage - 1) * pageSize;
+          const offset = (pageForRequest - 1) * pageSize;
           setLeads(INITIAL_LEADS.slice(offset, offset + pageSize));
           setLoading(false);
           return;
@@ -899,10 +903,11 @@ export default function RecruitmentAgencyDashboard() {
         // Ensure apiGetLeads is available
         if (typeof apiGetLeads !== 'function') {
           console.error('apiGetLeads is not a function');
+          if (requestId !== leadsFetchRequestIdRef.current) return;
           setError('API function not available');
           const total = INITIAL_LEADS.length;
           setTotalEntries(total);
-          const offset = (currentPage - 1) * pageSize;
+          const offset = (pageForRequest - 1) * pageSize;
           setLeads(INITIAL_LEADS.slice(offset, offset + pageSize));
           setLoading(false);
           return;
@@ -917,10 +922,11 @@ export default function RecruitmentAgencyDashboard() {
             searchQuery: debouncedSearchQuery,
             matchingLeadIds: smartSearchLeadIds,
             duplicatesOnly,
-            currentPage,
+            currentPage: pageForRequest,
             pageSize,
           }),
         );
+        if (requestId !== leadsFetchRequestIdRef.current) return;
         
         // Backend returns: { success: true, message: "...", data: { data: [...], pagination: {...} } }
         // So response.data is { data: [...], pagination: {...} }
@@ -935,7 +941,7 @@ export default function RecruitmentAgencyDashboard() {
           console.error('backendLeads is not an array:', backendLeads);
           const total = INITIAL_LEADS.length;
           setTotalEntries(total);
-          const offset = (currentPage - 1) * pageSize;
+          const offset = (pageForRequest - 1) * pageSize;
           setLeads(INITIAL_LEADS.slice(offset, offset + pageSize));
           return;
         }
@@ -947,12 +953,13 @@ export default function RecruitmentAgencyDashboard() {
             paginationTotal:
               typeof pagination?.total === 'number' ? pagination.total : null,
             rowCount: mappedLeads.length,
-            page: currentPage,
+            page: pageForRequest,
             pageSize,
             previousTotal,
           }),
         );
       } catch (err: any) {
+        if (requestId !== leadsFetchRequestIdRef.current) return;
         console.error('Failed to fetch leads:', err);
         
         // If it's an auth error (401), use mock data and show a warning
@@ -962,7 +969,7 @@ export default function RecruitmentAgencyDashboard() {
           console.warn('Authentication required. Using mock data. Please log in to access real data.');
           const total = INITIAL_LEADS.length;
           setTotalEntries(total);
-          const offset = (currentPage - 1) * pageSize;
+          const offset = (pageForRequest - 1) * pageSize;
           setLeads(INITIAL_LEADS.slice(offset, offset + pageSize));
           setError(null); // Don't show error for auth issues, just use mock data
         } else {
@@ -970,15 +977,17 @@ export default function RecruitmentAgencyDashboard() {
           // Fallback to mock data on error
           const total = INITIAL_LEADS.length;
           setTotalEntries(total);
-          const offset = (currentPage - 1) * pageSize;
+          const offset = (pageForRequest - 1) * pageSize;
           setLeads(INITIAL_LEADS.slice(offset, offset + pageSize));
         }
       } finally {
-        setLoading(false);
+        if (requestId === leadsFetchRequestIdRef.current) {
+          setLoading(false);
+        }
       }
     };
 
-    fetchLeads();
+    void fetchLeads();
   }, [statusFilter, sourceFilter, debouncedSearchQuery, currentPage, recruiterFilter, priorityFilter, duplicatesOnly, smartSearchLeadIds, pageSize]);
 
   useEffect(() => {

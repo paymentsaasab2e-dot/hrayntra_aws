@@ -950,6 +950,7 @@ export function InterviewTable({
       {!hidePagination ? (
         <div className="flex w-full items-center border-t border-indigo-100/50 bg-gradient-to-r from-slate-50/40 via-white to-indigo-50/25 px-3 py-2 sm:px-4">
           <PaginationAll
+            page={page}
             initialPage={page}
             totalPages={Math.max(totalPages, 1)}
             totalCount={displayTotal}

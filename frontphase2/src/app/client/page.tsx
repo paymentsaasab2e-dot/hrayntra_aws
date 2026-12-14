@@ -811,8 +811,10 @@ export default function App() {
   }, [debouncedSearchQuery, smartSearchClientIds, isRecruitmentScope, currentPage, pageSize]);
 
   useEffect(() => {
-    void fetchClients();
-  }, [fetchClients]);
+    // Pass page explicitly so a stale fetchClients closure cannot reload page 1
+    // while the footer already shows page N.
+    void fetchClients({ page: currentPage, silent: false });
+  }, [fetchClients, currentPage]);
 
   useEffect(() => {
     setCurrentPage(1);

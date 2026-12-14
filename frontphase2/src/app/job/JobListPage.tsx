@@ -1011,6 +1011,7 @@ export function JobListPage() {
     jobs,
     setJobs,
     loading,
+    tableLoading,
     setLoading,
     error,
     setError,
@@ -1554,8 +1555,12 @@ export function JobListPage() {
                 >
                     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                     <Ph2TableRefreshingOverlay
-                      show={Boolean(jobSmartSearch.applying)}
-                      label="Searching jobs… please wait"
+                      show={Boolean(tableLoading || jobSmartSearch.applying)}
+                      label={
+                        jobSmartSearch.applying
+                          ? 'Searching jobs… please wait'
+                          : 'Loading jobs…'
+                      }
                     />
                     <PageErrorBoundary>
                     <JobsListView
