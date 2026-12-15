@@ -6,10 +6,11 @@ import { Employee } from '../modules/employees/types'
 import { AttendanceRecord, RemoteRequest, AttendanceApprovalStatus } from '../modules/attendance/types'
 import { LeaveRequest } from '../modules/leave/types'
 import { PerformanceReview } from '../modules/performance/types'
+import { mapPerformanceReview } from '../modules/performance/mapReview'
 import { Asset, AssetAllocation, AssetCondition, normalizeAssetStatus } from '../modules/assets/types'
 import { Document, DocumentCategory } from '../modules/documents/types'
 import { AppNotification } from '../modules/notifications/types'
-import { api } from '../shared/api'
+import { api, AUTH_EXPIRED_EVENT } from '../shared/api'
 import { getCurrentPosition } from '../shared/geolocation'
 import { notifyDataChanged, useDataSync } from '../shared/events'
 import { PerformanceCycle } from '../modules/performance/types'
@@ -23,6 +24,8 @@ import {
 export type UserRole = 'Employee' | 'Manager' | 'HR' | 'Superadmin' | 'PlatformOwner'
 
 export const CURRENT_USER_ID = 'EMP-001'
+/** Persisted (server) notifications use Mongo ObjectIds; local toasts use NT-* ids. */
+const SERVER_NOTIFICATION_ID = /^[0-9a-fA-F]{24}$/
 const LATE_MARK_CUTOFF_MINUTES = 9 * 60 + 30
 const getTodayDateString = () => new Date().toLocaleDateString('en-CA')
 const AUTH_STORAGE_KEY = 'hrms_auth_session'
@@ -122,7 +125,15 @@ interface StoreContextValue {
   updateTask: (id: string, updates: Partial<Task>) => Promise<void>
   deleteTask: (id: string) => Promise<void>
   refreshProjects: () => Promise<void>
-  addProject: (data: { name: string; description?: string; projectHeadId?: string }) => Promise<void>
+  addProject: (data: {
+    name: string
+    description?: string
+    projectHeadId?: string
+    clientName?: string
+    billingType?: string
+    hourlyRate?: number | null
+    budgetHours?: number | null
+  }) => Promise<void>
   updateProject: (id: string, data: Partial<Project>) => Promise<void>
   deleteProject: (id: string) => Promise<void>
   
@@ -141,8 +152,18 @@ interface StoreContextValue {
   refreshHolidays: () => Promise<void>
 
   // Performance Actions
-  submitSelfReview: (reviewId: string, rating: number, comments: string) => void
-  submitManagerReview: (reviewId: string, rating: number, feedback: string) => void
+  submitSelfReview: (reviewId: string, rating: number, comments: string, items?: any[]) => Promise<void>
+  submitManagerReview: (
+    reviewId: string,
+    rating: number,
+    feedback: string,
+    extra?: { items?: any[]; recommendPromotion?: boolean; promotionComment?: string }
+  ) => Promise<void>
+  calibratePerformanceReview: (reviewId: string, rating: number, reason: string) => Promise<void>
+  submitReviewerReview: (reviewId: string, rating: number, comments: string) => Promise<void>
+  acknowledgePerformanceReview: (reviewId: string, response: 'AGREE' | 'DISAGREE', comment?: string) => Promise<void>
+  skipPerformanceStage: (reviewId: string, note: string) => Promise<void>
+  refreshPerformanceReviews: () => Promise<void>
 
   // Asset Actions
   addAsset: (asset: Omit<Asset, 'id'>) => void
@@ -154,10 +175,9 @@ interface StoreContextValue {
   // Document Actions
   addDocument: (doc: Omit<Document, 'id' | 'uploadedAt' | 'uploadedBy' | 'status' | 'size' | 'url'>) => void
   archiveDocument: (id: string) => void
-  addPerformanceReview: (data: { employeeId: string; cycle: string; cycleType: PerformanceCycle }) => void
-  updatePerformanceReview: (id: string, updates: { managerScore?: number; comments?: string; status?: PerformanceReview['status'] }) => void
-  refreshPerformanceReview: (id: string) => void
-  deletePerformanceReview: (id: string) => void
+  addPerformanceReview: (data: { employeeId: string; cycle: string; cycleType: PerformanceCycle }) => Promise<void>
+  refreshPerformanceReview: (id: string) => Promise<void>
+  deletePerformanceReview: (id: string) => Promise<void>
 }
 
 const StoreContext = React.createContext<StoreContextValue | null>(null)
@@ -215,7 +235,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             setSessionReady(true)
             return
           }
-        } catch {
+        } catch (err) {
+          const unreachable =
+            err instanceof Error && err.message.startsWith('Unable to reach HRMS backend')
+          if (unreachable && rawSession) {
+            // Keep the session across brief backend downtime (seed / restart).
+            try {
+              const parsed = JSON.parse(rawSession) as AuthSession
+              if (parsed.permissions) {
+                applyAuthSession(parsed)
+                setSessionReady(true)
+                return
+              }
+            } catch {
+              // fall through and clear
+            }
+          }
           localStorage.removeItem('token')
           localStorage.removeItem(AUTH_STORAGE_KEY)
         }
@@ -511,17 +546,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const perfData = await api.performance.getAll()
         if (mounted) {
-          setPerformanceReviews(Array.isArray(perfData?.data) ? perfData.data.map((p: any) => ({
-            id: p.id,
-            employeeId: p.employee?.employeeId || p.employeeId,
-            cycle: p.cycle,
-            cycleType: p.cycleType,
-            metrics: p.metrics,
-            insights: p.insights,
-            selfAssessment: p.selfAssessment,
-            managerAssessment: p.managerAssessment,
-            status: p.status
-          })) : [])
+          setPerformanceReviews(Array.isArray(perfData?.data) ? perfData.data.map(mapPerformanceReview) : [])
         }
       } catch (err) {
         logLoadError('performance reviews', err)
@@ -553,7 +578,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         } catch {
           setRemoteRequests([])
         }
-        setNotifications([])
       }
     }
 
@@ -563,6 +587,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       mounted = false
     }
   }, [isAuthenticated, sessionReady, logLoadError, mapEmployeeRecord, normalizeAttendanceStatus, normalizeLeaveStatus, normalizeLeaveType, normalizeTaskPriority, normalizeTaskStatus])
+
+  // ── Persisted notifications (server) merged with session-only local toasts ──
+  const refreshNotifications = React.useCallback(async () => {
+    try {
+      const res = await api.notifications.list()
+      const items: AppNotification[] = (res?.data?.items || []).map((n: any) => ({
+        id: n.id,
+        type: n.type || 'system',
+        title: n.title,
+        description: n.description,
+        relatedId: n.relatedId || undefined,
+        relatedPath: n.relatedPath || undefined,
+        userId: n.userId,
+        isRead: Boolean(n.isRead),
+        createdAt: n.createdAt,
+      }))
+      setNotifications(prev => {
+        const local = prev.filter(n => !SERVER_NOTIFICATION_ID.test(n.id))
+        return [...items, ...local].sort(
+          (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+        )
+      })
+    } catch {
+      // Notifications are non-critical; ignore network errors
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (!sessionReady) return
+    if (!isAuthenticated) {
+      setNotifications([])
+      return
+    }
+    void refreshNotifications()
+    const timer = window.setInterval(() => void refreshNotifications(), 60_000)
+    return () => window.clearInterval(timer)
+  }, [isAuthenticated, sessionReady, refreshNotifications])
 
   const switchRole = React.useCallback((role: UserRole) => {
     setCurrentUserRole(role)
@@ -597,6 +658,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem(AUTH_STORAGE_KEY)
       localStorage.removeItem('token')
     }
+  }, [])
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onAuthExpired = () => {
+      setAuthSession(null)
+      setIsAuthenticated(false)
+      setCurrentUserRole('HR')
+    }
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired)
   }, [])
 
   const addNotification = React.useCallback((
@@ -1092,7 +1164,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [employees, logLoadError])
 
-  const addProject = React.useCallback(async (data: { name: string; description?: string; projectHeadId?: string }) => {
+  const addProject = React.useCallback(async (data: {
+    name: string
+    description?: string
+    projectHeadId?: string
+    clientName?: string
+    billingType?: string
+    hourlyRate?: number | null
+    budgetHours?: number | null
+  }) => {
     const projectHeadId = data.projectHeadId
       ? employees.find(employee => employee.id === data.projectHeadId)?.recordId || data.projectHeadId
       : undefined
@@ -1263,47 +1343,55 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     notifyDataChanged('leave', { requestId: id, status })
   }, [remoteRequests])
 
-  const mapPerformanceReview = React.useCallback((review: any): PerformanceReview => ({
-    id: review.id,
-    employeeId: review.employee?.employeeId || review.employeeId,
-    cycle: review.cycle,
-    cycleType: review.cycleType,
-    metrics: review.metrics,
-    insights: review.insights,
-    selfAssessment: review.selfAssessment,
-    managerAssessment: review.managerAssessment,
-    status: review.status,
-  }), [])
-
-  // Performance Assessment Actions
-  const submitSelfReview = React.useCallback(async (reviewId: string, rating: number, comments: string) => {
+  // Performance review actions. These throw on failure so the calling screen can show the
+  // server's message (validation, "not your review", locked cycle, ...).
+  const refreshPerformanceReviews = React.useCallback(async () => {
     try {
-      await api.performance.submitSelfReview(reviewId, { rating, comments });
-      setPerformanceReviews(prev => prev.map(r => r.id === reviewId ? {
-        ...r,
-        selfAssessment: {
-          submittedAt: new Date().toISOString(),
-          rating,
-          comments
-        },
-        status: 'Pending Manager Review'
-      } : r));
-      addNotification('performance', 'Self Review Submitted', 'Your self assessment was submitted successfully.', '/performance');
+      const perfData = await api.performance.getAll()
+      setPerformanceReviews(Array.isArray(perfData?.data) ? perfData.data.map(mapPerformanceReview) : [])
     } catch (err) {
-      console.error(err);
+      logLoadError('performance reviews', err)
     }
-  }, [addNotification])
+  }, [])
 
-  const submitManagerReview = React.useCallback(async (reviewId: string, rating: number, feedback: string) => {
-    try {
-      const res = await api.performance.submitManagerReview(reviewId, { rating, feedback });
-      const review = res?.data || res;
-      setPerformanceReviews(prev => prev.map(r => r.id === reviewId ? mapPerformanceReview(review) : r));
-      addNotification('performance', 'Manager Review Submitted', 'Team member performance assessment completed.', '/performance');
-    } catch (err) {
-      console.error(err);
+  const applyPerformanceResult = React.useCallback((res: any, reviewId: string) => {
+    const review = res?.data || res
+    if (review?.id) {
+      const mapped = mapPerformanceReview(review)
+      setPerformanceReviews(prev =>
+        prev.some(r => r.id === reviewId) ? prev.map(r => (r.id === reviewId ? mapped : r)) : [mapped, ...prev]
+      )
     }
-  }, [addNotification, mapPerformanceReview])
+  }, [])
+
+  const submitSelfReview = React.useCallback(async (reviewId: string, rating: number, comments: string, items?: any[]) => {
+    applyPerformanceResult(await api.performance.submitSelfReview(reviewId, { rating, comments, items }), reviewId)
+  }, [applyPerformanceResult])
+
+  const submitManagerReview = React.useCallback(async (
+    reviewId: string,
+    rating: number,
+    feedback: string,
+    extra?: { items?: any[]; recommendPromotion?: boolean; promotionComment?: string }
+  ) => {
+    applyPerformanceResult(await api.performance.submitManagerReview(reviewId, { rating, feedback, ...extra }), reviewId)
+  }, [applyPerformanceResult])
+
+  const calibratePerformanceReview = React.useCallback(async (reviewId: string, rating: number, reason: string) => {
+    applyPerformanceResult(await api.performance.calibrate(reviewId, { rating, reason }), reviewId)
+  }, [applyPerformanceResult])
+
+  const submitReviewerReview = React.useCallback(async (reviewId: string, rating: number, comments: string) => {
+    applyPerformanceResult(await api.performance.submitReviewerReview(reviewId, { rating, comments }), reviewId)
+  }, [applyPerformanceResult])
+
+  const acknowledgePerformanceReview = React.useCallback(async (reviewId: string, response: 'AGREE' | 'DISAGREE', comment?: string) => {
+    applyPerformanceResult(await api.performance.acknowledge(reviewId, { response, comment }), reviewId)
+  }, [applyPerformanceResult])
+
+  const skipPerformanceStage = React.useCallback(async (reviewId: string, note: string) => {
+    applyPerformanceResult(await api.performance.skipStage(reviewId, note), reviewId)
+  }, [applyPerformanceResult])
 
   // Asset Actions
   const addAsset = React.useCallback(async (assetData: any) => {
@@ -1442,60 +1530,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [addNotification])
 
   const addPerformanceReview = React.useCallback(async (data: { employeeId: string; cycle: string; cycleType: PerformanceCycle }) => {
-    try {
-      const res = await api.performance.create({
-        employeeId: data.employeeId,
-        cycle: data.cycle,
-        cycleType: data.cycleType,
-      })
-      const review = res?.data || res
-      setPerformanceReviews(prev => [mapPerformanceReview(review), ...prev])
-      addNotification('performance', 'Performance Review Added', `Auto-scored review created for ${data.employeeId}.`, '/performance')
-    } catch (err) {
-      console.error(err)
-    }
-  }, [addNotification, mapPerformanceReview])
-
-  const updatePerformanceReview = React.useCallback(async (id: string, updates: { managerScore?: number; comments?: string; status?: PerformanceReview['status'] }) => {
-    try {
-      if (updates.managerScore !== undefined) {
-        const res = await api.performance.submitManagerReview(id, {
-          rating: Math.max(1, Math.min(5, updates.managerScore)),
-          feedback: updates.comments || '',
-        })
-        const review = res?.data || res
-        setPerformanceReviews(prev => prev.map(item => item.id !== id ? item : mapPerformanceReview(review)))
-      } else {
-        const res = await api.performance.update(id, { status: updates.status })
-        const review = res?.data || res
-        setPerformanceReviews(prev => prev.map(item => item.id !== id ? item : mapPerformanceReview(review)))
-      }
-      addNotification('performance', 'Performance Review Updated', `Updated review ${id}.`, '/performance')
-    } catch (err) {
-      console.error(err)
-    }
-  }, [addNotification, mapPerformanceReview])
+    const res = await api.performance.create({
+      employeeId: data.employeeId,
+      cycle: data.cycle,
+      cycleType: data.cycleType,
+    })
+    const review = res?.data || res
+    setPerformanceReviews(prev => [mapPerformanceReview(review), ...prev])
+  }, [])
 
   const refreshPerformanceReview = React.useCallback(async (id: string) => {
-    try {
-      const res = await api.performance.refresh(id)
-      const review = res?.data || res
-      setPerformanceReviews(prev => prev.map(item => item.id !== id ? item : mapPerformanceReview(review)))
-      addNotification('performance', 'Scores Refreshed', 'Performance metrics recalculated from live data.', '/performance')
-    } catch (err) {
-      console.error(err)
-    }
-  }, [addNotification, mapPerformanceReview])
+    const res = await api.performance.refresh(id)
+    applyPerformanceResult(res, id)
+  }, [applyPerformanceResult])
 
   const deletePerformanceReview = React.useCallback(async (id: string) => {
-    try {
-      await api.performance.delete(id)
-      setPerformanceReviews(prev => prev.filter(review => review.id !== id))
-      addNotification('performance', 'Performance Review Deleted', `Deleted review ${id}.`, '/performance')
-    } catch (err) {
-      console.error(err)
-    }
-  }, [addNotification])
+    await api.performance.delete(id)
+    setPerformanceReviews(prev => prev.filter(review => review.id !== id))
+  }, [])
 
   const refreshEmployees = React.useCallback(async () => {
     try {
@@ -1562,10 +1614,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const markAsRead = React.useCallback((id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n))
+    if (SERVER_NOTIFICATION_ID.test(id)) {
+      void api.notifications.markRead(id).catch(() => {})
+    }
   }, [])
 
   const markAllAsRead = React.useCallback(() => {
     setNotifications(prev => prev.map(n => ({ ...n, isRead: true })))
+    void api.notifications.markAllRead().catch(() => {})
   }, [])
 
   return (
@@ -1575,10 +1631,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       addTask, updateTask, deleteTask, refreshProjects, addProject, updateProject, deleteProject,
       checkIn, checkOut, updateAttendanceApproval, submitRemoteRequest, updateRequestStatus,
       applyForLeave, updateLeaveStatus, addHoliday, deleteHoliday, refreshHolidays,
-      submitSelfReview, submitManagerReview,
+      submitSelfReview, submitManagerReview, submitReviewerReview, calibratePerformanceReview, acknowledgePerformanceReview,
+      skipPerformanceStage, refreshPerformanceReviews,
       addAsset, updateAsset, deleteAsset, assignAsset, returnAsset,
       addDocument, archiveDocument,
-      addPerformanceReview, updatePerformanceReview, refreshPerformanceReview, deletePerformanceReview,
+      addPerformanceReview, refreshPerformanceReview, deletePerformanceReview,
       notifications, markAsRead, markAllAsRead,
       currentUserRole, isAuthenticated, sessionReady,
       canImpersonateRoles: authSession?.backendRole === 'ADMIN',

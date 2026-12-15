@@ -2,13 +2,18 @@ import prisma from '../../shared/prisma';
 import { isDateWeekOff } from '../policies/policy-rules';
 import { PolicyService } from '../policies/policy.service';
 
-export type CycleType = 'monthly' | 'quarterly' | 'annual';
+export type CycleType = 'monthly' | 'quarterly' | 'half_yearly' | 'annual';
 
+/**
+ * Interim weights until per-template weights ship.
+ * Leave is intentionally NOT scored (it is an entitlement); it is shown for information only.
+ * Components that do not apply (e.g. no tasks assigned) are dropped and the rest re-balanced.
+ */
 export const SCORE_WEIGHTS = {
   task: 0.4,
   attendance: 0.2,
-  leave: 0.2,
-  manager: 0.2,
+  leave: 0,
+  manager: 0.4,
 } as const;
 
 function clamp(min: number, max: number, value: number) {
@@ -272,11 +277,6 @@ export function buildInsights(breakdown: any) {
     weaknesses.push(`${breakdown.attendance.lateDays} late attendance marks`);
     recommendations.push('Improve check-in punctuality during the next cycle');
   }
-  if (breakdown.leave?.rejectedCount > 0) {
-    weaknesses.push(`${breakdown.leave.rejectedCount} rejected leave request(s)`);
-    recommendations.push('Submit leave requests earlier with complete details');
-  }
-
   if (strengths.length === 0) strengths.push('Consistent participation across tracked activities');
   if (weaknesses.length === 0) weaknesses.push('No major performance risks detected this cycle');
   if (recommendations.length === 0) recommendations.push('Maintain current delivery and attendance standards');
@@ -287,24 +287,31 @@ export function buildInsights(breakdown: any) {
 export function computeFinalScore(
   taskScore: number,
   attendanceScore: number,
-  leaveScore: number,
+  _leaveScore: number,
   managerScore: number,
-  includeManager: boolean
+  includeManager: boolean,
+  taskApplicable = true
 ) {
-  if (!includeManager || managerScore <= 0) {
-    return Math.round(taskScore * 0.5 + attendanceScore * 0.25 + leaveScore * 0.25);
-  }
-  return Math.round(
-    taskScore * SCORE_WEIGHTS.task +
-      attendanceScore * SCORE_WEIGHTS.attendance +
-      leaveScore * SCORE_WEIGHTS.leave +
-      managerScore * SCORE_WEIGHTS.manager
-  );
+  const parts = [
+    { weight: SCORE_WEIGHTS.task, score: taskScore, on: taskApplicable },
+    { weight: SCORE_WEIGHTS.attendance, score: attendanceScore, on: true },
+    { weight: SCORE_WEIGHTS.manager, score: managerScore, on: includeManager && managerScore > 0 },
+  ].filter((p) => p.on && p.weight > 0);
+  const totalWeight = parts.reduce((sum, p) => sum + p.weight, 0);
+  if (totalWeight === 0) return 0;
+  return Math.round(parts.reduce((sum, p) => sum + p.weight * p.score, 0) / totalWeight);
 }
 
 export class PerformanceCalculator {
-  static async compute(employeeMongoId: string, cycle: string, cycleType: CycleType, managerScore = 0) {
-    const { start, end } = getCycleDateRange(cycle, cycleType as CycleType);
+  static async compute(
+    employeeMongoId: string,
+    cycle: string,
+    cycleType: CycleType,
+    managerScore = 0,
+    /** Explicit review window (used by managed review cycles) */
+    window?: { start: Date; end: Date }
+  ) {
+    const { start, end } = window || getCycleDateRange(cycle, cycleType as CycleType);
     const now = new Date();
 
     const allTasks = await prisma.task.findMany({
@@ -339,7 +346,10 @@ export class PerformanceCalculator {
     const attendanceMetrics = computeAttendanceMetrics(attendanceRecords, start, end, rules?.workWeek);
     const leaveMetrics = computeLeaveMetrics(leaves);
 
+    const taskApplicable = taskMetrics.breakdown.assigned > 0;
+
     const breakdown = {
+      taskApplicable,
       task: taskMetrics.breakdown,
       attendance: attendanceMetrics.breakdown,
       leave: leaveMetrics.breakdown,
@@ -350,7 +360,8 @@ export class PerformanceCalculator {
         attendanceMetrics.attendanceScore,
         leaveMetrics.leaveScore,
         0,
-        false
+        false,
+        taskApplicable
       ),
     };
 
@@ -360,7 +371,8 @@ export class PerformanceCalculator {
       attendanceMetrics.attendanceScore,
       leaveMetrics.leaveScore,
       managerScore,
-      includeManager
+      includeManager,
+      taskApplicable
     );
 
     const insights = buildInsights(breakdown);

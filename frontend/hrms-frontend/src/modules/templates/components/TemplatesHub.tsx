@@ -24,7 +24,9 @@ import {
   ListChecks,
   Tag,
   ArrowRight,
+  FileSignature,
 } from 'lucide-react'
+import Link from 'next/link'
 
 type TemplateType =
   | 'ALL'
@@ -33,6 +35,7 @@ type TemplateType =
   | 'HOLIDAY_CALENDAR'
   | 'SHIFT'
   | 'CHECKLIST'
+  | 'LETTER'
 
 interface HrTemplate {
   id: string
@@ -89,6 +92,12 @@ const TYPE_CONFIG: Record<
     icon: ListChecks,
     colorClass: 'text-teal-700',
     badgeClass: 'bg-teal-50 text-teal-800 border-teal-200',
+  },
+  LETTER: {
+    label: 'HR Letter',
+    icon: FileSignature,
+    colorClass: 'text-violet-700',
+    badgeClass: 'bg-violet-50 text-violet-800 border-violet-200',
   },
 }
 
@@ -494,19 +503,29 @@ export function TemplatesHub() {
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <Button
-                      variant="default"
-                      size="sm"
-                      onClick={() => {
-                        setApplyingTemplate(tpl)
-                        setApplyAllEmployees(true)
-                        setSelectedEmployeeIds([])
-                      }}
-                      className="h-7 text-[11px] px-2.5 gap-1 bg-teal-600 hover:bg-teal-700 text-white"
-                    >
-                      <Send className="size-3" />
-                      Apply
-                    </Button>
+                    {tpl.type === 'LETTER' ? (
+                      <Link
+                        href="/letters"
+                        className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-semibold text-white hover:bg-violet-700"
+                      >
+                        <FileSignature className="size-3" />
+                        Open in HR Letters
+                      </Link>
+                    ) : (
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => {
+                          setApplyingTemplate(tpl)
+                          setApplyAllEmployees(true)
+                          setSelectedEmployeeIds([])
+                        }}
+                        className="h-7 text-[11px] px-2.5 gap-1 bg-teal-600 hover:bg-teal-700 text-white"
+                      >
+                        <Send className="size-3" />
+                        Apply
+                      </Button>
+                    )}
 
                     {!tpl.isDefault && (
                       <button

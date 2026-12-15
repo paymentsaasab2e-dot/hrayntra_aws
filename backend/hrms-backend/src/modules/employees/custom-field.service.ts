@@ -256,6 +256,62 @@ export class CustomFieldService {
   }
 
   /**
+   * Validate submitted values against the tenant's active field definitions:
+   * known keys only (others ignored), required fields not blank, and type / option / date checks.
+   */
+  private static validateCustomFieldValues(
+    definitions: { key: string; label: string; type: string; options: string[]; required: boolean }[],
+    values: Record<string, any>
+  ): Record<string, any> {
+    const byKey = new Map(definitions.map((d) => [d.key, d]));
+    const cleaned: Record<string, any> = {};
+
+    for (const [key, raw] of Object.entries(values)) {
+      const def = byKey.get(key);
+      if (!def) continue; // stale / inactive field — ignore rather than fail the whole save
+
+      const isBlank = raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '');
+      if (isBlank) {
+        if (def.required && def.type !== 'BOOLEAN') throw new Error(`"${def.label}" is required`);
+        cleaned[key] = null;
+        continue;
+      }
+
+      switch (def.type) {
+        case 'NUMBER': {
+          const n = Number(raw);
+          if (!Number.isFinite(n)) throw new Error(`"${def.label}" must be a number`);
+          cleaned[key] = n;
+          break;
+        }
+        case 'DATE': {
+          const d = new Date(String(raw));
+          if (Number.isNaN(d.getTime())) throw new Error(`"${def.label}" must be a valid date`);
+          cleaned[key] = String(raw);
+          break;
+        }
+        case 'BOOLEAN': {
+          if (typeof raw === 'boolean') cleaned[key] = raw;
+          else if (raw === 'true' || raw === 'false') cleaned[key] = raw === 'true';
+          else throw new Error(`"${def.label}" must be yes or no`);
+          break;
+        }
+        case 'SELECT': {
+          const value = String(raw);
+          if (def.options?.length && !def.options.includes(value)) {
+            throw new Error(`"${def.label}" must be one of: ${def.options.join(', ')}`);
+          }
+          cleaned[key] = value;
+          break;
+        }
+        default:
+          cleaned[key] = String(raw);
+      }
+    }
+    return cleaned;
+  }
+
+  /**
    * Save / merge custom field values for a specific employee.
    */
   static async updateEmployeeCustomFields(
@@ -270,8 +326,14 @@ export class CustomFieldService {
       throw new Error('Employee not found or access unauthorized');
     }
 
+    const tenantId = requireTenantId(scope);
+    const definitions = await prisma.customFieldDefinition.findMany({
+      where: { tenantId, isActive: true },
+    });
+    const cleaned = this.validateCustomFieldValues(definitions, values || {});
+
     const currentCustomFields = (employee.customFields as Record<string, any>) || {};
-    const merged = { ...currentCustomFields, ...values };
+    const merged = { ...currentCustomFields, ...cleaned };
 
     const updated = await prisma.employee.update({
       where: { id: employee.id },

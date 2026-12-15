@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { defaultPermissionsForRole, normalizePermissions } from '../../shared/permissions';
 import { getTenantPackage, resolveTenantUserPermissions } from '../../shared/tenant-packages';
 import { sendWelcomeUserEmail } from '../../shared/email/resend.service';
+import { NotificationService } from '../notifications/notification.service';
 import {
   ensureOnboardingPipeline,
   provisionEmployeeForUser,
@@ -190,7 +191,10 @@ export class UserService {
     const serialized = serializeUser(created);
     const plainPassword = String(data.password || '');
 
-    const emailResult = plainPassword
+    const welcomeEnabled = await NotificationService.isEmailEnabledForTenant(created?.tenantId, 'WELCOME_EMAIL');
+    const emailResult = !welcomeEnabled
+      ? { sent: false, skipped: true, message: 'Welcome email disabled in notification settings' }
+      : plainPassword
       ? await sendWelcomeUserEmail({
           to: serialized.email,
           displayName: serialized.displayName,

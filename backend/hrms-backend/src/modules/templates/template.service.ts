@@ -2,6 +2,7 @@ import prisma from '../../shared/prisma';
 import { OrgScopeContext } from '../../shared/org/org-scope.service';
 import { requireTenantId, tenantWhereFromScope } from '../../shared/tenant/tenant-scope';
 import { HrTemplateType } from '@prisma/client';
+import { LetterService } from '../letters/letter.service';
 
 export class TemplateService {
   static async getAll(scope: OrgScopeContext, type?: HrTemplateType) {
@@ -31,6 +32,10 @@ export class TemplateService {
     config: any;
   }) {
     const tenantId = requireTenantId(scope);
+
+    if (data.type === 'LETTER') {
+      data.config = LetterService.validateConfig(data.config);
+    }
 
     // If marked default, unset default on other templates of same type
     if (data.isDefault) {
@@ -64,6 +69,10 @@ export class TemplateService {
     const tenantId = requireTenantId(scope);
     const existing = await prisma.hrTemplate.findFirst({ where: { id, tenantId } });
     if (!existing) throw new Error('Template not found');
+
+    if (existing.type === 'LETTER' && data.config !== undefined) {
+      data.config = LetterService.validateConfig(data.config);
+    }
 
     if (data.isDefault) {
       await prisma.hrTemplate.updateMany({
@@ -268,8 +277,18 @@ export class TemplateService {
    */
   static async seedStandardTemplates(scope: OrgScopeContext) {
     const tenantId = requireTenantId(scope);
-    const count = await prisma.hrTemplate.count({ where: { tenantId } });
-    if (count > 0) return { seeded: false, message: 'Templates already exist' };
+    // Letter templates are seeded independently (idempotent, only adds missing codes)
+    const letterSeed = await LetterService.seedDefaultTemplates(scope);
+    const count = await prisma.hrTemplate.count({ where: { tenantId, type: { not: 'LETTER' } } });
+    if (count > 0) {
+      return {
+        seeded: letterSeed.added > 0,
+        message:
+          letterSeed.added > 0
+            ? `Added ${letterSeed.added} letter template(s). Other templates already exist.`
+            : 'Templates already exist',
+      };
+    }
 
     const standards = [
       // 1. Salary Template: Software Engineer (CTC ₹8,00,000)
@@ -485,6 +504,6 @@ export class TemplateService {
       });
     }
 
-    return { seeded: true, count: standards.length };
+    return { seeded: true, count: standards.length + letterSeed.added };
   }
 }

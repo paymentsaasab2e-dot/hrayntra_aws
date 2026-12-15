@@ -1,481 +1,428 @@
 "use client"
 import * as React from 'react'
-import { PageHeroBanner, SectionCard, StatusBadge, Button, MetricStatCard, Input, Select } from '@hryantra/ui'
+import { Suspense } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { PageHeroBanner, SectionCard, MetricStatCard } from '@hryantra/ui'
+import { CheckCircle, ClipboardList, Hourglass, TrendingUp } from 'lucide-react'
 import { useStore } from '@/store/StoreProvider'
-import { Target, TrendingUp, CheckCircle, AlertTriangle, RefreshCw, BarChart3 } from 'lucide-react'
-import { useRouter } from 'next/navigation'
-import { PerformanceCycle, PerformanceReview } from '@/modules/performance/types'
-import { PerformanceBreakdownPanel } from '@/modules/performance/components/PerformanceBreakdownPanel'
 import { api } from '@/shared/api'
+import type { PerformanceReview, ReviewCycle } from '@/modules/performance/types'
+import { ReviewList } from '@/modules/performance/components/ReviewList'
+import { ReviewFormModal, type ReviewFormMode, type ReviewFormPayload } from '@/modules/performance/components/ReviewFormModal'
+import { ReviewDetailModal } from '@/modules/performance/components/ReviewDetailModal'
+import { CycleFormModal } from '@/modules/performance/components/CycleFormModal'
+import { CyclesPanel } from '@/modules/performance/components/CyclesPanel'
+import { GoalsPanel } from '@/modules/performance/components/GoalsPanel'
+import { GuidePanel } from '@/modules/performance/components/GuidePanel'
+import { WithInfo } from '@/modules/performance/components/InfoTip'
+import { PerformanceSetupPanel } from '@/modules/performance/components/PerformanceSetupPanel'
+import { PerformanceRelatedNav } from '@/modules/performance/components/PerformanceRelatedNav'
 
-function currentQuarterCycle() {
-  const now = new Date()
-  const quarter = Math.floor(now.getMonth() / 3) + 1
-  return `${now.getFullYear()}-Q${quarter}`
+/** Top-level areas — Reviews vs Goals first so they never compete as sibling tabs. */
+type Area = 'reviews' | 'goals' | 'cycles' | 'setup' | 'guide'
+type ReviewScope = 'mine' | 'team'
+
+function mapLegacyTab(raw: string | null): { area: Area; scope?: ReviewScope } | null {
+  if (!raw) return null
+  if (raw === 'my') return { area: 'reviews', scope: 'mine' }
+  if (raw === 'team') return { area: 'reviews', scope: 'team' }
+  if (raw === 'goals' || raw === 'cycles' || raw === 'setup' || raw === 'guide') return { area: raw }
+  if (raw === 'reviews') return { area: 'reviews' }
+  return null
 }
 
-export default function PerformanceDashboardPage() {
+export default function PerformancePage() {
+  return (
+    <Suspense fallback={null}>
+      <PerformanceContent />
+    </Suspense>
+  )
+}
+
+function PerformanceContent() {
   const {
     performanceReviews,
-    employees,
-    addPerformanceReview,
-    updatePerformanceReview,
+    currentUserRole,
+    activeEmployeeId,
+    refreshPerformanceReviews,
+    submitSelfReview,
+    submitManagerReview,
+    submitReviewerReview,
+    calibratePerformanceReview,
+    acknowledgePerformanceReview,
+    skipPerformanceStage,
     refreshPerformanceReview,
-    deletePerformanceReview,
   } = useStore()
-  const router = useRouter()
+  const params = useSearchParams()
+  const isHr = currentUserRole === 'HR' || currentUserRole === 'Superadmin'
 
-  const [selectedCycle, setSelectedCycle] = React.useState(currentQuarterCycle())
-  const [cycleType, setCycleType] = React.useState<PerformanceCycle>('quarterly')
-  const [analytics, setAnalytics] = React.useState<any>(null)
-  const [loadingAnalytics, setLoadingAnalytics] = React.useState(false)
-  const [isFormOpen, setIsFormOpen] = React.useState(false)
-  const [breakdownReview, setBreakdownReview] = React.useState<PerformanceReview | null>(null)
-  const [editingReview, setEditingReview] = React.useState<PerformanceReview | null>(null)
-  const [formState, setFormState] = React.useState({
-    employeeId: '',
-    cycle: currentQuarterCycle(),
-    cycleType: 'quarterly' as PerformanceCycle,
-    managerScore: 4,
-    comments: '',
-  })
+  const [cycles, setCycles] = React.useState<ReviewCycle[]>([])
+  const [area, setArea] = React.useState<Area | null>(null)
+  const [reviewScope, setReviewScope] = React.useState<ReviewScope | null>(null)
+  const [notice, setNotice] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [form, setForm] = React.useState<{ review: PerformanceReview; mode: ReviewFormMode } | null>(null)
+  const [detailId, setDetailId] = React.useState<string | null>(null)
+  const [cycleForm, setCycleForm] = React.useState<{ cycle: ReviewCycle | null } | null>(null)
+  const [loaded, setLoaded] = React.useState(false)
+  const openedFromLink = React.useRef(false)
 
-  const cycleReviews = performanceReviews.filter(
-    (r) => r.cycle === selectedCycle && r.cycleType === cycleType
-  )
-  const completedReviews = cycleReviews.filter((r) => r.status === 'Completed')
-  const pendingReviews = cycleReviews.filter((r) => r.status !== 'Completed')
+  const notify = React.useCallback((type: 'success' | 'error', message: string) => setNotice({ type, message }), [])
 
-  const avgScore =
-    cycleReviews.length > 0
-      ? Math.round(
-          cycleReviews.reduce(
-            (sum, r) =>
-              sum +
-              (r.metrics.breakdown?.provisionalScore || r.metrics.finalScore || 0),
-            0
-          ) / cycleReviews.length
-        )
-      : 0
-
-  const loadAnalytics = React.useCallback(async () => {
-    setLoadingAnalytics(true)
+  const loadCycles = React.useCallback(async () => {
     try {
-      const res = await api.performance.getAnalytics(selectedCycle, cycleType)
-      setAnalytics(res?.data || res)
+      const res = await api.performance.listCycles()
+      setCycles(Array.isArray(res?.data) ? res.data : [])
     } catch (err) {
       console.error(err)
-      setAnalytics(null)
-    } finally {
-      setLoadingAnalytics(false)
     }
-  }, [selectedCycle, cycleType])
+  }, [])
 
   React.useEffect(() => {
-    loadAnalytics()
-  }, [loadAnalytics])
-
-  const openCreateForm = () => {
-    setEditingReview(null)
-    setFormState({
-      employeeId: employees[0]?.id || '',
-      cycle: selectedCycle,
-      cycleType,
-      managerScore: 4,
-      comments: '',
-    })
-    setIsFormOpen(true)
-  }
-
-  const openEditForm = (review: PerformanceReview) => {
-    setEditingReview(review)
-    setFormState({
-      employeeId: review.employeeId,
-      cycle: review.cycle,
-      cycleType: review.cycleType,
-      managerScore:
-        review.managerAssessment?.rating ||
-        Math.max(1, Math.round((review.metrics.managerScore || 0) / 20)),
-      comments: review.managerAssessment?.feedback || '',
-    })
-    setIsFormOpen(true)
-  }
-
-  const submitForm = (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!formState.employeeId) return
-    if (editingReview) {
-      updatePerformanceReview(editingReview.id, {
-        managerScore: formState.managerScore,
-        comments: formState.comments,
-      })
-    } else {
-      addPerformanceReview({
-        employeeId: formState.employeeId,
-        cycle: formState.cycle,
-        cycleType: formState.cycleType,
-      })
+    let alive = true
+    Promise.all([loadCycles(), refreshPerformanceReviews()]).finally(() => alive && setLoaded(true))
+    return () => {
+      alive = false
     }
-    setIsFormOpen(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const reload = React.useCallback(async () => {
+    await Promise.all([loadCycles(), refreshPerformanceReviews()])
+  }, [loadCycles, refreshPerformanceReviews])
+
+  const [templatesCount, setTemplatesCount] = React.useState<number | null>(null)
+  const loadTemplatesCount = React.useCallback(async () => {
+    try {
+      const res = await api.performance.listTemplates()
+      setTemplatesCount(Array.isArray(res?.data) ? res.data.length : 0)
+    } catch {
+      setTemplatesCount(null)
+    }
+  }, [])
+
+  const myReviews = performanceReviews.filter((r) => r.employeeId === activeEmployeeId)
+  const teamReviews = performanceReviews.filter((r) => r.employeeId !== activeEmployeeId)
+  const showTeam = currentUserRole !== 'Employee' || teamReviews.length > 0
+
+  const waitingForMe = performanceReviews.filter((r) => r.viewerAction && r.viewerAction !== 'PUBLISH').length
+  const myWaiting = myReviews.filter((r) => r.viewerAction).length
+  const teamWaiting = teamReviews.filter((r) => r.viewerAction && r.viewerAction !== 'PUBLISH').length
+  const inProgress = performanceReviews.filter((r) => r.status !== 'Completed').length
+  const published = performanceReviews.filter((r) => r.status === 'Completed')
+  const avgScore = published.length
+    ? Math.round(published.reduce((s, r) => s + (r.metrics?.finalScore || 0), 0) / published.length)
+    : 0
+
+  const goalSettingNow = cycles.some((c) => c.goalsEnabled && c.status === 'GOAL_SETTING')
+
+  const defaultArea: Area = isHr
+    ? 'cycles'
+    : waitingForMe > 0 && showTeam && teamReviews.length
+      ? 'reviews'
+      : waitingForMe === 0 && goalSettingNow
+        ? 'goals'
+        : 'reviews'
+
+  const defaultScope: ReviewScope =
+    showTeam && (teamWaiting > 0 || (waitingForMe > 0 && teamReviews.length > 0 && myWaiting === 0)) ? 'team' : 'mine'
+
+  const fromUrl = mapLegacyTab(params.get('tab'))
+  const activeArea: Area = (() => {
+    const next = area ?? fromUrl?.area ?? defaultArea
+    if ((next === 'cycles' || next === 'setup') && !isHr) return 'reviews'
+    return next
+  })()
+  const activeScope: ReviewScope = (() => {
+    const next = reviewScope ?? fromUrl?.scope ?? defaultScope
+    if (next === 'team' && !showTeam) return 'mine'
+    return next
+  })()
+
+  const jump = React.useCallback((next: Area, scope?: ReviewScope) => {
+    setArea(next)
+    if (scope) setReviewScope(scope)
+    else if (next === 'reviews' && showTeam && teamWaiting > myWaiting) setReviewScope('team')
+  }, [showTeam, teamWaiting, myWaiting])
+
+  React.useEffect(() => {
+    if (isHr && activeArea === 'cycles') loadTemplatesCount()
+  }, [isHr, activeArea, loadTemplatesCount])
+
+  React.useEffect(() => {
+    const id = params.get('review')
+    if (!id || !loaded || openedFromLink.current) return
+    const review = performanceReviews.find((r) => r.id === id)
+    if (!review) return
+    openedFromLink.current = true
+    setArea('reviews')
+    setReviewScope(review.employeeId === activeEmployeeId ? 'mine' : 'team')
+    const map: Record<string, ReviewFormMode> = { SELF: 'SELF', MANAGER: 'MANAGER', REVIEWER: 'REVIEWER', ACKNOWLEDGE: 'ACKNOWLEDGE' }
+    if (review.viewerAction && map[review.viewerAction]) setForm({ review, mode: map[review.viewerAction] })
+    else setDetailId(id)
+  }, [params, loaded, performanceReviews, activeEmployeeId])
+
+  const detailReview = detailId ? performanceReviews.find((r) => r.id === detailId) || null : null
+
+  const handleSubmit = async (review: PerformanceReview, mode: ReviewFormMode, payload: ReviewFormPayload) => {
+    if (mode === 'SELF') await submitSelfReview(review.id, payload.rating!, payload.comments, payload.items)
+    else if (mode === 'MANAGER') {
+      await submitManagerReview(review.id, payload.rating!, payload.comments, {
+        items: payload.items,
+        recommendPromotion: payload.recommendPromotion,
+        promotionComment: payload.promotionComment,
+      })
+    } else if (mode === 'REVIEWER') await submitReviewerReview(review.id, payload.rating!, payload.comments)
+    else if (mode === 'CALIBRATE') await calibratePerformanceReview(review.id, payload.rating!, payload.comments)
+    else if (mode === 'ACKNOWLEDGE') await acknowledgePerformanceReview(review.id, payload.response!, payload.comments)
+    else await skipPerformanceStage(review.id, payload.comments)
+    notify(
+      'success',
+      mode === 'SKIP'
+        ? 'Step skipped.'
+        : mode === 'ACKNOWLEDGE'
+          ? 'Your response was sent.'
+          : mode === 'CALIBRATE'
+            ? 'Rating calibrated.'
+            : 'Review submitted.'
+    )
+  }
+
+  const saveCycle = async (data: any) => {
+    if (cycleForm?.cycle) await api.performance.updateCycle(cycleForm.cycle.id, data)
+    else await api.performance.createCycle(data)
+    notify('success', cycleForm?.cycle ? 'Cycle updated.' : 'Cycle created. Start it when you are ready.')
+    await loadCycles()
   }
 
   const dateEyebrow = React.useMemo(
     () =>
-      new Date().toLocaleDateString('en-US', {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-      }).toUpperCase(),
+      new Date()
+        .toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })
+        .toUpperCase(),
     []
   )
 
+  const primaryNav: { key: Area; label: string; hint: string; count?: number }[] = [
+    {
+      key: 'reviews',
+      label: 'Reviews',
+      hint: 'Automated score',
+      count: waitingForMe || undefined,
+    },
+    {
+      key: 'goals',
+      label: 'Goals',
+      hint: 'Assign KRAs',
+    },
+    ...(isHr
+      ? [
+          { key: 'cycles' as Area, label: 'Cycles', hint: 'Run appraisal' },
+          { key: 'setup' as Area, label: 'Setup', hint: 'Templates' },
+        ]
+      : []),
+    { key: 'guide', label: 'Help', hint: 'How it works' },
+  ]
+
+  const shownReviews = activeScope === 'team' ? teamReviews : myReviews
+
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6 px-6 py-6 pb-10">
-      <section className="flex flex-col gap-4">
-        <PageHeroBanner
-          compact
-          eyebrow={dateEyebrow}
-          title="Performance Management"
-          description="Auto-scored reviews from tasks, attendance, and leave behavior."
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" onClick={loadAnalytics} disabled={loadingAnalytics}>
-                <RefreshCw className={`size-4 ${loadingAnalytics ? 'animate-spin' : ''}`} />
-                Refresh Analytics
-              </Button>
-              <Button variant="default" onClick={openCreateForm}>
-                Start Review Cycle
-              </Button>
-            </div>
-          }
-        />
+    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-6 py-6 pb-10">
+      <PageHeroBanner
+        compact
+        eyebrow={dateEyebrow}
+        title="Performance"
+        description="Reviews = automated score. Goals = what managers assign. Linked to Feedback, 9-Box and Comp for one review track."
+      />
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <MetricStatCard
-            label="Avg Score"
-            value={avgScore}
-            subtitle="Out of 100"
-            tone="blue"
-            icon={TrendingUp}
-          />
-          <MetricStatCard
-            label="Completed"
-            value={completedReviews.length}
-            subtitle="Finalized reviews"
-            tone="mint"
-            icon={CheckCircle}
-          />
-          <MetricStatCard
-            label="Pending"
-            value={pendingReviews.length}
-            subtitle="Awaiting completion"
-            tone="amber"
-            icon={Target}
-          />
-          <MetricStatCard
-            label="On-time Rate"
-            value={analytics?.summary?.avgOnTimeRate != null ? `${analytics.summary.avgOnTimeRate}%` : '—'}
-            subtitle="Task delivery"
-            tone="indigo"
-            icon={BarChart3}
-          />
-          <MetricStatCard
-            label="At Risk"
-            value={analytics?.summary?.atRiskCount ?? 0}
-            subtitle="Needs attention"
-            tone="rose"
-            icon={AlertTriangle}
-          />
-        </div>
-      </section>
+      <PerformanceRelatedNav />
 
-      <SectionCard title="Review cycle">
-        <div className="flex flex-col gap-4 md:flex-row md:items-end">
-          <div className="flex-1 max-w-xs">
-            <label className="text-xs font-semibold text-ds-neutral-500 uppercase tracking-wide mb-1 block">
-              Review cycle
-            </label>
-            <Input
-              value={selectedCycle}
-              onChange={(e) => setSelectedCycle(e.target.value)}
-              placeholder="e.g. 2026-Q2"
-            />
-          </div>
-          <div className="w-full md:w-44">
-            <label className="text-xs font-semibold text-ds-neutral-500 uppercase tracking-wide mb-1 block">
-              Cycle type
-            </label>
-            <Select value={cycleType} onChange={(e) => setCycleType(e.target.value as PerformanceCycle)}>
-              {(['monthly', 'quarterly', 'annual'] as PerformanceCycle[]).map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <p className="text-xs text-ds-neutral-500 md:pb-2">
-            {cycleReviews.length} review{cycleReviews.length === 1 ? '' : 's'} in this cycle
-          </p>
-        </div>
-      </SectionCard>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <WithInfo id="statWaiting">
+          <MetricStatCard label="Waiting for you" value={waitingForMe} subtitle="Needs your action" tone="amber" icon={ClipboardList} />
+        </WithInfo>
+        <WithInfo id="statInProgress">
+          <MetricStatCard label="In progress" value={inProgress} subtitle="Not published yet" tone="blue" icon={Hourglass} />
+        </WithInfo>
+        <WithInfo id="statPublished">
+          <MetricStatCard label="Published" value={published.length} subtitle="Final results" tone="mint" icon={CheckCircle} />
+        </WithInfo>
+        <WithInfo id="statAvg">
+          <MetricStatCard label="Avg score" value={avgScore || '—'} subtitle="Out of 100" tone="indigo" icon={TrendingUp} />
+        </WithInfo>
+      </div>
 
-      <SectionCard title="Team performance overview">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b border-ds-neutral-200 text-ds-label text-ds-neutral-500">
-                <th className="py-3 px-4 font-semibold uppercase">Employee</th>
-                <th className="py-3 px-4 font-semibold uppercase">Status</th>
-                <th className="py-3 px-4 font-semibold uppercase text-center">Task</th>
-                <th className="py-3 px-4 font-semibold uppercase text-center">Attendance</th>
-                <th className="py-3 px-4 font-semibold uppercase text-center">Leave</th>
-                <th className="py-3 px-4 font-semibold uppercase text-right">Score</th>
-                <th className="py-3 px-4 font-semibold uppercase text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cycleReviews.map((review) => {
-                const emp = employees.find((e) => e.id === review.employeeId)
-                if (!emp) return null
-                const displayScore =
-                  review.status === 'Completed'
-                    ? review.metrics.finalScore
-                    : review.metrics.breakdown?.provisionalScore || review.metrics.finalScore
-                return (
-                  <tr
-                    key={review.id}
-                    className="border-b border-ds-neutral-100 hover:bg-ds-neutral-50 transition-colors"
-                  >
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-3">
-                        <div className="size-8 rounded-full bg-ds-brand-navy text-white flex items-center justify-center font-bold text-xs">
-                          {emp.name
-                            .split(' ')
-                            .map((n) => n[0])
-                            .join('')}
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="text-ds-body-sm font-semibold text-ds-brand-navy">
-                            {emp.name}
-                          </span>
-                          <span className="text-ds-caption text-ds-neutral-500">{emp.id}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <StatusBadge
-                        status={review.status === 'Completed' ? 'Approved' : 'Pending'}
-                      />
-                      <div className="text-[10px] text-ds-neutral-500 mt-1">{review.status}</div>
-                    </td>
-                    <td className="py-3 px-4 text-center font-semibold">
-                      {review.metrics.taskScore}
-                    </td>
-                    <td className="py-3 px-4 text-center font-semibold">
-                      {review.metrics.attendanceScore}
-                    </td>
-                    <td className="py-3 px-4 text-center font-semibold">
-                      {review.metrics.leaveScore}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex flex-col items-end">
-                        <span className="text-ds-body font-bold text-ds-brand-green">
-                          {displayScore}
-                        </span>
-                        <span className="text-[10px] text-ds-neutral-500 font-medium">
-                          {review.metrics.category}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-2 flex-wrap">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setBreakdownReview(review)}
-                        >
-                          Breakdown
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => refreshPerformanceReview(review.id)}
-                        >
-                          Refresh
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => router.push(`/employees/${emp.id}?tab=performance`)}
-                        >
-                          Profile
-                        </Button>
-                        {review.status !== 'Completed' && (
-                          <Button variant="outline" size="sm" onClick={() => openEditForm(review)}>
-                            Manager Review
-                          </Button>
-                        )}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="text-red-600 border-red-200 hover:bg-red-50"
-                          onClick={() => deletePerformanceReview(review.id)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          {cycleReviews.length === 0 && (
-            <div className="py-8 text-center text-ds-body text-ds-neutral-500">
-              No reviews for {selectedCycle}. Start a review cycle to auto-compute scores.
-            </div>
-          )}
-        </div>
-      </SectionCard>
-
-      {isFormOpen && (
+      {notice && (
         <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm"
-          onClick={() => setIsFormOpen(false)}
+          className={`flex items-start justify-between gap-4 rounded-lg border px-4 py-3 text-ds-body-sm ${
+            notice.type === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700'
+          }`}
         >
-          <div
-            className="bg-white rounded-xl shadow-xl w-full max-w-xl mx-4 p-6"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy mb-4">
-              {editingReview ? 'Submit Manager Review' : 'Start Review Cycle'}
-            </h3>
-            <form onSubmit={submitForm} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {!editingReview && (
-                <>
-                  <select
-                    className="border border-ds-neutral-300 rounded-lg px-3 py-2 md:col-span-2"
-                    value={formState.employeeId}
-                    onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, employeeId: e.target.value }))
-                    }
-                  >
-                    {employees.map((employee) => (
-                      <option key={employee.id} value={employee.id}>
-                        {employee.name} ({employee.id})
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    required
-                    className="border border-ds-neutral-300 rounded-lg px-3 py-2"
-                    value={formState.cycle}
-                    onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, cycle: e.target.value }))
-                    }
-                    placeholder="Cycle (e.g. 2026-Q2)"
-                  />
-                  <select
-                    className="border border-ds-neutral-300 rounded-lg px-3 py-2"
-                    value={formState.cycleType}
-                    onChange={(e) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        cycleType: e.target.value as PerformanceCycle,
-                      }))
-                    }
-                  >
-                    {(['monthly', 'quarterly', 'annual'] as PerformanceCycle[]).map((type) => (
-                      <option key={type} value={type}>
-                        {type}
-                      </option>
-                    ))}
-                  </select>
-                </>
-              )}
-              {editingReview && (
-                <>
-                  <input
-                    type="number"
-                    min={1}
-                    max={5}
-                    className="border border-ds-neutral-300 rounded-lg px-3 py-2"
-                    value={formState.managerScore}
-                    onChange={(e) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        managerScore: Number(e.target.value),
-                      }))
-                    }
-                  />
-                  <textarea
-                    className="md:col-span-2 border border-ds-neutral-300 rounded-lg px-3 py-2"
-                    rows={3}
-                    value={formState.comments}
-                    onChange={(e) =>
-                      setFormState((prev) => ({ ...prev, comments: e.target.value }))
-                    }
-                    placeholder="Manager feedback"
-                  />
-                </>
-              )}
-              <div className="md:col-span-2 flex justify-end gap-3">
-                <Button type="button" variant="outline" onClick={() => setIsFormOpen(false)}>
-                  Cancel
-                </Button>
-                <Button type="submit" variant="default">
-                  {editingReview ? 'Submit Review' : 'Create & Auto-Score'}
-                </Button>
-              </div>
-            </form>
-          </div>
+          <span>{notice.message}</span>
+          <button type="button" className="font-semibold" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
         </div>
       )}
 
-      {breakdownReview && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm"
-          onClick={() => setBreakdownReview(null)}
-        >
-          <div
-            className="bg-white rounded-xl shadow-xl w-full max-w-4xl mx-4 p-6 max-h-[90vh] overflow-y-auto"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">
-                Score Breakdown — {breakdownReview.cycle}
-              </h3>
-              <Button variant="outline" size="sm" onClick={() => setBreakdownReview(null)}>
-                Close
-              </Button>
-            </div>
-            <PerformanceBreakdownPanel metrics={breakdownReview.metrics} />
-            {breakdownReview.insights && (
-              <div className="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-                <InsightList title="Strengths" items={breakdownReview.insights.strengths} />
-                <InsightList title="Weaknesses" items={breakdownReview.insights.weaknesses} />
-                <InsightList
-                  title="Recommendations"
-                  items={breakdownReview.insights.recommendations}
-                />
+      {/* Primary areas — Reviews vs Goals are the only day-to-day choices */}
+      <div className="flex flex-wrap gap-2">
+        {primaryNav.map((item) => {
+          const on = activeArea === item.key
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => jump(item.key)}
+              className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                on
+                  ? 'border-ds-brand-navy bg-ds-brand-navy text-white'
+                  : 'border-ds-neutral-200 bg-white text-ds-neutral-700 hover:border-ds-brand-navy/40'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-ds-body-sm font-bold">{item.label}</span>
+                {item.count ? (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      on ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                ) : null}
               </div>
+              <div className={`mt-0.5 text-ds-caption ${on ? 'text-white/80' : 'text-ds-neutral-500'}`}>{item.hint}</div>
+            </button>
+          )
+        })}
+      </div>
+
+      {activeArea === 'reviews' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-ds-neutral-200 bg-white p-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-ds-body font-bold text-ds-brand-navy">Automated reviews</h2>
+                <p className="mt-1 max-w-2xl text-ds-body-sm text-ds-neutral-600">
+                  Cycle score from segments HR included — typically Performance 50%, Behaviour 30%, Attendance 20%.
+                  Goals you assign live under <span className="font-semibold">Goals</span>, not here.
+                </p>
+              </div>
+              {showTeam && (
+                <div className="flex rounded-lg border border-ds-neutral-200 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setReviewScope('mine')}
+                    className={`rounded-md px-3 py-1.5 text-ds-body-sm font-semibold ${
+                      activeScope === 'mine' ? 'bg-ds-brand-navy text-white' : 'text-ds-neutral-600 hover:text-ds-brand-navy'
+                    }`}
+                  >
+                    Mine{myWaiting ? ` (${myWaiting})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewScope('team')}
+                    className={`rounded-md px-3 py-1.5 text-ds-body-sm font-semibold ${
+                      activeScope === 'team' ? 'bg-ds-brand-navy text-white' : 'text-ds-neutral-600 hover:text-ds-brand-navy'
+                    }`}
+                  >
+                    Team{teamWaiting ? ` (${teamWaiting})` : ''}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <SectionCard title={activeScope === 'team' ? 'Team reviews' : 'My reviews'}>
+            {loaded && shownReviews.length === 0 ? (
+              <div className="py-8 text-center text-ds-body text-ds-neutral-500">
+                {activeScope === 'team'
+                  ? 'No team reviews yet. They appear when HR starts a cycle.'
+                  : 'No reviews yet. They appear when HR starts a cycle.'}
+              </div>
+            ) : (
+              <ReviewList
+                reviews={shownReviews}
+                showEmployee={activeScope === 'team'}
+                isHr={isHr && activeScope === 'team'}
+                onAction={(review, mode) => setForm({ review, mode })}
+                onDetails={(review) => setDetailId(review.id)}
+              />
             )}
-          </div>
+          </SectionCard>
         </div>
       )}
-    </div>
-  )
-}
 
-function InsightList({ title, items }: { title: string; items: string[] }) {
-  return (
-    <div className="border border-ds-neutral-200 rounded-lg p-4">
-      <h4 className="text-ds-label font-semibold text-ds-brand-navy mb-2">{title}</h4>
-      <ul className="list-disc pl-5 text-ds-body-sm space-y-1">
-        {items.map((item, i) => (
-          <li key={i}>{item}</li>
-        ))}
-      </ul>
+      {activeArea === 'goals' && (
+        <div className="space-y-4">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
+            <h2 className="text-ds-body font-bold text-ds-brand-navy">Intentional goals</h2>
+            <p className="mt-1 max-w-2xl text-ds-body-sm text-ds-neutral-700">
+              Managers and PMs assign individual, team, project, sprint or quarter goals here. This is separate from the
+              automated review list. When Performance is included in a cycle, these goals are rated inside that review.
+            </p>
+          </div>
+          <GoalsPanel
+            cycles={cycles}
+            isHr={isHr}
+            showTeamByDefault={showTeam && currentUserRole !== 'Employee'}
+            onNotify={notify}
+            onChanged={loadCycles}
+          />
+        </div>
+      )}
+
+      {activeArea === 'setup' && isHr && <PerformanceSetupPanel onNotify={notify} />}
+
+      {activeArea === 'guide' && (
+        <GuidePanel
+          role={currentUserRole}
+          onJump={(t) => {
+            const mapped = mapLegacyTab(t)
+            if (mapped) jump(mapped.area, mapped.scope)
+          }}
+        />
+      )}
+
+      {activeArea === 'cycles' && isHr && (
+        <CyclesPanel
+          cycles={cycles}
+          reviews={performanceReviews}
+          onCreate={() => setCycleForm({ cycle: null })}
+          onEdit={(cycle) => setCycleForm({ cycle })}
+          onChanged={reload}
+          onNotify={notify}
+          onAction={(review, mode) => setForm({ review, mode })}
+          onDetails={(review) => setDetailId(review.id)}
+          templatesCount={templatesCount}
+          onJump={(t) => {
+            const mapped = mapLegacyTab(t)
+            if (mapped) jump(mapped.area, mapped.scope)
+          }}
+        />
+      )}
+
+      {form && (
+        <ReviewFormModal
+          review={form.review}
+          mode={form.mode}
+          onClose={() => setForm(null)}
+          onSubmit={(payload) => handleSubmit(form.review, form.mode, payload)}
+        />
+      )}
+
+      {detailReview && (
+        <ReviewDetailModal
+          review={detailReview}
+          canRefresh={currentUserRole !== 'Employee'}
+          onRefresh={() => refreshPerformanceReview(detailReview.id)}
+          onClose={() => setDetailId(null)}
+        />
+      )}
+
+      {cycleForm && (
+        <CycleFormModal cycle={cycleForm.cycle} onClose={() => setCycleForm(null)} onSave={saveCycle} />
+      )}
     </div>
   )
 }

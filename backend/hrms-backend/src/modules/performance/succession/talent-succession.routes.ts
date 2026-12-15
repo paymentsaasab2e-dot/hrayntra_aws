@@ -10,6 +10,7 @@ router.use(authMiddleware, orgScopeMiddleware);
 // Skills & Competencies
 router.get('/skills', TalentSuccessionController.listSkills);
 router.post('/skills/seed-standards', authorize(['ADMIN', 'HR']), TalentSuccessionController.seedSkills);
+router.post('/demo/seed', authorize(['ADMIN', 'HR']), TalentSuccessionController.seedDemo);
 router.get('/employees/:employeeId/skills', TalentSuccessionController.getEmployeeSkillMatrix);
 router.post('/employees/:employeeId/skills', authorize(['ADMIN', 'HR', 'MANAGER']), TalentSuccessionController.recordSkillProficiency);
 

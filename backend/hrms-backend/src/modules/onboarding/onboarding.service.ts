@@ -4,6 +4,7 @@ import { CompensationService } from '../compensation/compensation.service';
 import { PolicyService } from '../policies/policy.service';
 import { nextEmployeeCode } from '../../shared/provisioning/memberProvisioning';
 import { sendWelcomeUserEmail } from '../../shared/email/resend.service';
+import { NotificationService } from '../notifications/notification.service';
 import { defaultPermissionsForRole, normalizePermissions } from '../../shared/permissions';
 import { getTenantPackage, resolveTenantUserPermissions } from '../../shared/tenant-packages';
 
@@ -344,7 +345,8 @@ export class OnboardingService {
         });
 
         // Dispatch Welcome Email
-        if (options.sendWelcomeEmail !== false) {
+        const welcomeEnabled = await NotificationService.isEmailEnabledForTenant(tenantId, 'WELCOME_EMAIL');
+        if (options.sendWelcomeEmail !== false && welcomeEnabled) {
           try {
             const emailRes = await sendWelcomeUserEmail({
               to: employee.email,
@@ -385,6 +387,17 @@ export class OnboardingService {
       },
       include: { compensation: { include: { complianceProfile: true } } },
     });
+
+    if (employee) {
+      void NotificationService.notifyTenantHr({
+        tenantId: tenantId || null,
+        event: 'ONBOARDING_COMPLETED',
+        title: 'New employee onboarded',
+        description: `${employee.firstName} ${employee.lastName} (${employee.employeeId}) is now an employee in ${employee.department}.`,
+        relatedPath: `/employees/${employee.employeeId}`,
+        relatedId: employee.id,
+      });
+    }
 
     return {
       hire: updatedHire,

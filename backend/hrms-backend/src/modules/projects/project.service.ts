@@ -51,6 +51,7 @@ export class ProjectService {
   static async create(scope: OrgScopeContext, data: any) {
     const tenantId = requireTenantId(scope);
     const projectHeadId = await this.resolveEmployeeId(scope, data.projectHeadId);
+    const billing = this.cleanBilling(data);
     return prisma.project.create({
       data: {
         name: String(data.name).trim(),
@@ -58,8 +59,27 @@ export class ProjectService {
         projectHeadId,
         status: data.status || 'ACTIVE',
         tenantId,
+        ...billing,
       },
     });
+  }
+
+  private static cleanBilling(data: any) {
+    const out: any = {};
+    if (data.clientName !== undefined) out.clientName = String(data.clientName || '').trim() || null;
+    if (data.billingType !== undefined) {
+      const t = String(data.billingType || 'INTERNAL').toUpperCase();
+      out.billingType = ['TIME_AND_MATERIAL', 'FIXED', 'INTERNAL'].includes(t) ? t : 'INTERNAL';
+    }
+    if (data.hourlyRate !== undefined) {
+      const n = Number(data.hourlyRate);
+      out.hourlyRate = data.hourlyRate === null || data.hourlyRate === '' ? null : isFinite(n) && n >= 0 ? n : null;
+    }
+    if (data.budgetHours !== undefined) {
+      const n = Number(data.budgetHours);
+      out.budgetHours = data.budgetHours === null || data.budgetHours === '' ? null : isFinite(n) && n >= 0 ? n : null;
+    }
+    return out;
   }
 
   static async update(scope: OrgScopeContext, id: string, data: any) {
@@ -80,6 +100,7 @@ export class ProjectService {
         ...(data.description !== undefined ? { description: data.description } : {}),
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(projectHeadId !== undefined ? { projectHeadId } : {}),
+        ...this.cleanBilling(data),
       },
     });
   }
@@ -90,6 +111,13 @@ export class ProjectService {
     });
     if (!existing) throw new Error('Project not found');
 
+    const openSheets = await prisma.timesheetEntry.count({
+      where: { projectId: id, status: { in: ['SUBMITTED', 'APPROVED'] }, ...tenantWhereFromScope(scope) },
+    });
+    if (openSheets > 0) {
+      throw new Error('Cannot delete a project that has submitted or approved timesheets. Archive it instead.');
+    }
+    await prisma.timesheetEntry.deleteMany({ where: { projectId: id, ...tenantWhereFromScope(scope) } });
     await prisma.task.updateMany({
       where: { projectId: id, ...tenantWhereFromScope(scope) },
       data: { projectId: null },

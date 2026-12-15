@@ -10,6 +10,7 @@ import {
   ModalWrapper,
 } from '@hryantra/ui'
 import { api } from '@/shared/api'
+import { useStore } from '@/store/StoreProvider'
 import {
   Briefcase,
   Users,
@@ -27,6 +28,8 @@ import {
 } from 'lucide-react'
 
 export default function WorkforcePlanningPage() {
+  const { currentUserRole } = useStore()
+  const isHr = currentUserRole === 'HR' || currentUserRole === 'Superadmin'
   const [loading, setLoading] = React.useState(true)
   const [budgetVsActual, setBudgetVsActual] = React.useState<any>(null)
   const [requisitions, setRequisitions] = React.useState<any[]>([])
@@ -336,17 +339,19 @@ export default function WorkforcePlanningPage() {
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          setEditingPlan(d)
-                          setEditHeadcount(d.approvedHeadcount)
-                          setPlanModalOpen(true)
-                        }}
-                      >
-                        Edit Cap
-                      </Button>
+                      {isHr && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setEditingPlan(d)
+                            setEditHeadcount(d.approvedHeadcount)
+                            setPlanModalOpen(true)
+                          }}
+                        >
+                          Edit Cap
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -396,7 +401,8 @@ export default function WorkforcePlanningPage() {
                   </tr>
                 ) : (
                   filteredReqs.map((r) => {
-                    const isExceeded = r.status === 'BUDGET_EXCEPTION_REQUIRED'
+                    const needsException = r.status === 'BUDGET_EXCEPTION_REQUIRED'
+                    const exceptionApproved = r.status === 'APPROVED' && r.budgetExceeded
                     return (
                       <tr key={r.id} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-3 font-mono font-bold text-indigo-600">
@@ -412,17 +418,21 @@ export default function WorkforcePlanningPage() {
                           ₹{(r.budgetedMinCtc / 100000).toFixed(1)}L - ₹{(r.budgetedMaxCtc / 100000).toFixed(1)}L
                         </td>
                         <td className="py-2.5 px-3">
-                          {isExceeded ? (
+                          {needsException ? (
                             <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
                               <ShieldAlert className="size-3" />
-                              <span>Budget Exceeded (Exception Req)</span>
+                              <span>Budget Exceeded (Exception Needed)</span>
+                            </span>
+                          ) : exceptionApproved ? (
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                              Exception approved (over cap)
                             </span>
                           ) : (
-                            <StatusBadge status="Active" withDot />
+                            <StatusBadge status={r.status || 'Approved'} withDot />
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right">
-                          {isExceeded && (
+                          {needsException && isHr && (
                             <Button
                               variant="outline"
                               size="sm"

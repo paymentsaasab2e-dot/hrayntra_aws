@@ -1,6 +1,7 @@
 import prisma from '../../shared/prisma';
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId, tenantWhereFromScope } from '../../shared/tenant/tenant-scope';
+import { NotificationService } from '../notifications/notification.service';
 
 const TASK_INCLUDE = {
   employee: true,
@@ -102,7 +103,7 @@ export class TaskService {
 
     const taskData = this.buildTaskData(data, { isSelfTask: Boolean(data.isSelfTask), assignedBy });
 
-    return prisma.task.create({
+    const task = await prisma.task.create({
       data: {
         ...taskData,
         assignedTo: primaryAssignee,
@@ -113,6 +114,23 @@ export class TaskService {
       } as any,
       include: TASK_INCLUDE,
     });
+
+    const notifyIds = (assigneeIds.length > 0 ? assigneeIds : [primaryAssignee]).filter(
+      (id) => id && id !== assignedBy
+    );
+    if (notifyIds.length > 0) {
+      void NotificationService.notify({
+        tenantId,
+        event: 'TASK_ASSIGNED',
+        employeeIds: notifyIds,
+        title: 'New task assigned',
+        description: `"${task.title}" has been assigned to you${task.dueDate ? ` (due ${new Date(task.dueDate).toISOString().slice(0, 10)})` : ''}.`,
+        relatedPath: '/tasks',
+        relatedId: task.id,
+      });
+    }
+
+    return task;
   }
 
   static async createSelf(

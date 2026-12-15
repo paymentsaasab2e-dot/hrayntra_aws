@@ -6,12 +6,18 @@ export type TaskScheduleType = "none" | "specific_date" | "day_of_week"
 
 export type Weekday = "MON" | "TUE" | "WED" | "THU" | "FRI" | "SAT" | "SUN"
 
+export type ProjectBillingType = 'TIME_AND_MATERIAL' | 'FIXED' | 'INTERNAL'
+
 export type Project = {
   id: string
   name: string
   description?: string
   projectHeadId?: string
   status: "ACTIVE" | "ARCHIVED"
+  clientName?: string
+  billingType?: ProjectBillingType
+  hourlyRate?: number | null
+  budgetHours?: number | null
   taskCount?: number
   createdAt?: string
 }

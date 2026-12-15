@@ -7,7 +7,7 @@ import {
   LayoutDashboard, Users, CheckSquare, Clock, CalendarDays, CalendarRange, Target, CheckCircle2,
   Boxes, FileText, BarChart3, Settings, Search, Sparkles, LogOut, Shield, MapPin, Building2, Globe2,
   ScrollText, DoorOpen, UserMinus, Menu, Navigation, CreditCard, Megaphone, Network,
-  ShieldCheck, GraduationCap, Coins, Award, Briefcase, Bell, UserCheck,
+  ShieldCheck, GraduationCap, Coins, Award, Briefcase, Bell, UserCheck, FileSignature, MessageSquareHeart, Clock3, Wallet,
 } from 'lucide-react'
 import { NotificationDropdown } from '@/modules/notifications/components/NotificationDropdown'
 import { WebClockInHeaderWidget } from '@/modules/attendance/components/WebClockInHeaderWidget'
@@ -64,14 +64,17 @@ const NAV_SECTIONS: NavSection[] = [
       { tab: 'timeOff', label: 'Holidays', href: '/time-off', icon: CalendarRange },
       { tab: 'fieldVisits', label: 'Field Tracking', href: '/field-visits', icon: Navigation },
       { tab: 'tasks', label: 'Tasks', href: '/tasks', icon: CheckSquare },
+      { label: 'Timesheets', href: '/timesheets', icon: Clock3 },
     ],
   },
   {
     title: 'Talent & Compensation',
     items: [
       { tab: 'performance', label: 'Performance', href: '/performance', icon: Target },
+      { label: 'Feedback & 1:1s', href: '/feedback', icon: MessageSquareHeart },
       { label: 'Talent & 9-Box', href: '/talent-succession', icon: Award, roles: ['HR', 'Superadmin', 'Manager'] },
       { label: 'Comp Planning', href: '/compensation-planning', icon: Coins, roles: ['HR', 'Superadmin', 'Manager'] },
+      { label: 'Payroll', href: '/payroll', icon: Wallet, roles: ['HR', 'Superadmin', 'Manager'] },
       { label: 'Workforce Planning', href: '/workforce-planning', icon: Briefcase, roles: ['HR', 'Superadmin', 'Manager'] },
       { label: 'Training (POSH)', href: '/training', icon: GraduationCap },
       { label: 'My Exit', href: '/my-exit', icon: DoorOpen },
@@ -84,6 +87,7 @@ const NAV_SECTIONS: NavSection[] = [
       { tab: 'approvals', label: 'Approvals', href: '/approvals', icon: CheckCircle2 },
       { tab: 'assets', label: 'Assets', href: '/assets', icon: Boxes },
       { tab: 'documents', label: 'Documents', href: '/documents', icon: FileText },
+      { label: 'HR Letters', href: '/letters', icon: FileSignature },
       { label: 'Compliance & Terms', href: '/compliance', icon: ShieldCheck, roles: ['HR', 'Superadmin', 'Manager'] },
       { label: 'Policy Center', href: '/policies', icon: ScrollText, roles: ['HR', 'Superadmin'] },
       { tab: 'reports', label: 'Reports', href: '/reports', icon: BarChart3 },
@@ -97,7 +101,8 @@ const NAV_SECTIONS: NavSection[] = [
 /** Extra routes that are role-gated in EXTRA_NAV — do not require a matching TabKey. */
 const EXTRA_ROUTE_PREFIXES = [
   '/org-chart', '/my-exit', '/policies', '/separations', '/roster',
-  '/compliance', '/training', '/compensation-planning', '/talent-succession', '/workforce-planning',
+  '/compliance', '/training', '/compensation-planning', '/payroll', '/talent-succession', '/workforce-planning',
+  '/feedback', '/timesheets', '/letters', '/notifications',
 ]
 
 const PATH_TAB: { prefix: string; tab: TabKey }[] = [
@@ -141,8 +146,10 @@ const PAGE_TITLES: Record<string, string> = {
   '/time-off': 'Holidays & Calendar',
   '/field-visits': 'Field Tracking & Geo Visits',
   '/compliance': 'Compliance & Governance',
+  '/letters': 'HR Letters & Certificates',
   '/training': 'Mandatory Training & Certs',
   '/compensation-planning': 'Compensation & Merit Cycles',
+  '/payroll': 'Payroll & Statutory',
   '/talent-succession': 'Talent Succession & 9-Box',
   '/workforce-planning': 'Workforce Planning & Headcount',
   '/employees': 'Employee Directory',
@@ -152,6 +159,8 @@ const PAGE_TITLES: Record<string, string> = {
   '/assets': 'Company Assets & Inventory',
   '/documents': 'Document Center & Templates',
   '/performance': 'Performance & OKRs',
+  '/feedback': 'Feedback, Kudos & 1:1s',
+  '/timesheets': 'Timesheets & Project Billing',
   '/policies': 'Company Policies & Handbooks',
   '/separations': 'Exit & Separation Management',
   '/users': 'User Management & Roles',

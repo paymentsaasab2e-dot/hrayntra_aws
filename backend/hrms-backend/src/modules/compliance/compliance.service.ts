@@ -1,5 +1,6 @@
 import prisma from '../../shared/prisma';
 import { logger } from '../../shared/logger';
+import { NotificationService } from '../notifications/notification.service';
 
 export interface CreateComplianceDocumentInput {
   type: 'TOS' | 'PRIVACY_POLICY' | 'DPA' | 'SLA';
@@ -394,6 +395,17 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
       newVersion: newDoc.version,
       publishedByUserId,
     });
+
+    if (newDoc.isMandatory) {
+      void NotificationService.notifyTenantAll({
+        tenantId,
+        event: 'COMPLIANCE_NEW_VERSION',
+        title: 'Please review & accept updated terms',
+        description: `"${newDoc.title}" (v${newDoc.version}) has been published and needs your acceptance.`,
+        relatedPath: '/compliance',
+        relatedId: newDoc.id,
+      });
+    }
 
     return newDoc;
   }

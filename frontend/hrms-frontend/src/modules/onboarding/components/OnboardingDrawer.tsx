@@ -1,5 +1,6 @@
 "use client"
 
+import { DepartmentField, DesignationField } from '@/modules/org/components/MasterDataFields'
 import * as React from 'react'
 import { Button, DrawerWrapper, Input, Select } from '@hryantra/ui'
 import {
@@ -524,9 +525,10 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Designation / Role *</label>
-                  <Input
+                  <DesignationField
                     value={form.role}
-                    onChange={(e) => patch('role', e.target.value)}
+                    department={form.department}
+                    onChange={(v) => patch('role', v)}
                     placeholder="Senior Software Engineer"
                     className="h-8.5 rounded-xl border-slate-200/90 bg-slate-50/50 text-xs font-medium text-slate-900 focus:bg-white"
                   />
@@ -534,9 +536,9 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Department *</label>
-                  <Input
+                  <DepartmentField
                     value={form.department}
-                    onChange={(e) => patch('department', e.target.value)}
+                    onChange={(v) => patch('department', v)}
                     placeholder="Engineering"
                     className="h-8.5 rounded-xl border-slate-200/90 bg-slate-50/50 text-xs font-medium text-slate-900 focus:bg-white"
                   />

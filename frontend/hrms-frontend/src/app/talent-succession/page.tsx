@@ -10,6 +10,7 @@ import {
   ModalWrapper,
 } from '@hryantra/ui'
 import { api } from '@/shared/api'
+import { PerformanceRelatedNav } from '@/modules/performance/components/PerformanceRelatedNav'
 import {
   Users,
   Award,
@@ -68,38 +69,68 @@ export default function TalentSuccessionPage() {
   const [addingCand, setAddingCand] = React.useState(false)
 
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
+  const [seedingDemo, setSeedingDemo] = React.useState(false)
+  const [year] = React.useState('2026')
+  const selectedEmpRef = React.useRef(selectedEmpId)
+  selectedEmpRef.current = selectedEmpId
 
   const loadData = React.useCallback(async () => {
     setLoading(true)
     try {
       const [nineRes, empRes, skillsRes, plansRes] = await Promise.all([
-        api.talentSuccession.getNineBoxMatrix('2026').catch(() => ({ data: null })),
-        api.employees.getAll().catch(() => ({ data: [] })),
-        api.talentSuccession.listSkills().catch(() => ({ data: [] })),
-        api.talentSuccession.listPlans().catch(() => ({ data: [] })),
+        api.talentSuccession.getNineBoxMatrix(year),
+        api.employees.getAll(),
+        api.talentSuccession.listSkills(),
+        api.talentSuccession.listPlans(),
       ])
 
       if (nineRes?.data) setNineBoxData(nineRes.data)
-      if (empRes?.data) {
-        setEmployees(empRes.data)
-        if (empRes.data.length > 0 && !selectedEmpId) {
-          setSelectedEmpId(empRes.data[0].id)
-          const sRes = await api.talentSuccession.getEmployeeSkillMatrix(empRes.data[0].id).catch(() => ({ data: [] }))
-          if (sRes?.data) setEmployeeSkills(sRes.data)
-        }
+      else setNineBoxData(null)
+
+      const emps = Array.isArray(empRes?.data) ? empRes.data : []
+      setEmployees(emps)
+      const pickId = selectedEmpRef.current && emps.some((e: any) => e.id === selectedEmpRef.current)
+        ? selectedEmpRef.current
+        : emps[0]?.id || ''
+      if (pickId) {
+        setSelectedEmpId(pickId)
+        const sRes = await api.talentSuccession.getEmployeeSkillMatrix(pickId).catch(() => ({ data: [] }))
+        setEmployeeSkills(Array.isArray(sRes?.data) ? sRes.data : [])
+      } else {
+        setEmployeeSkills([])
       }
-      if (skillsRes?.data) setSkills(skillsRes.data)
-      if (plansRes?.data) setPlans(plansRes.data)
+
+      setSkills(Array.isArray(skillsRes?.data) ? skillsRes.data : [])
+      setPlans(Array.isArray(plansRes?.data) ? plansRes.data : [])
     } catch (err: any) {
       console.error(err)
+      setMsg({ text: err?.message || 'Could not load talent data', type: 'error' })
     } finally {
       setLoading(false)
     }
-  }, [selectedEmpId])
+  }, [year])
 
   React.useEffect(() => {
     loadData()
   }, [loadData])
+
+  const handleSeedDemo = async () => {
+    setSeedingDemo(true)
+    setMsg(null)
+    try {
+      const res = await api.talentSuccession.seedDemo(year)
+      const d = res?.data
+      setMsg({
+        text: `Demo loaded: ${d?.assessments ?? 0} in 9-box · ${d?.skills ?? 0} skills · ${d?.plans ?? 0} succession plans (HiPo ${d?.hiPoCount ?? 0}, Risk ${d?.riskCount ?? 0})`,
+        type: 'success',
+      })
+      await loadData()
+    } catch (err: any) {
+      setMsg({ text: err?.message || 'Failed to load talent demo', type: 'error' })
+    } finally {
+      setSeedingDemo(false)
+    }
+  }
 
   const handleSelectEmployeeForSkills = async (empId: string) => {
     setSelectedEmpId(empId)
@@ -218,17 +249,21 @@ export default function TalentSuccessionPage() {
       <PageHeroBanner
         eyebrow="Talent Architecture & Leadership Bench"
         title="Succession Planning, Skill Matrix & 9-Box"
-        description="Comprehensive 9-Box talent categorization, competency framework with skill gap evaluations, and critical executive role succession benches."
+        description="9-Box placements update from published Performance ratings. Use alongside Feedback and Comp on the same review track."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={loadData} disabled={loading}>
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
+            <Button variant="outline" size="sm" onClick={handleSeedDemo} disabled={seedingDemo || loading}>
+              <Sparkles className="size-3.5" />
+              <span>{seedingDemo ? 'Loading demo…' : 'Load demo data'}</span>
+            </Button>
             {skills.length === 0 && (
               <Button variant="outline" size="sm" onClick={handleSeedSkills}>
-                <Sparkles className="size-3.5" />
-                <span>Seed Competencies</span>
+                <Layers className="size-3.5" />
+                <span>Seed competencies only</span>
               </Button>
             )}
             <Button
@@ -240,11 +275,13 @@ export default function TalentSuccessionPage() {
               }}
             >
               <Award className="size-3.5" />
-              <span>Assess Employee 9-Box</span>
+              <span>Assess employee</span>
             </Button>
           </div>
         }
       />
+
+      <PerformanceRelatedNav />
 
       {msg && (
         <div
@@ -300,17 +337,29 @@ export default function TalentSuccessionPage() {
       {/* TAB 1: 9-Box Grid */}
       {activeTab === 'ninebox' && (
         <SectionCard title="Performance vs Potential (9-Box Grid Review)">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <span>Y-Axis: Growth Potential (Low $\to$ High) · X-Axis: Performance Delivery (Low $\to$ High)</span>
+          <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>Year {year} · Y-Axis: Potential (Low → High) · X-Axis: Performance (Low → High)</span>
             <div className="flex items-center gap-3">
+              <span className="font-semibold text-slate-700">Assessed: {nineBoxData?.totalAssessed || 0}</span>
               <span className="font-semibold text-purple-700">HiPos: {nineBoxData?.hiPoCount || 0}</span>
               <span className="font-semibold text-rose-600">Risks: {nineBoxData?.riskCount || 0}</span>
             </div>
           </div>
 
+          {(nineBoxData?.totalAssessed || 0) === 0 && (
+            <div className="mx-5 mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
+              <p className="text-sm text-slate-600">No talent placements yet — the grid is empty.</p>
+              <p className="mt-1 text-xs text-slate-500">Load demo data to fill all 9 boxes, or assess employees one by one.</p>
+              <Button className="mt-3" variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
+                <Sparkles className="size-3.5" />
+                <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
+              </Button>
+            </div>
+          )}
+
           <div className="p-5">
-            <div className="grid grid-cols-3 gap-4">
-              {rows.map((row, rowIdx) =>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {rows.map((row) =>
                 row.map((cell) => {
                   const box = grid[cell.key] || { employees: [] }
                   const emps = box.employees || []
@@ -394,6 +443,17 @@ export default function TalentSuccessionPage() {
             </div>
           </div>
 
+          {skills.length === 0 || employeeSkills.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <p className="text-sm text-slate-600">No competency ratings yet.</p>
+              <p className="mt-1 text-xs text-slate-500">Load demo data to get skills + gap analysis across employees.</p>
+              <Button className="mt-3" variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
+                <Sparkles className="size-3.5" />
+                <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
+              </Button>
+            </div>
+          ) : null}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
@@ -472,6 +532,23 @@ export default function TalentSuccessionPage() {
               <span>Create Succession Plan</span>
             </Button>
           </div>
+
+          {plans.length === 0 && (
+            <div className="mx-4 mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
+              <p className="text-sm text-slate-600">No succession plans yet.</p>
+              <p className="mt-1 text-xs text-slate-500">Load demo data for VP Engineering, Head of Sales, and Head of People benches.</p>
+              <div className="mt-3 flex justify-center gap-2">
+                <Button variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
+                  <Sparkles className="size-3.5" />
+                  <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setPlanModalOpen(true)}>
+                  <Plus className="size-3.5" />
+                  <span>Create plan</span>
+                </Button>
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
             {plans.map((p) => {

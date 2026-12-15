@@ -61,4 +61,18 @@ export const DEFAULT_COMPLIANCE_PROFILES: DefaultProfileSeed[] = [
       { code: '401K_ER', name: '401(k) Employer Match', section: 'EMPLOYER_CONTRIBUTION', calcType: 'PERCENT_OF_GROSS', value: 3, order: 6 },
     ],
   },
+  {
+    name: 'Singapore — Standard Package',
+    country: 'Singapore',
+    currencyCode: 'SGD',
+    anchorType: 'ANNUAL_CTC',
+    isDefault: true,
+    components: [
+      { code: 'BASIC', name: 'Basic Salary', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 70, baseRef: 'ANCHOR', order: 1 },
+      { code: 'ALLOWANCE', name: 'Fixed Allowance', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 20, baseRef: 'ANCHOR', order: 2 },
+      { code: 'VARIABLE', name: 'Variable / AWS', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 10, baseRef: 'ANCHOR', order: 3 },
+      { code: 'CPF_EE', name: 'CPF Employee', section: 'DEDUCTION', calcType: 'PERCENT_OF_GROSS', value: 20, order: 4 },
+      { code: 'CPF_ER', name: 'CPF Employer', section: 'EMPLOYER_CONTRIBUTION', calcType: 'PERCENT_OF_GROSS', value: 17, order: 5 },
+    ],
+  },
 ];

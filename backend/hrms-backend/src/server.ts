@@ -30,6 +30,12 @@ import trainingRoutes from './modules/training/training.routes';
 import compensationPlanningRoutes from './modules/compensation/planning/compensation-planning.routes';
 import talentSuccessionRoutes from './modules/performance/succession/talent-succession.routes';
 import workforcePlanningRoutes from './modules/onboarding/workforce/workforce-planning.routes';
+import feedbackRoutes from './modules/feedback/feedback.routes';
+import timesheetRoutes from './modules/timesheets/timesheet.routes';
+import notificationRoutes from './modules/notifications/notification.routes';
+import letterRoutes from './modules/letters/letter.routes';
+import analyticsRoutes from './modules/analytics/analytics.routes';
+import payrollRoutes from './modules/payroll/payroll.routes';
 import { AttendanceService } from './modules/attendance/attendance.service';
 import prisma from './shared/prisma';
 import { logger } from './shared/logger';
@@ -103,6 +109,12 @@ app.use('/api/training', trainingRoutes);
 app.use('/api/compensation/planning', compensationPlanningRoutes);
 app.use('/api/performance/succession', talentSuccessionRoutes);
 app.use('/api/workforce', workforcePlanningRoutes);
+app.use('/api/feedback', feedbackRoutes);
+app.use('/api/timesheets', timesheetRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/letters', letterRoutes);
+app.use('/api/analytics', analyticsRoutes);
+app.use('/api/payroll', payrollRoutes);
 
 app.listen(PORT, () => {
   logger.info('server.started', {

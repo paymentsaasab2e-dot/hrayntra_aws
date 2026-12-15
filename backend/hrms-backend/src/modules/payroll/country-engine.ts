@@ -1,0 +1,239 @@
+/**
+ * Country-parameterized statutory calculations.
+ * Common payroll run still calls these — only engines/params change per pack.
+ */
+import {
+  CountryPack,
+  getCountryPack,
+  normalizeCountryCode,
+} from './country-packs';
+import {
+  estimateMonthlyTds,
+  professionalTaxForMonth,
+  lwfForMonth,
+  statutoryBonusMonthly,
+  pfEmployeeShare,
+  esicEmployeeShare,
+  computeGratuity,
+} from './statutory';
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+export interface CountryStatutoryInput {
+  countryCode?: string | null;
+  monthlyGross: number;
+  year: number;
+  month: number;
+  joiningDate?: Date | null;
+  taxRegime?: string | null;
+  annualRelief?: number;
+  tdsAlreadyDeductedYtd?: number;
+  ptState?: string | null;
+  /** Skip Indian statutory bonus accrual on off-cycle handled by caller */
+  includeStatutoryBonus?: boolean;
+}
+
+export interface CountryStatutoryResult {
+  countryCode: string;
+  currency: string;
+  packName: string;
+  basic: number;
+  incomeTax: number;
+  localLevy: number;
+  localLevyLabel: string | null;
+  lwf: number;
+  socialEmployee: number;
+  socialEmployer: number;
+  socialLabel: string;
+  statutoryBonus: number;
+  taxEngine: string;
+  socialEngine: string;
+  lines: Array<{ code: string; name: string; section: string; amount: number }>;
+}
+
+export function computeCountryStatutory(input: CountryStatutoryInput): CountryStatutoryResult {
+  const pack = getCountryPack(input.countryCode);
+  const basic = round2(input.monthlyGross * pack.params.basicPercentOfGross);
+  let incomeTax = 0;
+  let localLevy = 0;
+  let lwfAmt = 0;
+  let socialEmployee = 0;
+  let socialEmployer = 0;
+  let statutoryBonus = 0;
+  let socialLabel = 'Social contribution';
+  const lines: CountryStatutoryResult['lines'] = [];
+
+  switch (pack.params.taxEngine) {
+    case 'IN_TDS':
+      incomeTax = estimateMonthlyTds({
+        monthlyGross: input.monthlyGross,
+        annualRelief: input.annualRelief || 0,
+        regime: (input.taxRegime || 'NEW').toUpperCase() === 'OLD' ? 'OLD' : 'NEW',
+        year: input.year,
+        month: input.month,
+        joiningDate: input.joiningDate,
+        tdsAlreadyDeductedYtd: input.tdsAlreadyDeductedYtd || 0,
+      });
+      lines.push({
+        code: 'TDS',
+        name: `TDS (${input.taxRegime || 'NEW'} regime)`,
+        section: 'DEDUCTION',
+        amount: incomeTax,
+      });
+      break;
+    case 'US_WITHHOLDING': {
+      // Demo federal ~12% + state ~5% of gross, spread simply
+      const fed = round2(input.monthlyGross * 0.12);
+      const state = round2(input.monthlyGross * 0.05);
+      incomeTax = round2(fed + state);
+      localLevy = state;
+      lines.push({ code: 'FED_TAX', name: 'Federal withholding (est.)', section: 'DEDUCTION', amount: fed });
+      lines.push({ code: 'STATE_TAX', name: 'State withholding (est.)', section: 'DEDUCTION', amount: state });
+      break;
+    }
+    case 'SG_IRAS':
+      // Demo: light monthly IRAS withholding stub ~5% above threshold
+      incomeTax = input.monthlyGross > 3000 ? round2((input.monthlyGross - 3000) * 0.05) : 0;
+      lines.push({ code: 'IRAS', name: 'IRAS withholding (est.)', section: 'DEDUCTION', amount: incomeTax });
+      break;
+    case 'NONE':
+    default:
+      break;
+  }
+
+  if (pack.features.professionalTax === 'SUPPORTED') {
+    localLevy = professionalTaxForMonth(input.ptState || 'MH', input.monthlyGross, input.month);
+    lines.push({
+      code: 'PT',
+      name: pack.params.localLevyLabel || 'Professional Tax',
+      section: 'DEDUCTION',
+      amount: localLevy,
+    });
+  }
+
+  if (pack.features.lwf === 'SUPPORTED') {
+    lwfAmt = lwfForMonth(input.ptState || 'MH', input.month);
+    if (lwfAmt) {
+      lines.push({ code: 'LWF', name: 'Labour Welfare Fund', section: 'DEDUCTION', amount: lwfAmt });
+    }
+  }
+
+  switch (pack.params.socialEngine) {
+    case 'IN_PF_ESIC': {
+      const pf = pfEmployeeShare(basic);
+      const esi = esicEmployeeShare(input.monthlyGross);
+      socialEmployee = round2(pf + esi);
+      socialLabel = 'PF + ESIC (employee)';
+      if (pf) lines.push({ code: 'PF_EE', name: 'Employee PF', section: 'DEDUCTION', amount: pf });
+      if (esi) lines.push({ code: 'ESI_EE', name: 'Employee ESI', section: 'DEDUCTION', amount: esi });
+      break;
+    }
+    case 'AE_GPSSA': {
+      // Demo GPSSA on basic for eligible — applied lightly for all demo employees
+      socialEmployee = round2(basic * 0.05);
+      socialEmployer = round2(basic * 0.125);
+      socialLabel = 'GPSSA';
+      lines.push({ code: 'GPSSA_EE', name: 'GPSSA employee', section: 'DEDUCTION', amount: socialEmployee });
+      break;
+    }
+    case 'US_FICA': {
+      const ss = round2(input.monthlyGross * 0.062);
+      const med = round2(input.monthlyGross * 0.0145);
+      socialEmployee = round2(ss + med);
+      socialLabel = 'FICA (SS + Medicare)';
+      lines.push({ code: 'FICA_SS', name: 'Social Security', section: 'DEDUCTION', amount: ss });
+      lines.push({ code: 'FICA_MED', name: 'Medicare', section: 'DEDUCTION', amount: med });
+      break;
+    }
+    case 'SG_CPF': {
+      socialEmployee = round2(input.monthlyGross * 0.2);
+      socialEmployer = round2(input.monthlyGross * 0.17);
+      socialLabel = 'CPF employee';
+      lines.push({ code: 'CPF_EE', name: 'CPF employee', section: 'DEDUCTION', amount: socialEmployee });
+      break;
+    }
+    default:
+      break;
+  }
+
+  if (pack.features.statutoryBonus === 'SUPPORTED' && input.includeStatutoryBonus !== false) {
+    statutoryBonus = statutoryBonusMonthly(basic, 8.33);
+    lines.push({
+      code: 'BONUS',
+      name: 'Statutory bonus accrual (8.33%)',
+      section: 'EARNING',
+      amount: statutoryBonus,
+    });
+  }
+
+  return {
+    countryCode: pack.code,
+    currency: pack.currency,
+    packName: pack.name,
+    basic,
+    incomeTax,
+    localLevy,
+    localLevyLabel: pack.params.localLevyLabel || null,
+    lwf: lwfAmt,
+    socialEmployee,
+    socialEmployer,
+    socialLabel,
+    statutoryBonus,
+    taxEngine: pack.params.taxEngine,
+    socialEngine: pack.params.socialEngine,
+    lines,
+  };
+}
+
+/** Exit / F&F benefit amount — formula changes by pack; F&F workflow stays common */
+export function computeCountryExitBenefit(input: {
+  countryCode?: string | null;
+  lastBasicMonthly: number;
+  yearsOfService: number;
+}): { amount: number; label: string; eligible: boolean; note: string } {
+  const pack = getCountryPack(input.countryCode);
+  switch (pack.params.exitEngine) {
+    case 'IN_GRATUITY': {
+      const amount = computeGratuity(input.lastBasicMonthly, input.yearsOfService);
+      return {
+        amount,
+        label: 'Gratuity (Payment of Gratuity Act)',
+        eligible: input.yearsOfService >= 5,
+        note: '15/26 × last basic × years after 5 years',
+      };
+    }
+    case 'AE_EOS': {
+      // Simplified UAE EOS: 21 days/year first 5y, 30 days after — on basic
+      const y = input.yearsOfService;
+      let days = 0;
+      if (y >= 1) {
+        const first = Math.min(y, 5);
+        days += first * 21;
+        if (y > 5) days += (y - 5) * 30;
+      }
+      const amount = round2((input.lastBasicMonthly / 30) * days);
+      return {
+        amount,
+        label: 'End-of-service gratuity (EOS)',
+        eligible: y >= 1,
+        note: 'Demo: 21 days/yr (1–5) then 30 days/yr on basic',
+      };
+    }
+    default:
+      return {
+        amount: 0,
+        label: 'No statutory exit gratuity',
+        eligible: false,
+        note: `Country pack ${pack.code} — use leave encashment / accrued PTO only`,
+      };
+  }
+}
+
+export function packWorkingDays(countryCode?: string | null): number {
+  return getCountryPack(countryCode).params.workingDaysPerMonth;
+}
+
+export { getCountryPack, normalizeCountryCode, listCountryPacks } from './country-packs';
+export type { CountryPack };

@@ -1,4 +1,5 @@
 "use client"
+import { DepartmentField, DesignationField } from '@/modules/org/components/MasterDataFields'
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -603,11 +604,11 @@ export function UserManagementPage() {
         <>
           <div>
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1 block">Department</label>
-            <Input value={department} onChange={(e) => setDepartment(e.target.value)} />
+            <DepartmentField value={department} onChange={setDepartment} />
           </div>
           <div>
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1 block">Designation</label>
-            <Input value={designation} onChange={(e) => setDesignation(e.target.value)} />
+            <DesignationField value={designation} department={department} onChange={setDesignation} />
           </div>
           <div className="col-span-2">
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1 block">Employee ID</label>

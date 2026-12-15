@@ -1,6 +1,7 @@
 "use client"
 const formatDate = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 import { PageHeroBanner, SectionCard, StatusBadge, Button } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
 import { ApprovalItem, ApprovalType } from '@/modules/approvals/types'
@@ -229,9 +230,10 @@ function mapHierarchyToItems(rows: HierarchyApproval[]): ApprovalItem[] {
 export function ApprovalsDashboard() {
   const {
     employees, tasks, leaveRequests, remoteRequests, performanceReviews,
-    updateTask, updateLeaveStatus, updateRequestStatus, submitManagerReview,
+    updateTask, updateLeaveStatus, updateRequestStatus,
     currentUserRole, hasTab,
   } = useStore()
+  const router = useRouter()
 
   const [hierarchyItems, setHierarchyItems] = React.useState<ApprovalItem[]>([])
   const [hierarchyLeaveIds, setHierarchyLeaveIds] = React.useState<Set<string>>(new Set())
@@ -330,7 +332,8 @@ export function ApprovalsDashboard() {
     })
 
     performanceReviews.forEach((p) => {
-      if (p.status === 'Pending Manager Review') {
+      // Only reviews the logged-in user can actually act on right now
+      if (p.viewerAction === 'MANAGER' || p.viewerAction === 'REVIEWER') {
         items.push({
           id: `agg-p-${p.id}`,
           originalId: p.id,
@@ -341,7 +344,9 @@ export function ApprovalsDashboard() {
           priority: 'Medium',
           details: {
             title: `Performance Review - ${p.cycle}`,
-            description: `Self-assessment submitted: Rating ${p.selfAssessment?.rating}/5`,
+            description: p.selfAssessment
+              ? `Self-assessment submitted: Rating ${p.selfAssessment.rating}/5. Open the review to add your rating.`
+              : 'Open the review to add your rating.',
             meta: { comments: p.selfAssessment?.comments },
           },
         })
@@ -440,7 +445,10 @@ export function ApprovalsDashboard() {
       await api.employees.updateChangeRequestStatus(item.originalId, { status: 'APPROVED', reviewRemark: extra?.remark })
       notifyDataChanged('employees', { action: 'APPROVED' })
     }
-    if (item.type === 'Performance') submitManagerReview(item.originalId, 4, 'Auto-approved.')
+    if (item.type === 'Performance') {
+      // Performance reviews need a real rating and comments, so open the review itself.
+      router.push(`/performance?tab=team&review=${item.originalId}`)
+    }
     if (item.type === 'Task') updateTask(item.originalId, { approvalStatus: 'Approved' })
     setSelectedItem(null)
   }

@@ -10,6 +10,7 @@ import {
   ModalWrapper,
 } from '@hryantra/ui'
 import { api } from '@/shared/api'
+import { PerformanceRelatedNav } from '@/modules/performance/components/PerformanceRelatedNav'
 import {
   Coins,
   TrendingUp,
@@ -54,6 +55,7 @@ export default function CompensationPlanningPage() {
   // Notification message
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
   const [searchTerm, setSearchTerm] = React.useState('')
+  const [seedingDemo, setSeedingDemo] = React.useState(false)
 
   const loadData = React.useCallback(async () => {
     setLoading(true)
@@ -180,12 +182,36 @@ export default function CompensationPlanningPage() {
       <PageHeroBanner
         eyebrow="Total Rewards & Comp Planning"
         title="Compensation Planning & Increment Cycles"
-        description="Merit matrix recommendations aligned with compa-ratio benchmarks, departmental budget pools, and automated payroll updates."
+        description="Merit recommendations use published Performance ratings. Same review track as Feedback and 9-Box."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={loadData} disabled={loading}>
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={seedingDemo || loading}
+              onClick={async () => {
+                setSeedingDemo(true)
+                setMsg(null)
+                try {
+                  const res = await api.compensationPlanning.seedDemo()
+                  setMsg({
+                    text: `Demo cycle ready: ${res?.data?.cycleCode || 'INC'} · ${res?.data?.recommendations || 0} recommendations from published reviews`,
+                    type: 'success',
+                  })
+                  await loadData()
+                } catch (err: any) {
+                  setMsg({ text: err?.message || 'Could not load comp demo', type: 'error' })
+                } finally {
+                  setSeedingDemo(false)
+                }
+              }}
+            >
+              <Sparkles className="size-3.5" />
+              <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
             </Button>
             <Button variant="default" size="sm" onClick={() => setCreateModalOpen(true)}>
               <Plus className="size-3.5" />
@@ -194,6 +220,8 @@ export default function CompensationPlanningPage() {
           </div>
         }
       />
+
+      <PerformanceRelatedNav />
 
       {msg && (
         <div
@@ -212,6 +240,46 @@ export default function CompensationPlanningPage() {
         </div>
       )}
 
+      {!loading && cycles.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
+          <Coins className="mx-auto size-8 text-slate-400" />
+          <h3 className="mt-3 text-sm font-bold text-slate-900">No merit cycle yet</h3>
+          <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
+            Load a demo cycle with recommendations from published Performance reviews, or create a new increment cycle.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="default"
+              size="sm"
+              disabled={seedingDemo}
+              onClick={async () => {
+                setSeedingDemo(true)
+                setMsg(null)
+                try {
+                  const res = await api.compensationPlanning.seedDemo()
+                  setMsg({
+                    text: `Demo cycle ready: ${res?.data?.cycleCode || 'INC'} · ${res?.data?.recommendations || 0} recommendations`,
+                    type: 'success',
+                  })
+                  await loadData()
+                } catch (err: any) {
+                  setMsg({ text: err?.message || 'Could not load comp demo', type: 'error' })
+                } finally {
+                  setSeedingDemo(false)
+                }
+              }}
+            >
+              <Sparkles className="size-3.5" />
+              <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setCreateModalOpen(true)}>
+              <Plus className="size-3.5" />
+              <span>New Increment Cycle</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Cycle Header & Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-3">
@@ -220,12 +288,17 @@ export default function CompensationPlanningPage() {
             value={selectedCycleId}
             onChange={(e) => handleSelectCycle(e.target.value)}
             className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 focus:outline-none"
+            disabled={cycles.length === 0}
           >
-            {cycles.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.fiscalYear}) — {c.status}
-              </option>
-            ))}
+            {cycles.length === 0 ? (
+              <option value="">No cycles</option>
+            ) : (
+              cycles.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.fiscalYear}) — {c.status}
+                </option>
+              ))
+            )}
           </select>
           {dashboard?.cycle && (
             <StatusBadge status={dashboard.cycle.status === 'APPLIED' ? 'Active' : 'Pending'} withDot />

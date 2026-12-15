@@ -1,18 +1,38 @@
 import * as React from 'react'
 import { useParams } from 'next/navigation'
-import { useStore, CURRENT_USER_ID } from '@/store/StoreProvider'
-import { SectionCard, StatusBadge, Button } from '@hryantra/ui'
-import { Target, Clock, CalendarDays, TrendingUp, CheckCircle, AlertTriangle } from 'lucide-react'
+import { useStore } from '@/store/StoreProvider'
+import { SectionCard, Button } from '@hryantra/ui'
+import { Target, Clock, TrendingUp, CheckCircle, AlertTriangle } from 'lucide-react'
 import { PerformanceBreakdownPanel } from '@/modules/performance/components/PerformanceBreakdownPanel'
+import { StagePill } from '@/modules/performance/components/ReviewList'
+import { RatingBadge } from '@/modules/performance/components/RatingPicker'
+import { ReviewFormModal, type ReviewFormMode, type ReviewFormPayload } from '@/modules/performance/components/ReviewFormModal'
+
+const ACTION_MODE: Record<string, { mode: ReviewFormMode; label: string }> = {
+  SELF: { mode: 'SELF', label: 'Write self review' },
+  MANAGER: { mode: 'MANAGER', label: 'Add manager rating' },
+  REVIEWER: { mode: 'REVIEWER', label: 'Add reviewer rating' },
+  ACKNOWLEDGE: { mode: 'ACKNOWLEDGE', label: 'Respond to result' },
+}
 
 export function EmployeePerformanceTab() {
   const params = useParams()
   const employeeId = params.id as string
-  const { performanceReviews, submitSelfReview, submitManagerReview, refreshPerformanceReview } = useStore()
+  const {
+    performanceReviews,
+    currentUserRole,
+    submitSelfReview,
+    submitManagerReview,
+    submitReviewerReview,
+    acknowledgePerformanceReview,
+    refreshPerformanceReview,
+  } = useStore()
 
-  const reviews = performanceReviews.filter(pr => pr.employeeId === employeeId)
-  const isManagerView = employeeId !== CURRENT_USER_ID
-  
+  const [form, setForm] = React.useState<ReviewFormMode | null>(null)
+  const [error, setError] = React.useState('')
+
+  const reviews = performanceReviews.filter((pr) => pr.employeeId === employeeId)
+
   if (reviews.length === 0) {
     return (
       <SectionCard>
@@ -25,8 +45,34 @@ export function EmployeePerformanceTab() {
     )
   }
 
-  // Just showing the most recent cycle for simplicity
+  // Most recent review (the list is newest first)
   const currentReview = reviews[0]
+  const metrics = currentReview.metrics
+  const taskNA = metrics.breakdown?.taskApplicable === false
+  const action = currentReview.viewerAction ? ACTION_MODE[currentReview.viewerAction] : undefined
+  const canRefresh = currentUserRole !== 'Employee' && currentReview.status !== 'Completed'
+
+  const submit = async (payload: ReviewFormPayload) => {
+    if (form === 'SELF') await submitSelfReview(currentReview.id, payload.rating!, payload.comments, payload.items)
+    else if (form === 'MANAGER') {
+      await submitManagerReview(currentReview.id, payload.rating!, payload.comments, {
+        items: payload.items,
+        recommendPromotion: payload.recommendPromotion,
+        promotionComment: payload.promotionComment,
+      })
+    }
+    else if (form === 'REVIEWER') await submitReviewerReview(currentReview.id, payload.rating!, payload.comments)
+    else if (form === 'ACKNOWLEDGE') await acknowledgePerformanceReview(currentReview.id, payload.response!, payload.comments)
+  }
+
+  const refresh = async () => {
+    setError('')
+    try {
+      await refreshPerformanceReview(currentReview.id)
+    } catch (err: any) {
+      setError(err?.message || 'Could not refresh scores')
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -34,46 +80,61 @@ export function EmployeePerformanceTab() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
             <h3 className="text-ds-heading text-ds-brand-navy">Cycle: {currentReview.cycle}</h3>
-            <p className="text-ds-body text-ds-neutral-500">Performance Type: {currentReview.cycleType}</p>
+            <p className="text-ds-body text-ds-neutral-500 capitalize">Performance type: {currentReview.cycleType.replace('_', '-')}</p>
           </div>
           <div className="flex items-center gap-2">
-            <StatusBadge status={currentReview.status === 'Completed' ? 'Approved' : 'Pending'} />
-            <Button variant="outline" size="sm" onClick={() => refreshPerformanceReview(currentReview.id)}>
-              Refresh Scores
-            </Button>
+            <StagePill status={currentReview.status} />
+            {action && (
+              <Button size="sm" onClick={() => setForm(action.mode)}>
+                {action.label}
+              </Button>
+            )}
+            {canRefresh && (
+              <Button variant="outline" size="sm" onClick={refresh}>
+                Refresh Scores
+              </Button>
+            )}
           </div>
         </div>
+        {error && <p className="mb-4 text-ds-body-sm text-red-600">{error}</p>}
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        {currentReview.resultHidden && (
+          <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-3 text-ds-body-sm text-amber-800">
+            The final result is released after HR publishes this cycle.
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
           <div className="bg-ds-brand-navy-light/5 border border-ds-neutral-200 rounded-lg p-4 flex flex-col justify-between">
-            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><Target className="size-4" /> Tasks & Delivery (40%)</span>
-            <span className="text-3xl font-bold text-ds-brand-navy mt-2">{currentReview.metrics.taskScore}</span>
+            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><Target className="size-4" /> Tasks & Delivery</span>
+            <span className="text-3xl font-bold text-ds-brand-navy mt-2">{taskNA ? 'N/A' : metrics.taskScore}</span>
+            {taskNA && <span className="text-ds-caption text-ds-neutral-500">No tasks assigned this cycle</span>}
           </div>
           <div className="bg-ds-brand-navy-light/5 border border-ds-neutral-200 rounded-lg p-4 flex flex-col justify-between">
-            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><Clock className="size-4" /> Attendance (20%)</span>
-            <span className="text-3xl font-bold text-ds-brand-navy mt-2">{currentReview.metrics.attendanceScore}</span>
+            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><Clock className="size-4" /> Attendance</span>
+            <span className="text-3xl font-bold text-ds-brand-navy mt-2">{metrics.attendanceScore}</span>
           </div>
           <div className="bg-ds-brand-navy-light/5 border border-ds-neutral-200 rounded-lg p-4 flex flex-col justify-between">
-            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><CalendarDays className="size-4" /> Leave Behavior (20%)</span>
-            <span className="text-ds-3xl font-bold text-ds-brand-navy mt-2 text-3xl">{currentReview.metrics.leaveScore}</span>
-          </div>
-          <div className="bg-ds-brand-navy-light/5 border border-ds-neutral-200 rounded-lg p-4 flex flex-col justify-between">
-            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><TrendingUp className="size-4" /> Final Score</span>
+            <span className="text-ds-label text-ds-neutral-500 flex items-center gap-2"><TrendingUp className="size-4" /> {currentReview.status === 'Completed' ? 'Final Score' : 'System Score'}</span>
             <div className="flex flex-col mt-2">
-              <span className="text-3xl font-bold text-ds-brand-green">{currentReview.metrics.finalScore}</span>
-              <span className="text-ds-caption font-semibold text-ds-brand-green">{currentReview.metrics.category}</span>
+              <span className="text-3xl font-bold text-ds-brand-green">
+                {currentReview.status === 'Completed' ? metrics.finalScore : metrics.breakdown?.provisionalScore ?? metrics.finalScore}
+              </span>
+              <span className="text-ds-caption font-semibold text-ds-brand-green">
+                {currentReview.status === 'Completed' ? metrics.category : 'Before manager rating'}
+              </span>
             </div>
           </div>
         </div>
 
         <div className="mb-8">
           <h4 className="text-ds-heading-sm mb-3 text-ds-brand-navy">Detailed Breakdown</h4>
-          <PerformanceBreakdownPanel metrics={currentReview.metrics} />
+          <PerformanceBreakdownPanel metrics={metrics} />
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="border border-ds-neutral-200 rounded-lg p-5">
-            <h4 className="text-ds-heading-sm mb-4 border-b pb-2">AI Insights</h4>
+            <h4 className="text-ds-heading-sm mb-4 border-b pb-2">Insights</h4>
             <div className="space-y-4">
               <div>
                 <span className="text-ds-label-upper text-ds-success-dark flex items-center gap-2 mb-2"><CheckCircle className="size-4" /> Strengths</span>
@@ -92,45 +153,53 @@ export function EmployeePerformanceTab() {
 
           <div className="border border-ds-neutral-200 rounded-lg p-5 flex flex-col h-full">
             <h4 className="text-ds-heading-sm mb-4 border-b pb-2">Evaluations</h4>
-            
-            <div className="space-y-4 flex-1">
+
+            <div className="space-y-3 flex-1">
               {currentReview.selfAssessment ? (
-                <div className="bg-ds-neutral-50 p-3 rounded border border-ds-neutral-100">
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="text-ds-label font-semibold">Self Review</span>
-                    <span className="text-ds-caption bg-white px-2 py-0.5 rounded border">Rating: {currentReview.selfAssessment.rating}/5</span>
-                  </div>
-                  <p className="text-ds-body-sm text-ds-neutral-600">"{currentReview.selfAssessment.comments}"</p>
-                </div>
+                <Evaluation title="Self Review" rating={currentReview.selfAssessment.rating} text={currentReview.selfAssessment.comments} />
               ) : (
-                <div className="bg-amber-50 p-3 rounded border border-amber-100 flex flex-col gap-2">
-                  <span className="text-ds-label text-amber-800">Pending Self Review</span>
-                  {!isManagerView && (
-                    <Button size="sm" onClick={() => submitSelfReview(currentReview.id, 4, "I did my best this cycle.")}>Submit Review (Demo)</Button>
-                  )}
-                </div>
+                <Pending text="Self review pending" />
               )}
 
               {currentReview.managerAssessment ? (
-                <div className="bg-ds-neutral-50 p-3 rounded border border-ds-neutral-100">
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="text-ds-label font-semibold">Manager Review</span>
-                    <span className="text-ds-caption bg-white px-2 py-0.5 rounded border">Rating: {currentReview.managerAssessment.rating}/5</span>
-                  </div>
-                  <p className="text-ds-body-sm text-ds-neutral-600">"{currentReview.managerAssessment.feedback}"</p>
-                </div>
+                <Evaluation title="Manager Review" rating={currentReview.managerAssessment.rating} text={currentReview.managerAssessment.feedback} />
+              ) : currentReview.resultHidden ? (
+                <Pending text="Manager review is private until HR publishes" />
               ) : (
-                <div className="bg-amber-50 p-3 rounded border border-amber-100 flex flex-col gap-2">
-                  <span className="text-ds-label text-amber-800">Pending Manager Review</span>
-                  {isManagerView && currentReview.status === 'Pending Manager Review' && (
-                    <Button size="sm" variant="default" onClick={() => submitManagerReview(currentReview.id, 4, "Solid performance, keep it up.")}>Submit Manager Score (Demo)</Button>
-                  )}
-                </div>
+                <Pending text="Manager review pending" />
+              )}
+
+              {currentReview.reviewerAssessment && (
+                <Evaluation title="Reviewing Manager" rating={currentReview.reviewerAssessment.rating} text={currentReview.reviewerAssessment.comments} />
               )}
             </div>
           </div>
         </div>
       </SectionCard>
+
+      {form && (
+        <ReviewFormModal review={currentReview} mode={form} onClose={() => setForm(null)} onSubmit={submit} />
+      )}
+    </div>
+  )
+}
+
+function Evaluation({ title, rating, text }: { title: string; rating: number; text: string }) {
+  return (
+    <div className="bg-ds-neutral-50 p-3 rounded border border-ds-neutral-100">
+      <div className="flex justify-between items-center mb-1">
+        <span className="text-ds-label font-semibold">{title}</span>
+        <RatingBadge rating={rating} />
+      </div>
+      <p className="text-ds-body-sm text-ds-neutral-600">&ldquo;{text}&rdquo;</p>
+    </div>
+  )
+}
+
+function Pending({ text }: { text: string }) {
+  return (
+    <div className="bg-amber-50 p-3 rounded border border-amber-100">
+      <span className="text-ds-label text-amber-800">{text}</span>
     </div>
   )
 }

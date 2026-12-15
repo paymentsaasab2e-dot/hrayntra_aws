@@ -18,6 +18,7 @@ import {
   isDateWeekOff,
 } from '../policies/policy-rules';
 import { SeparationService } from '../separation/separation.service';
+import { NotificationService } from '../notifications/notification.service';
 
 export class LeaveService {
   static async resolveEmployeeId(employeeId: string): Promise<string> {
@@ -140,6 +141,7 @@ export class LeaveService {
         probationEndDate: true,
         firstName: true,
         lastName: true,
+        reportsToUserId: true,
         user: { select: { tenantId: true } },
       },
     });
@@ -148,12 +150,15 @@ export class LeaveService {
     if (!tenant) throw new Error('Tenant context required to apply leave');
 
     if (tenantId) {
+      const start = new Date(data.startDate);
+      const end = new Date(data.endDate);
+      const { assertPayrollPeriodUnlocked } = await import('../payroll/payroll-advanced.service');
+      await assertPayrollPeriodUnlocked(tenantId, start);
+      await assertPayrollPeriodUnlocked(tenantId, end);
+
       const rules = await PolicyService.getActiveRules(tenantId);
       const holidays = await prisma.holiday.findMany({ where: { tenantId, isActive: true } });
       const holidayDates = new Set(holidays.map(h => new Date(h.date).toISOString().slice(0, 10)));
-
-      const start = new Date(data.startDate);
-      const end = new Date(data.endDate);
 
       const { totalCalendarDays, effectiveWorkingDays, weekOffDays, holidayDays } = calculateEffectiveLeaveDays(
         start,
@@ -270,6 +275,18 @@ export class LeaveService {
         orgUnitId: employee?.orgUnitId,
         requesterUserId: employee?.userId || data.requesterUserId || null,
       });
+
+      const applicant = `${employee?.firstName || ''} ${employee?.lastName || ''}`.trim() || 'An employee';
+      void NotificationService.notifyTenantHr({
+        tenantId: tenant.id,
+        event: 'LEAVE_APPLIED',
+        title: 'New leave request',
+        description: `${applicant} applied for ${mappedLeaveType.toLowerCase()} leave (${new Date(leave.startDate).toISOString().slice(0, 10)} to ${new Date(leave.endDate).toISOString().slice(0, 10)}).`,
+        relatedPath: '/approvals',
+        relatedId: leave.id,
+        extraUserIds: employee?.reportsToUserId ? [employee.reportsToUserId] : [],
+        excludeUserIds: employee?.userId ? [employee.userId] : [],
+      });
     }
 
     return leave;
@@ -353,6 +370,19 @@ export class LeaveService {
         existingLeave.type,
         'REJECTED'
       ).catch((err) => console.error('Error syncing leave rejection to attendance:', err));
+    }
+
+    if ((status === 'APPROVED' || status === 'REJECTED') && existingLeave.employeeId) {
+      const approved = status === 'APPROVED';
+      void NotificationService.notify({
+        tenantId: tenantId !== 'default-tenant' ? tenantId : null,
+        event: 'LEAVE_DECISION',
+        employeeIds: [existingLeave.employeeId],
+        title: approved ? 'Leave approved' : 'Leave rejected',
+        description: `Your leave (${new Date(existingLeave.startDate).toISOString().slice(0, 10)} to ${new Date(existingLeave.endDate).toISOString().slice(0, 10)}) was ${approved ? 'approved' : 'rejected'}.${adminRemark ? ` Remark: ${adminRemark}` : ''}`,
+        relatedPath: '/leave',
+        relatedId: id,
+      });
     }
 
     return updated;

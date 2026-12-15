@@ -3,10 +3,15 @@ import { TenantHrRules } from '../policies/policy-rules';
 export function calculateNoticePeriodDays(
   rules: TenantHrRules,
   probationEndDate?: Date | null,
-  asOf: Date = new Date()
+  asOf: Date = new Date(),
+  /** Notice period of the employee's Master Data grade band (confirmed employees only) */
+  gradeNoticeDays?: number | null
 ): number {
   if (probationEndDate && new Date(probationEndDate) > asOf) {
     return rules.exit.probationNoticeDays;
+  }
+  if (gradeNoticeDays !== undefined && gradeNoticeDays !== null && gradeNoticeDays >= 0) {
+    return gradeNoticeDays;
   }
   return rules.exit.standardNoticeDays;
 }

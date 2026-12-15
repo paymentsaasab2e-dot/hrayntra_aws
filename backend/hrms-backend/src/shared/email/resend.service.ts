@@ -33,6 +33,69 @@ export function isOtpTemplateConfigured() {
   return Boolean(RESEND_API_KEY && RESEND_TEMPLATE_AUTH_OTP);
 }
 
+function escapeHtml(value: string) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export type GenericEmailPayload = {
+  to: string;
+  subject: string;
+  /** Full HTML. If omitted, `heading` + `message` are wrapped in the standard layout. */
+  html?: string;
+  text?: string;
+  heading?: string;
+  message?: string;
+  ctaLabel?: string;
+  ctaPath?: string;
+};
+
+function buildGenericHtml(payload: GenericEmailPayload) {
+  const base = HRMS_APP_URL.replace(/\/$/, '');
+  const cta =
+    payload.ctaLabel && payload.ctaPath
+      ? `<p><a href="${base}${payload.ctaPath}" style="display:inline-block;background:#7cb342;color:#0f3d4c;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:bold;">${escapeHtml(payload.ctaLabel)}</a></p>`
+      : '';
+  return `
+    <div style="font-family: Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #1e293b;">
+      <h2 style="color: #0f3d4c;">${escapeHtml(payload.heading || payload.subject)}</h2>
+      <p style="white-space: pre-line;">${escapeHtml(payload.message || '')}</p>
+      ${cta}
+      <p style="font-size: 12px; color: #64748b;">This is an automated message from HRMS Yantra.</p>
+    </div>
+  `;
+}
+
+/** Generic transactional email (notifications, letters). Never throws. */
+export async function sendGenericEmail(payload: GenericEmailPayload) {
+  const client = getClient();
+  if (!client) {
+    logger.warn('email.resend.skipped', { reason: 'RESEND_API_KEY not configured', context: 'generic', to: payload.to });
+    return { sent: false, skipped: true, message: 'Email service not configured (missing RESEND_API_KEY)' };
+  }
+  try {
+    const result = await client.emails.send({
+      from: RESEND_FROM_EMAIL,
+      to: [payload.to],
+      subject: payload.subject,
+      html: payload.html || buildGenericHtml(payload),
+      text: payload.text || [payload.heading || payload.subject, '', payload.message || ''].join('\n'),
+    });
+    if (result.error) {
+      logger.error('email.resend.failed', { to: payload.to, context: 'generic', error: result.error.message });
+      return { sent: false, skipped: false, message: result.error.message };
+    }
+    logger.info('email.resend.sent', { to: payload.to, context: 'generic', id: result.data?.id });
+    return { sent: true, skipped: false, message: 'Email sent', id: result.data?.id };
+  } catch (error: any) {
+    logger.error('email.resend.exception', { to: payload.to, context: 'generic', error: error?.message });
+    return { sent: false, skipped: false, message: error?.message || 'Failed to send email' };
+  }
+}
+
 export type WelcomeEmailPayload = {
   to: string;
   displayName: string;

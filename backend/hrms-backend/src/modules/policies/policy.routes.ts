@@ -45,10 +45,15 @@ router.use(authMiddleware);
 
 router.get('/active', PolicyController.getActive);
 router.patch('/active', authorize(['ADMIN', 'HR']), PolicyController.updateActive);
+router.get('/regions', authorize(['ADMIN', 'HR']), PolicyController.listRegions);
+router.get('/packs', authorize(['ADMIN', 'HR']), PolicyController.listPacks);
+router.get('/regulations', authorize(['ADMIN', 'HR']), PolicyController.listRegulations);
+router.post('/packs/apply', authorize(['ADMIN', 'HR']), PolicyController.applyPack);
+router.post('/intentional', authorize(['ADMIN', 'HR']), PolicyController.createIntentional);
 router.get('/', authorize(['ADMIN', 'HR']), PolicyController.list);
-router.get('/:id', authorize(['ADMIN', 'HR']), PolicyController.getById);
 router.post('/upload', authorize(['ADMIN', 'HR']), upload.single('file'), PolicyController.upload);
 router.post('/', authorize(['ADMIN', 'HR']), PolicyController.createManual);
+router.get('/:id', authorize(['ADMIN', 'HR']), PolicyController.getById);
 router.patch('/:id/rules', authorize(['ADMIN', 'HR']), PolicyController.updateRules);
 router.post('/:id/publish', authorize(['ADMIN', 'HR']), PolicyController.publish);
 router.post('/versions/:versionId/acknowledge', PolicyController.acknowledge);

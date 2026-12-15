@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from 'react'
+import Link from 'next/link'
 import {
   PageHeroBanner,
   Button,
@@ -19,6 +20,7 @@ import {
   Clock,
   AlertTriangle,
   CheckCircle2,
+  Clock3,
 } from 'lucide-react'
 import { TaskListTable } from '../components/TaskListTable'
 import { TaskBoard } from '../components/TaskBoard'
@@ -223,6 +225,13 @@ export function TaskListPage() {
               Manage Projects
             </Button>
           )}
+          <Link
+            href="/timesheets"
+            className="inline-flex items-center rounded-lg border border-ds-neutral-200 bg-white px-3 py-1.5 text-sm font-semibold text-ds-brand-navy hover:bg-ds-neutral-50"
+          >
+            <Clock3 className="size-4 mr-1.5" />
+            Timesheets
+          </Link>
           <SegmentedControl
             aria-label="View mode"
             size="sm"

@@ -1,5 +1,6 @@
 "use client"
 
+import { DepartmentField, DesignationField } from '@/modules/org/components/MasterDataFields'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Input, Select } from '@hryantra/ui'
@@ -394,31 +395,22 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Designation / Role *</label>
-                  <Input
-                    value={form.role}
-                    onChange={(e) => setForm({ ...form, role: e.target.value })}
+                  <DesignationField
+                    value={form.role || ''}
+                    department={form.department || ''}
+                    onChange={(v) => setForm({ ...form, role: v })}
                     placeholder="e.g. Senior Staff SDE"
                     className="h-8.5 rounded-xl text-xs"
-                    required
                   />
                 </div>
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Department</label>
-                  <Select
-                    value={form.department}
-                    onChange={(e) => setForm({ ...form, department: e.target.value })}
+                  <DepartmentField
+                    value={form.department || ''}
+                    onChange={(v) => setForm({ ...form, department: v })}
                     className="h-8.5 rounded-xl text-xs bg-white"
-                  >
-                    <option value="Engineering">Engineering</option>
-                    <option value="Product">Product</option>
-                    <option value="Design">Design</option>
-                    <option value="Sales">Sales</option>
-                    <option value="Marketing">Marketing</option>
-                    <option value="Finance">Finance</option>
-                    <option value="Human Resources">Human Resources</option>
-                    <option value="Operations">Operations</option>
-                  </Select>
+                  />
                 </div>
 
                 <div className="space-y-1">

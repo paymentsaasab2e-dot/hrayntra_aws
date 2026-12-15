@@ -89,4 +89,15 @@ export class CompensationPlanningController {
       res.status(500).json({ success: false, message: error.message });
     }
   }
+
+  static async seedDemo(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const data = await CompensationPlanningService.seedDemo(tenantId);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
 }

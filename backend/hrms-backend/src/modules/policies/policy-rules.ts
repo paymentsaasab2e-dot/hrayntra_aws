@@ -94,6 +94,21 @@ export type OvertimePolicyConfig = {
   compOffMinHoursForFullDay: number;
 };
 
+export type NotificationEventSetting = {
+  inApp?: boolean;
+  email?: boolean;
+};
+
+/** Tenant-level notification & email switches (master + per-event). */
+export type NotificationSettingsConfig = {
+  /** Master switch: in-app notifications */
+  inAppEnabled?: boolean;
+  /** Master switch: all outgoing emails (welcome, reminders, letters...) */
+  emailEnabled?: boolean;
+  /** Per-event overrides keyed by NotificationEventKey */
+  events?: Record<string, NotificationEventSetting>;
+};
+
 export type TenantHrRules = {
   leave: {
     annualCasualLeave: number;
@@ -162,6 +177,7 @@ export type TenantHrRules = {
   employeeWebPunchOverrides?: Record<string, boolean>;
   compOffCredits?: Record<string, number>;
   masterData?: MasterDataConfig;
+  notificationSettings?: NotificationSettingsConfig;
 };
 
 export const DEFAULT_MASTER_DATA: MasterDataConfig = {
@@ -279,6 +295,7 @@ export const DEFAULT_HR_RULES: TenantHrRules = {
   employeeWebPunchOverrides: {},
   compOffCredits: {},
   masterData: DEFAULT_MASTER_DATA,
+  notificationSettings: { inAppEnabled: true, emailEnabled: true, events: {} },
 };
 
 export function mergeRules(partial?: Partial<TenantHrRules> | null): TenantHrRules {
@@ -300,6 +317,14 @@ export function mergeRules(partial?: Partial<TenantHrRules> | null): TenantHrRul
     employeeWebPunchOverrides: (partial as any).employeeWebPunchOverrides || (DEFAULT_HR_RULES as any).employeeWebPunchOverrides || {},
     compOffCredits: (partial as any).compOffCredits || (DEFAULT_HR_RULES as any).compOffCredits || {},
     masterData: (partial as any).masterData || (DEFAULT_HR_RULES as any).masterData || DEFAULT_MASTER_DATA,
+    notificationSettings: {
+      ...(DEFAULT_HR_RULES.notificationSettings || {}),
+      ...((partial as any).notificationSettings || {}),
+      events: {
+        ...((DEFAULT_HR_RULES.notificationSettings || {}).events || {}),
+        ...(((partial as any).notificationSettings || {}).events || {}),
+      },
+    },
   };
 }
 

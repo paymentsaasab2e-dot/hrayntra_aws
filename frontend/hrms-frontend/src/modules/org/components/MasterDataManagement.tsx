@@ -22,6 +22,7 @@ import {
   Layers,
 } from 'lucide-react'
 import { api } from '@/shared/api'
+import { invalidateMasterData } from '@/shared/useMasterData'
 
 // =============================================================================
 // Types
@@ -64,6 +65,7 @@ export type GradeMaster = {
   noticePeriodDays?: number
   status: 'ACTIVE' | 'INACTIVE'
   createdAt: string
+  employeeCount?: number
 }
 
 export type CostCentreMaster = {
@@ -257,6 +259,7 @@ export function MasterDataManagement() {
       if (res?.data) {
         setData(res.data)
       }
+      invalidateMasterData()
       setModalOpen(false)
       setEditingItem(null)
     } catch (err) {
@@ -289,6 +292,7 @@ export function MasterDataManagement() {
       if (res?.data) {
         setData(res.data)
       }
+      invalidateMasterData()
       setDeleteTarget(null)
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Delete failed')
@@ -674,7 +678,7 @@ export function MasterDataManagement() {
                           {dept.costCenterId ? (
                             <span className="inline-flex items-center gap-1 font-mono text-[11px] bg-slate-100 px-2 py-0.5 rounded text-slate-700">
                               <Landmark className="size-3 text-emerald-600" />
-                              {dept.costCenterId}
+                              {data.costCentres.find((c) => c.id === dept.costCenterId)?.code || dept.costCenterId}
                             </span>
                           ) : (
                             <span className="text-slate-400">—</span>
@@ -854,6 +858,7 @@ export function MasterDataManagement() {
                     <th className="py-3 px-4">Annual CTC Salary Band (INR)</th>
                     <th className="py-3 px-4">Annual Leave Quota</th>
                     <th className="py-3 px-4">Notice Period</th>
+                    <th className="py-3 px-4">Staff Count</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
@@ -861,7 +866,7 @@ export function MasterDataManagement() {
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {filteredGrades.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-400">
+                      <td colSpan={8} className="py-12 text-center text-slate-400">
                         No grades found matching your criteria.
                       </td>
                     </tr>
@@ -888,6 +893,12 @@ export function MasterDataManagement() {
                         </td>
                         <td className="py-3.5 px-4 font-medium text-slate-700">
                           {grade.noticePeriodDays ? `${grade.noticePeriodDays} days` : '—'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 font-bold text-blue-700">
+                            <Users className="size-3" />
+                            {grade.employeeCount || 0}
+                          </span>
                         </td>
                         <td className="py-3.5 px-4">
                           <span
@@ -1141,7 +1152,7 @@ function MasterDataModal({
 
   // Watch for HOD change to populate employee name automatically
   const handleHeadEmployeeChange = (empId: string) => {
-    const selected = employeeOptions.find((e) => e.id === empId || e.employeeId === empId)
+    const selected = employeeOptions.find((e) => e.id === empId)
     setFormData({
       ...formData,
       headEmployeeId: empId,
@@ -1334,7 +1345,7 @@ function MasterDataModal({
                 >
                   <option value="">Select HOD from active staff...</option>
                   {employeeOptions.map((emp) => (
-                    <option key={emp.id} value={emp.employeeId || emp.id}>
+                    <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.employeeId || 'No ID'}) {emp.designation ? `— ${emp.designation}` : ''}
                     </option>
                   ))}
@@ -1352,7 +1363,7 @@ function MasterDataModal({
                 >
                   <option value="">None / Unlinked</option>
                   {costCentres.map((cc) => (
-                    <option key={cc.id} value={cc.code}>
+                    <option key={cc.id} value={cc.id}>
                       {cc.code} — {cc.name}
                     </option>
                   ))}

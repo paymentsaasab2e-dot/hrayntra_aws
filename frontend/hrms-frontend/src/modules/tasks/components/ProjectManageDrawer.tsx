@@ -11,7 +11,7 @@ import {
 } from '@hryantra/ui'
 import { Pencil, Trash2 } from 'lucide-react'
 import { useStore } from '@/store/StoreProvider'
-import { Project } from '../types'
+import { Project, type ProjectBillingType } from '../types'
 
 interface ProjectManageDrawerProps {
   open: boolean
@@ -27,11 +27,23 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
     name: '',
     description: '',
     projectHeadId: '',
+    clientName: '',
+    billingType: 'INTERNAL',
+    hourlyRate: '',
+    budgetHours: '',
   })
 
   const resetForm = React.useCallback(() => {
     setEditingProject(null)
-    setFormState({ name: '', description: '', projectHeadId: '' })
+    setFormState({
+      name: '',
+      description: '',
+      projectHeadId: '',
+      clientName: '',
+      billingType: 'INTERNAL',
+      hourlyRate: '',
+      budgetHours: '',
+    })
     setError(null)
   }, [])
 
@@ -46,6 +58,10 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
       name: project.name,
       description: project.description || '',
       projectHeadId: project.projectHeadId || '',
+      clientName: project.clientName || '',
+      billingType: project.billingType || 'INTERNAL',
+      hourlyRate: project.hourlyRate != null ? String(project.hourlyRate) : '',
+      budgetHours: project.budgetHours != null ? String(project.budgetHours) : '',
     })
     setError(null)
   }
@@ -63,6 +79,10 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
         name: formState.name.trim(),
         description: formState.description.trim(),
         projectHeadId: formState.projectHeadId || undefined,
+        clientName: formState.clientName.trim() || undefined,
+        billingType: formState.billingType as ProjectBillingType,
+        hourlyRate: formState.hourlyRate === '' ? null : Number(formState.hourlyRate),
+        budgetHours: formState.budgetHours === '' ? null : Number(formState.budgetHours),
       }
 
       if (editingProject) {
@@ -95,7 +115,7 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
       open={open}
       onClose={onClose}
       title="Manage Projects"
-      subtitle="Create and maintain projects for task assignment"
+      subtitle="Projects for tasks, timesheets and billing"
       size="md"
       footer={
         <>
@@ -154,6 +174,54 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
               </Select>
             </FormFieldInput>
           </FormField>
+
+          <FormField label="Client (optional)" labelVariant="default">
+            <FormFieldInput>
+              <Input
+                placeholder="Client / engagement name"
+                value={formState.clientName}
+                onChange={(event) => setFormState((prev) => ({ ...prev, clientName: event.target.value }))}
+              />
+            </FormFieldInput>
+          </FormField>
+
+          <FormField label="Billing type" labelVariant="default" hint="Used for timesheet billable defaults and utilisation">
+            <FormFieldInput>
+              <Select
+                value={formState.billingType}
+                onChange={(event) => setFormState((prev) => ({ ...prev, billingType: event.target.value }))}
+              >
+                <option value="INTERNAL">Internal (non-billable by default)</option>
+                <option value="TIME_AND_MATERIAL">Time & material</option>
+                <option value="FIXED">Fixed price</option>
+              </Select>
+            </FormFieldInput>
+          </FormField>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <FormField label="Hourly rate (₹)" labelVariant="default">
+              <FormFieldInput>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder="e.g. 2500"
+                  value={formState.hourlyRate}
+                  onChange={(event) => setFormState((prev) => ({ ...prev, hourlyRate: event.target.value }))}
+                />
+              </FormFieldInput>
+            </FormField>
+            <FormField label="Budget hours" labelVariant="default">
+              <FormFieldInput>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder="e.g. 160"
+                  value={formState.budgetHours}
+                  onChange={(event) => setFormState((prev) => ({ ...prev, budgetHours: event.target.value }))}
+                />
+              </FormFieldInput>
+            </FormField>
+          </div>
         </FormSection>
 
         <FormSection
@@ -181,7 +249,11 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
                     <p className="truncate text-sm font-semibold text-[#111827]">{project.name}</p>
                     <p className="mt-0.5 text-xs text-[#64748b]">
                       {project.taskCount || 0} task(s)
-                      {project.description ? ` · ${project.description}` : ''}
+                      {project.billingType && project.billingType !== 'INTERNAL'
+                        ? ` · ${project.billingType === 'TIME_AND_MATERIAL' ? 'T&M' : 'Fixed'}`
+                        : ' · Internal'}
+                      {project.hourlyRate ? ` · ₹${project.hourlyRate}/h` : ''}
+                      {project.clientName ? ` · ${project.clientName}` : ''}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">

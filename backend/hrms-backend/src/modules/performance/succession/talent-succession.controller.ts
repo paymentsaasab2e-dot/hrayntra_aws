@@ -13,6 +13,18 @@ export class TalentSuccessionController {
     }
   }
 
+  static async seedDemo(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const year = String(req.body?.year || req.query.year || '2026');
+      const summary = await TalentSuccessionService.seedTalentDemo(tenantId, year);
+      res.json({ success: true, data: summary });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   static async listSkills(req: Request, res: Response) {
     try {
       const tenantId = req.orgScope?.tenantId;

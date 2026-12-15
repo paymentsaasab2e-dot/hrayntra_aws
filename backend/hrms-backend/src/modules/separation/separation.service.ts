@@ -1,6 +1,7 @@
 import prisma from '../../shared/prisma';
 import { PolicyService } from '../policies/policy.service';
 import { ApprovalService } from '../approvals/approval.service';
+import { findGradeForEmployee } from '../master-data/master-data.helpers';
 import {
   addCalendarDays,
   calculateNoticePeriodDays,
@@ -102,6 +103,8 @@ export class SeparationService {
         orgUnitId: true,
         probationEndDate: true,
         status: true,
+        designation: true,
+        department: true,
       },
     });
     if (!employee) throw new Error('Employee profile required');
@@ -116,7 +119,13 @@ export class SeparationService {
     if (existing) throw new Error('An active separation request already exists');
 
     const rules = await PolicyService.getActiveRules(tenantId);
-    const noticePeriodDays = calculateNoticePeriodDays(rules, employee.probationEndDate);
+    const grade = findGradeForEmployee(rules.masterData, employee.designation, employee.department);
+    const noticePeriodDays = calculateNoticePeriodDays(
+      rules,
+      employee.probationEndDate,
+      new Date(),
+      grade?.noticePeriodDays
+    );
     const requestedLWD = new Date(data.requestedLWD);
     const submit = data.submit !== false;
 

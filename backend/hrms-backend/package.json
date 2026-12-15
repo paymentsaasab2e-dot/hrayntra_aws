@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "setup": "prisma generate && prisma db push && node prisma/seed.js",
+    "seed:performance-demo": "ts-node-dev --transpile-only --exit-child src/scripts/seed-performance-demo.ts",
     "clean:cache": "npm cache clean --force",
     "prisma:generate": "prisma generate",
     "postinstall": "prisma generate"

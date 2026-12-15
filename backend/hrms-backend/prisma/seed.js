@@ -86,9 +86,32 @@ async function main() {
   if (prisma.departmentBudgetPool) await prisma.departmentBudgetPool.deleteMany({});
   if (prisma.compensationCycle) await prisma.compensationCycle.deleteMany({});
 
+  // 2b. Payroll & Statutory (must clear before Employee delete — F&F, payslips, holds, …)
+  if (prisma.payrollPayslip) await prisma.payrollPayslip.deleteMany({});
+  if (prisma.payrollRun) await prisma.payrollRun.deleteMany({});
+  if (prisma.fullAndFinalSettlement) await prisma.fullAndFinalSettlement.deleteMany({});
+  if (prisma.tenantCountryPack) await prisma.tenantCountryPack.deleteMany({});
+  if (prisma.salaryHold) await prisma.salaryHold.deleteMany({});
+  if (prisma.payrollPeriodLock) await prisma.payrollPeriodLock.deleteMany({});
+  if (prisma.payrollAuditLog) await prisma.payrollAuditLog.deleteMany({});
+  if (prisma.payslipTemplate) await prisma.payslipTemplate.deleteMany({});
+  if (prisma.employeePayrollDocument) await prisma.employeePayrollDocument.deleteMany({});
+  if (prisma.employeeLoan) await prisma.employeeLoan.deleteMany({});
+  if (prisma.expenseClaim) await prisma.expenseClaim.deleteMany({});
+  if (prisma.investmentDeclaration) await prisma.investmentDeclaration.deleteMany({});
+  if (prisma.salaryRevision) await prisma.salaryRevision.deleteMany({});
+  if (prisma.overtimePayConfig) await prisma.overtimePayConfig.deleteMany({});
+  if (prisma.employeePayrollProfile) await prisma.employeePayrollProfile.deleteMany({});
+
   // 3. Workforce Planning & Job Requisitions
   if (prisma.jobRequisition) await prisma.jobRequisition.deleteMany({});
   if (prisma.headcountPlan) await prisma.headcountPlan.deleteMany({});
+
+  // 3b. Continuous feedback / 1:1 / 360
+  if (prisma.feedback360Assignment) await prisma.feedback360Assignment.deleteMany({});
+  if (prisma.feedback360Cycle) await prisma.feedback360Cycle.deleteMany({});
+  if (prisma.oneOnOne) await prisma.oneOnOne.deleteMany({});
+  if (prisma.feedbackItem) await prisma.feedbackItem.deleteMany({});
 
   // 4. Training & Compliance (must be deleted before Employee & User)
   if (prisma.trainingAssignment) await prisma.trainingAssignment.deleteMany({});
@@ -117,10 +140,17 @@ async function main() {
   await prisma.leave.deleteMany({});
   await prisma.attendance.deleteMany({});
   await prisma.task.deleteMany({});
+  if (prisma.timesheetEntry) await prisma.timesheetEntry.deleteMany({});
   await prisma.project.deleteMany({});
   await prisma.assetAllocation.deleteMany({});
   await prisma.document.deleteMany({});
   await prisma.performanceReview.deleteMany({});
+  // Performance setup (cycles, goals, library, templates) must go too, otherwise they outlive the employees
+  if (prisma.performanceGoal) await prisma.performanceGoal.deleteMany({});
+  if (prisma.performanceGoalSheet) await prisma.performanceGoalSheet.deleteMany({});
+  if (prisma.performanceCycle) await prisma.performanceCycle.deleteMany({});
+  if (prisma.performanceCompetency) await prisma.performanceCompetency.deleteMany({});
+  if (prisma.reviewTemplate) await prisma.reviewTemplate.deleteMany({});
   await prisma.employeeCompensation.deleteMany({});
   await prisma.payrollComplianceProfile.deleteMany({});
   await prisma.onboardingHire.deleteMany({});

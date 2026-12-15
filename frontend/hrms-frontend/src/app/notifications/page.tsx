@@ -5,6 +5,7 @@ import { useStore } from '@/store/StoreProvider'
 import { AppNotification } from '@/modules/notifications/types'
 import { CheckSquare, CalendarDays, Clock, Target, Info, Trash2, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
+import { NotificationPreferencesPanel } from '@/modules/notifications/components/NotificationPreferencesPanel'
 
 const ICON_MAP: Record<string, any> = {
   task: CheckSquare,
@@ -24,6 +25,7 @@ const COLOR_MAP: Record<string, string> = {
 
 export default function NotificationsPage() {
   const { notifications, markAsRead, markAllAsRead } = useStore()
+  const [view, setView] = React.useState<'inbox' | 'preferences'>('inbox')
 
   const columns: ColumnDef<AppNotification>[] = [
     {
@@ -117,22 +119,45 @@ export default function NotificationsPage() {
         title="Notifications"
         description="Stay updated with the latest events and alerts across your workspace."
         actions={
-          <Button variant="outline" onClick={markAllAsRead}>
-            <CheckCircle2 className="size-4" />
-            Mark All as Read
-          </Button>
+          view === 'inbox' ? (
+            <Button variant="outline" onClick={markAllAsRead}>
+              <CheckCircle2 className="size-4" />
+              Mark All as Read
+            </Button>
+          ) : undefined
         }
       />
 
-      <SectionCard>
-        <DataTable
-          data={notifications}
-          columns={columns}
-          keyExtractor={(row) => row.id}
-          emptyTitle="No notifications found"
-          emptyDescription="You're all caught up! New alerts will appear here."
-        />
-      </SectionCard>
+      <div className="flex gap-1 border-b border-slate-200">
+        {([['inbox', 'Inbox'], ['preferences', 'My preferences']] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setView(key)}
+            className={`-mb-px border-b-2 px-4 py-2 text-sm font-semibold transition-colors ${
+              view === key ? 'border-indigo-600 text-indigo-700' : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'inbox' ? (
+        <SectionCard>
+          <DataTable
+            data={notifications}
+            columns={columns}
+            keyExtractor={(row) => row.id}
+            emptyTitle="No notifications found"
+            emptyDescription="You're all caught up! New alerts will appear here."
+          />
+        </SectionCard>
+      ) : (
+        <SectionCard bodyClassName="p-4 md:p-6">
+          <NotificationPreferencesPanel />
+        </SectionCard>
+      )}
     </div>
   )
 }

@@ -68,6 +68,68 @@ try {
   process.exit(1)
 }
 
+// The base seed wipes employees on every start, so rebuild the Performance demo data too.
+// Set SKIP_PERFORMANCE_DEMO=1 to start with a blank Performance module.
+if (process.env.SKIP_PERFORMANCE_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Performance demo data...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-performance-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Performance demo data was not added:', err.message)
+  }
+}
+
+// Talent 9-box / skills / succession demo (depends on employees from base + performance seed).
+// Set SKIP_TALENT_DEMO=1 to skip.
+if (process.env.SKIP_TALENT_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Talent 9-Box / succession demo data...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-talent-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Talent demo data was not added:', err.message)
+  }
+}
+
+if (process.env.SKIP_TIMESHEET_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Timesheets & Project Billing demo data...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-timesheet-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Timesheet demo data was not added:', err.message)
+  }
+}
+
+if (process.env.SKIP_FEEDBACK_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Feedback / 1:1 / 360 demo data...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-feedback-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Feedback demo data was not added:', err.message)
+  }
+}
+
+// Comp Planning merit cycle (uses published Performance reviews when present).
+// Set SKIP_COMPENSATION_DEMO=1 to skip.
+if (process.env.SKIP_COMPENSATION_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Compensation Planning demo cycle...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-compensation-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Compensation demo data was not added:', err.message)
+  }
+}
+
+// Payroll & Statutory (PAY-01…10) — revisions, investments, claims, loans, OT, run.
+// Set SKIP_PAYROLL_DEMO=1 to skip.
+if (process.env.SKIP_PAYROLL_DEMO !== '1') {
+  try {
+    console.log('[dev] Adding Payroll & Statutory demo data...')
+    await run('npx', ['ts-node-dev', '--transpile-only', '--exit-child', 'src/scripts/seed-payroll-demo.ts'])
+  } catch (err) {
+    console.warn('[dev] Payroll demo data was not added:', err.message)
+  }
+}
+
 console.log('[dev] Database ready. Login: superadmin@hrms.local / SuperAdmin@123')
 
 const devServer = spawn(

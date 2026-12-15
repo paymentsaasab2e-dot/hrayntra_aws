@@ -23,6 +23,9 @@ import {
   LogOut,
   FileUp,
   ScrollText,
+  Globe2,
+  Sparkles,
+  Plus,
 } from 'lucide-react'
 
 type HrRules = {
@@ -92,6 +95,15 @@ export default function PoliciesPage() {
   const [uploadTitle, setUploadTitle] = React.useState('Leave & Attendance Policy 2026')
   const [uploadFile, setUploadFile] = React.useState<File | null>(null)
   const [saving, setSaving] = React.useState(false)
+  const [regionFilter, setRegionFilter] = React.useState('ALL')
+  const [regions, setRegions] = React.useState<{ code: string; label: string; hint: string }[]>([])
+  const [packs, setPacks] = React.useState<any[]>([])
+  const [regulations, setRegulations] = React.useState<any[]>([])
+  const [newTitle, setNewTitle] = React.useState('')
+  const [newRegion, setNewRegion] = React.useState('IN')
+  const [newSummary, setNewSummary] = React.useState('')
+  const [selectedRegIds, setSelectedRegIds] = React.useState<string[]>([])
+  const [applyingPack, setApplyingPack] = React.useState<string | null>(null)
 
   const dateEyebrow = React.useMemo(
     () =>
@@ -107,23 +119,33 @@ export default function PoliciesPage() {
     setLoading(true)
     setError(null)
     try {
-      const [activeRes, listRes] = await Promise.all([
+      const [activeRes, listRes, regionsRes, packsRes, regsRes] = await Promise.all([
         api.policies.getActive(),
-        canManage ? api.policies.list() : Promise.resolve({ data: [] }),
+        canManage ? api.policies.list(regionFilter) : Promise.resolve({ data: [] }),
+        canManage ? api.policies.listRegions().catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        canManage ? api.policies.listPacks(regionFilter).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
+        canManage ? api.policies.listRegulations(regionFilter === 'ALL' ? undefined : regionFilter).catch(() => ({ data: [] })) : Promise.resolve({ data: [] }),
       ])
       setActive(activeRes?.data || null)
       setRules(activeRes?.data?.rules || null)
       setDocuments(Array.isArray(listRes?.data) ? listRes.data : [])
+      setRegions(Array.isArray(regionsRes?.data) ? regionsRes.data : [])
+      setPacks(Array.isArray(packsRes?.data) ? packsRes.data : [])
+      setRegulations(Array.isArray(regsRes?.data) ? regsRes.data : [])
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load policies')
     } finally {
       setLoading(false)
     }
-  }, [canManage])
+  }, [canManage, regionFilter])
 
   React.useEffect(() => {
     load()
   }, [load])
+
+  React.useEffect(() => {
+    setSelectedRegIds([])
+  }, [newRegion, regionFilter])
 
   const openDoc = async (id: string) => {
     try {
@@ -144,7 +166,10 @@ export default function PoliciesPage() {
     setSaving(true)
     setError(null)
     try {
-      const res = await api.policies.upload(uploadTitle, uploadFile)
+      const res = await api.policies.upload(uploadTitle, uploadFile, {
+        region: newRegion,
+        regulationIds: selectedRegIds,
+      })
       setSuccess('Policy uploaded — review rules and publish.')
       setUploadFile(null)
       await load()
@@ -159,7 +184,7 @@ export default function PoliciesPage() {
   const handleCreateManual = async () => {
     setSaving(true)
     try {
-      const res = await api.policies.createManual(uploadTitle)
+      const res = await api.policies.createManual(uploadTitle, newRegion)
       setSuccess('Draft policy created.')
       await load()
       if (res?.data?.id) await openDoc(res.data.id)
@@ -169,6 +194,60 @@ export default function PoliciesPage() {
       setSaving(false)
     }
   }
+
+  const handleApplyPack = async (packKey: string, publish = false) => {
+    setApplyingPack(packKey)
+    setError(null)
+    try {
+      const res = await api.policies.applyPack(packKey, publish)
+      setSuccess(
+        publish
+          ? 'Regional pack published and is now the active policy.'
+          : 'Regional pack added as a draft — review rules, then publish.'
+      )
+      await load()
+      const id = res?.data?.id || res?.data?.document?.id
+      if (id) await openDoc(id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not apply pack')
+    } finally {
+      setApplyingPack(null)
+    }
+  }
+
+  const handleCreateIntentional = async (publish = false) => {
+    if (!newTitle.trim() || newTitle.trim().length < 3) {
+      setError('Give the new policy a title')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      const res = await api.policies.createIntentional({
+        title: newTitle.trim(),
+        region: newRegion,
+        summary: newSummary.trim() || undefined,
+        regulationIds: selectedRegIds,
+        publish,
+      })
+      setSuccess(publish ? 'Policy created and published.' : 'Intentional policy draft created.')
+      setNewTitle('')
+      setNewSummary('')
+      await load()
+      const id = res?.data?.id || res?.data?.document?.id
+      if (id) await openDoc(id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Create failed')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleReg = (id: string) => {
+    setSelectedRegIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const regsForNew = regulations.filter((r) => r.region === newRegion || r.region === 'GLOBAL')
 
   const saveDraftRules = async () => {
     if (!selectedId || !rules) return
@@ -234,7 +313,7 @@ export default function PoliciesPage() {
           compact
           eyebrow={dateEyebrow}
           title="Policy Centre"
-          description="Upload compliance documents, configure leave and attendance rules, and publish the active tenant policy."
+          description="Pick a regional compliance pack, create an intentional policy with linked regulations, or upload your own rules PDF."
         />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -322,6 +401,190 @@ export default function PoliciesPage() {
 
       {canManage && (
         <>
+          <SectionCard
+            title="Customer region"
+            titleAction={
+              <div className="flex items-center gap-2 text-xs text-[#64748b]">
+                <Globe2 className="size-3.5" />
+                Filter packs & policies
+              </div>
+            }
+          >
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setRegionFilter('ALL')}
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                  regionFilter === 'ALL'
+                    ? 'border-[#0f172a] bg-[#0f172a] text-white'
+                    : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#cbd5e1]'
+                }`}
+              >
+                All regions
+              </button>
+              {(regions.length
+                ? regions
+                : [
+                    { code: 'IN', label: 'India' },
+                    { code: 'AE', label: 'UAE' },
+                    { code: 'US', label: 'United States' },
+                    { code: 'EU', label: 'European Union' },
+                    { code: 'SG', label: 'Singapore' },
+                    { code: 'GLOBAL', label: 'Global' },
+                  ]
+              ).map((r) => (
+                <button
+                  key={r.code}
+                  type="button"
+                  onClick={() => {
+                    setRegionFilter(r.code)
+                    setNewRegion(r.code === 'ALL' ? 'IN' : r.code)
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left text-xs ${
+                    regionFilter === r.code
+                      ? 'border-[#0f172a] bg-[#0f172a] text-white'
+                      : 'border-[#e2e8f0] bg-white text-[#475569] hover:border-[#cbd5e1]'
+                  }`}
+                >
+                  <div className="font-semibold">{r.label}</div>
+                  {'hint' in r && r.hint ? <div className={`mt-0.5 ${regionFilter === r.code ? 'text-white/70' : 'text-[#94a3b8]'}`}>{r.hint}</div> : null}
+                </button>
+              ))}
+            </div>
+          </SectionCard>
+
+          <SectionCard title="Choose a regional demo pack">
+            <p className="mb-4 text-sm text-[#64748b]">
+              Demo packs bundle leave/attendance rules with related regulations for that region. Select one to start, then
+              publish when ready.
+            </p>
+            {packs.length === 0 ? (
+              <p className="text-sm text-[#94a3b8]">No packs for this region filter.</p>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {packs.map((p) => (
+                  <div key={p.key} className="flex flex-col rounded-2xl border border-[#e2e8f0] bg-white p-4 shadow-sm">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="rounded bg-[#eef2ff] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#4338ca]">
+                          {p.region}
+                        </span>
+                        <h4 className="mt-2 text-sm font-bold text-[#111827]">{p.title}</h4>
+                      </div>
+                      <Sparkles className="size-4 shrink-0 text-[#6366f1]" />
+                    </div>
+                    <p className="mt-2 flex-1 text-xs leading-relaxed text-[#64748b]">{p.summary}</p>
+                    <div className="mt-3 space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#94a3b8]">Related regulations</p>
+                      {(p.regulations || []).map((r: any) => (
+                        <div key={r.code} className="rounded-lg border border-[#f1f5f9] bg-[#f8fafc] px-2 py-1.5">
+                          <div className="text-xs font-semibold text-[#0f172a]">{r.title}</div>
+                          <div className="text-[11px] text-[#64748b]">{r.authority}</div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!!applyingPack}
+                        onClick={() => handleApplyPack(p.key, false)}
+                      >
+                        {applyingPack === p.key ? 'Adding…' : 'Use as draft'}
+                      </Button>
+                      <Button size="sm" disabled={!!applyingPack} onClick={() => handleApplyPack(p.key, true)}>
+                        Use & publish
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Create intentional policy">
+            <p className="mb-4 text-sm text-[#64748b]">
+              Build a new policy for the customer&apos;s region and tick the regulations it must follow. You can upload a
+              PDF later or edit structured rules after create.
+            </p>
+            <FormGrid cols={2}>
+              <FormField label="Policy title" labelVariant="default" className="md:col-span-2">
+                <FormFieldInput>
+                  <Input
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g. Acme India Leave & Attendance 2026"
+                    className="rounded-xl"
+                  />
+                </FormFieldInput>
+              </FormField>
+              <FormField label="Region" labelVariant="default">
+                <FormFieldInput>
+                  <select
+                    value={newRegion}
+                    onChange={(e) => setNewRegion(e.target.value)}
+                    className="w-full rounded-xl border border-[#e2e8f0] bg-white px-3 py-2 text-sm"
+                  >
+                    {(regions.length ? regions : [{ code: 'IN', label: 'India' }, { code: 'AE', label: 'UAE' }, { code: 'US', label: 'United States' }, { code: 'EU', label: 'European Union' }, { code: 'SG', label: 'Singapore' }, { code: 'GLOBAL', label: 'Global' }]).map((r) => (
+                      <option key={r.code} value={r.code}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+                </FormFieldInput>
+              </FormField>
+              <FormField label="Summary (optional)" labelVariant="default">
+                <FormFieldInput>
+                  <Input
+                    value={newSummary}
+                    onChange={(e) => setNewSummary(e.target.value)}
+                    placeholder="Why this pack for this customer"
+                    className="rounded-xl"
+                  />
+                </FormFieldInput>
+              </FormField>
+            </FormGrid>
+            <div className="mt-4">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#94a3b8]">
+                Related regulations ({regsForNew.length})
+              </p>
+              <div className="grid gap-2 md:grid-cols-2">
+                {regsForNew.map((r) => {
+                  const on = selectedRegIds.includes(r.id)
+                  return (
+                    <label
+                      key={r.id}
+                      className={`flex cursor-pointer items-start gap-2 rounded-xl border p-3 text-sm ${
+                        on ? 'border-[#4f46e5] bg-[#eef2ff]' : 'border-[#e2e8f0] bg-white'
+                      }`}
+                    >
+                      <input type="checkbox" className="mt-1" checked={on} onChange={() => toggleReg(r.id)} />
+                      <span>
+                        <span className="block font-semibold text-[#111827]">{r.title}</span>
+                        <span className="block text-xs text-[#64748b]">
+                          {r.code} · {r.authority}
+                        </span>
+                        {r.summary ? <span className="mt-1 block text-xs text-[#64748b]">{r.summary}</span> : null}
+                      </span>
+                    </label>
+                  )
+                })}
+                {regsForNew.length === 0 && (
+                  <p className="text-xs text-[#94a3b8]">Regulations load with the region filter — pick a region above.</p>
+                )}
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button onClick={() => handleCreateIntentional(false)} disabled={saving}>
+                <Plus className="size-4" />
+                Create draft
+              </Button>
+              <Button variant="outline" onClick={() => handleCreateIntentional(true)} disabled={saving}>
+                Create & publish
+              </Button>
+            </div>
+          </SectionCard>
+
           <SectionCard title="Upload policy document">
             <div className="rounded-2xl border border-[#bfdbfe] bg-gradient-to-br from-[#eff6ff] via-white to-white p-5">
               <FormGrid cols={2}>
@@ -341,6 +604,9 @@ export default function PoliciesPage() {
                   </FormFieldInput>
                 </FormField>
               </FormGrid>
+              <p className="mt-2 text-xs text-[#64748b]">
+                Upload uses the region and regulations selected in &quot;Create intentional policy&quot; above.
+              </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button onClick={handleUpload} disabled={saving || !uploadFile}>
                   <FileUp className="size-4" />
@@ -360,7 +626,7 @@ export default function PoliciesPage() {
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#cbd5e1] py-12 text-center">
                 <FileText className="mb-3 size-10 text-[#cbd5e1]" />
                 <p className="text-sm font-medium text-[#64748b]">No policy documents yet.</p>
-                <p className="mt-1 text-xs text-[#94a3b8]">Upload a PDF or create a manual draft above.</p>
+                <p className="mt-1 text-xs text-[#94a3b8]">Pick a regional pack or create an intentional policy above.</p>
               </div>
             ) : (
               <div className="space-y-2">
@@ -375,7 +641,13 @@ export default function PoliciesPage() {
                       </div>
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-[#111827]">{d.title}</p>
-                        <p className="text-xs text-[#64748b]">{d.fileName || 'Manual entry'}</p>
+                        <p className="text-xs text-[#64748b]">
+                          {d.region || '—'} · {d.source || 'MANUAL'}
+                          {d.fileName ? ` · ${d.fileName}` : ''}
+                          {Array.isArray(d.regulations) && d.regulations.length
+                            ? ` · ${d.regulations.length} regulation${d.regulations.length === 1 ? '' : 's'}`
+                            : ''}
+                        </p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -401,6 +673,29 @@ export default function PoliciesPage() {
             </Button>
           }
         >
+          {(selectedDoc.summary || selectedDoc.region || (selectedDoc.regulations || []).length > 0) && (
+            <div className="mb-4 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] p-4 text-sm">
+              <p className="font-semibold text-[#111827]">
+                Region {selectedDoc.region || '—'} · Source {selectedDoc.source || 'MANUAL'}
+                {selectedDoc.packKey ? ` · Pack ${selectedDoc.packKey}` : ''}
+              </p>
+              {selectedDoc.summary ? <p className="mt-1 text-[#64748b]">{selectedDoc.summary}</p> : null}
+              {(selectedDoc.regulations || []).length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {selectedDoc.regulations.map((link: any) => (
+                    <span
+                      key={link.id || link.regulationId}
+                      className="rounded-lg border border-[#c7d2fe] bg-white px-2 py-1 text-xs text-[#3730a3]"
+                      title={link.regulation?.summary || ''}
+                    >
+                      {link.regulation?.code || 'REG'}: {link.regulation?.title || 'Regulation'}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid gap-6 lg:grid-cols-2">
             <div className="rounded-2xl border border-[#e2e8f0] bg-[#f8fafc] p-4">
               <h4 className="mb-3 flex items-center gap-2 text-sm font-bold text-[#111827]">

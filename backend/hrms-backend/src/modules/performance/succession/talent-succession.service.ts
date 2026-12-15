@@ -422,4 +422,170 @@ export class TalentSuccessionService {
     logger.info('talent.candidate.added', { tenantId, planId, candidate: input.candidateEmployeeId });
     return candidate;
   }
+
+  /**
+   * Demo pack for analysis: competencies, varied skill ratings, 9-box placements, succession benches.
+   * Safe to re-run — clears prior demo assessments/plans for the year then rebuilds.
+   */
+  static async seedTalentDemo(tenantId: string, year: string = '2026') {
+    const employees = await prisma.employee.findMany({
+      where: { tenantId, status: 'ACTIVE' },
+      select: { id: true, firstName: true, lastName: true, department: true, designation: true },
+      orderBy: { firstName: 'asc' },
+      take: 24,
+    });
+    const pool =
+      employees.length >= 3
+        ? employees
+        : await prisma.employee.findMany({
+            where: { tenantId },
+            select: { id: true, firstName: true, lastName: true, department: true, designation: true },
+            orderBy: { firstName: 'asc' },
+            take: 24,
+          });
+
+    if (pool.length < 3) {
+      throw new Error('Need at least 3 employees to seed talent demo data');
+    }
+
+    const skills = await this.seedStandardSkills(tenantId);
+
+    // Clear prior year assessments + active plans so the grid is analyzable and not duplicated
+    const oldPlans = await prisma.successionPlan.findMany({ where: { tenantId }, select: { id: true } });
+    if (oldPlans.length) {
+      await prisma.successionCandidate.deleteMany({ where: { planId: { in: oldPlans.map((p) => p.id) } } });
+      await prisma.successionPlan.deleteMany({ where: { tenantId } });
+    }
+    await prisma.talentAssessment.deleteMany({ where: { tenantId, assessedYear: year } });
+
+    // Cover all 9 boxes first, then fill remaining as Core / High Performer
+    const placements: {
+      performanceLevel: number;
+      potentialLevel: number;
+      flightRisk: string;
+      impactOfLoss: string;
+      strengths: string[];
+      developmentAreas: string[];
+    }[] = [
+      { performanceLevel: 3, potentialLevel: 3, flightRisk: 'LOW', impactOfLoss: 'CRITICAL', strengths: ['Strategy', 'Execution'], developmentAreas: ['Board exposure'] },
+      { performanceLevel: 3, potentialLevel: 2, flightRisk: 'MEDIUM', impactOfLoss: 'HIGH', strengths: ['Delivery', 'Ownership'], developmentAreas: ['Cross-function leadership'] },
+      { performanceLevel: 3, potentialLevel: 1, flightRisk: 'LOW', impactOfLoss: 'HIGH', strengths: ['Deep expertise'], developmentAreas: ['Broader scope'] },
+      { performanceLevel: 2, potentialLevel: 3, flightRisk: 'MEDIUM', impactOfLoss: 'HIGH', strengths: ['Learning speed'], developmentAreas: ['Consistent delivery'] },
+      { performanceLevel: 2, potentialLevel: 2, flightRisk: 'LOW', impactOfLoss: 'MEDIUM', strengths: ['Reliability'], developmentAreas: ['Stretch projects'] },
+      { performanceLevel: 2, potentialLevel: 1, flightRisk: 'LOW', impactOfLoss: 'MEDIUM', strengths: ['Steady output'], developmentAreas: ['Skill refresh'] },
+      { performanceLevel: 1, potentialLevel: 3, flightRisk: 'HIGH', impactOfLoss: 'MEDIUM', strengths: ['Curiosity'], developmentAreas: ['Role fit', '90-day goals'] },
+      { performanceLevel: 1, potentialLevel: 2, flightRisk: 'HIGH', impactOfLoss: 'LOW', strengths: ['Potential upside'], developmentAreas: ['PIP focus'] },
+      { performanceLevel: 1, potentialLevel: 1, flightRisk: 'MEDIUM', impactOfLoss: 'LOW', strengths: [], developmentAreas: ['Performance correction'] },
+      { performanceLevel: 2, potentialLevel: 2, flightRisk: 'LOW', impactOfLoss: 'MEDIUM', strengths: ['Team play'], developmentAreas: ['Visibility'] },
+      { performanceLevel: 3, potentialLevel: 2, flightRisk: 'LOW', impactOfLoss: 'HIGH', strengths: ['Client trust'], developmentAreas: ['Mentoring'] },
+      { performanceLevel: 2, potentialLevel: 3, flightRisk: 'MEDIUM', impactOfLoss: 'HIGH', strengths: ['Innovation'], developmentAreas: ['Prioritisation'] },
+    ];
+
+    const assessments = [];
+    for (let i = 0; i < Math.min(pool.length, placements.length); i++) {
+      const emp = pool[i];
+      const p = placements[i];
+      assessments.push(
+        await this.assessEmployeeTalent(tenantId, emp.id, {
+          ...p,
+          assessedYear: year,
+        })
+      );
+    }
+
+    // Varied skill ratings so gap analysis is meaningful
+    const skillLevels = [5, 4, 3, 2, 4, 3, 2, 1, 3, 4, 5, 2];
+    for (let i = 0; i < Math.min(pool.length, 12); i++) {
+      for (let s = 0; s < skills.length; s++) {
+        const level = Math.max(1, Math.min(5, (skillLevels[i] || 3) - (s % 3) + (i % 2)));
+        await this.recordSkillProficiency(tenantId, pool[i].id, skills[s].id, level);
+      }
+    }
+
+    const byDept = (dept: string) => pool.filter((e) => String(e.department || '').toLowerCase().includes(dept.toLowerCase()));
+    const eng = byDept('Engineering');
+    const sales = byDept('Sales');
+    const hr = byDept('HR').concat(byDept('Human'));
+    const pick = (...lists: typeof pool[]) => {
+      for (const list of lists) if (list[0]) return list[0];
+      return pool[0];
+    };
+    const pickNth = (n: number, ...lists: typeof pool[]) => {
+      const flat = lists.flat();
+      return flat[n] || pool[Math.min(n, pool.length - 1)];
+    };
+
+    const planDefs = [
+      {
+        positionTitle: 'VP of Engineering',
+        department: 'Engineering',
+        incumbent: pick(eng, pool),
+        criticality: 'CRITICAL',
+        candidates: [
+          { emp: pickNth(1, eng, pool), readiness: 'READY_NOW' as const, ranking: 1, notes: 'Primary bench — strong delivery and architecture.' },
+          { emp: pickNth(2, eng, pool), readiness: 'READY_1_YEAR' as const, ranking: 2, notes: 'Needs broader stakeholder exposure.' },
+        ],
+      },
+      {
+        positionTitle: 'Head of Sales',
+        department: 'Sales',
+        incumbent: pick(sales, pool),
+        criticality: 'CRITICAL',
+        candidates: [
+          { emp: pickNth(1, sales, pool), readiness: 'READY_1_YEAR' as const, ranking: 1, notes: 'Quota consistency improving; coach on leadership.' },
+          { emp: pickNth(2, sales, pool), readiness: 'READY_2_YEARS' as const, ranking: 2, notes: 'Strong hunter profile; develop people management.' },
+        ],
+      },
+      {
+        positionTitle: 'Head of People / HR',
+        department: hr[0]?.department || 'HR',
+        incumbent: pick(hr, pool),
+        criticality: 'HIGH',
+        candidates: [
+          { emp: pickNth(1, hr, pool), readiness: 'READY_NOW' as const, ranking: 1, notes: 'Compliance + ER depth; ready for broader scope.' },
+          { emp: pickNth(3, pool), readiness: 'EMERGENCY_BACKUP' as const, ranking: 2, notes: 'Interim cover only.' },
+        ],
+      },
+    ];
+
+    const plans = [];
+    for (const def of planDefs) {
+      const plan = await this.createSuccessionPlan(tenantId, {
+        positionTitle: def.positionTitle,
+        department: def.department,
+        currentIncumbentId: def.incumbent.id,
+        criticality: def.criticality,
+        targetReadinessDate: new Date(`${year}-09-30`),
+      });
+      for (const c of def.candidates) {
+        if (c.emp.id === def.incumbent.id) continue;
+        await this.addCandidate(tenantId, plan.id, {
+          candidateEmployeeId: c.emp.id,
+          readiness: c.readiness,
+          ranking: c.ranking,
+          notes: c.notes,
+        });
+      }
+      plans.push(plan);
+    }
+
+    const matrix = await this.getNineBoxMatrix(tenantId, year);
+    logger.info('talent.demo.seeded', {
+      tenantId,
+      year,
+      assessed: matrix.totalAssessed,
+      skills: skills.length,
+      plans: plans.length,
+    });
+
+    return {
+      year,
+      skills: skills.length,
+      assessments: matrix.totalAssessed,
+      hiPoCount: matrix.hiPoCount,
+      riskCount: matrix.riskCount,
+      plans: plans.length,
+      matrix,
+    };
+  }
 }

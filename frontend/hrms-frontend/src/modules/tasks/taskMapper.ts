@@ -93,6 +93,10 @@ export function mapProjectFromApi(p: any, employees: { id: string; recordId?: st
     description: p.description || '',
     projectHeadId: resolveEmployeeSelectId(p.projectHeadId, employees) || '',
     status: p.status || 'ACTIVE',
+    clientName: p.clientName || '',
+    billingType: p.billingType || 'INTERNAL',
+    hourlyRate: p.hourlyRate ?? null,
+    budgetHours: p.budgetHours ?? null,
     taskCount: p._count?.tasks ?? 0,
     createdAt: p.createdAt,
   }

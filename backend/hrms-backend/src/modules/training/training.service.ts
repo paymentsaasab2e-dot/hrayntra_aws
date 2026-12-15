@@ -1,5 +1,6 @@
 import prisma from '../../shared/prisma';
 import { logger } from '../../shared/logger';
+import { NotificationService } from '../notifications/notification.service';
 
 export interface CreateTrainingCourseInput {
   code: string;
@@ -203,6 +204,7 @@ export class TrainingService {
 
     let assignedCount = 0;
     let existingCount = 0;
+    const newlyAssignedEmployeeIds: string[] = [];
 
     for (const emp of targetEmployees) {
       const existing = await prisma.trainingAssignment.findUnique({
@@ -227,9 +229,22 @@ export class TrainingService {
           },
         });
         assignedCount++;
+        newlyAssignedEmployeeIds.push(emp.id);
       } else {
         existingCount++;
       }
+    }
+
+    if (newlyAssignedEmployeeIds.length > 0) {
+      void NotificationService.notify({
+        tenantId,
+        event: 'TRAINING_ASSIGNED',
+        employeeIds: newlyAssignedEmployeeIds,
+        title: 'New training assigned',
+        description: `"${course.title}" has been assigned to you. Due by ${dueDate.toISOString().slice(0, 10)}.`,
+        relatedPath: '/training',
+        relatedId: course.id,
+      });
     }
 
     logger.info('training.course.assigned', {
@@ -458,6 +473,17 @@ export class TrainingService {
           remindersSentCount: { increment: 1 },
           lastReminderAt: now,
         },
+      });
+
+      const overdue = item.dueDate < now;
+      void NotificationService.notify({
+        tenantId,
+        event: 'TRAINING_REMINDER',
+        employeeIds: [item.employeeId],
+        title: overdue ? 'Training overdue' : 'Training due soon',
+        description: `"${item.course.title}" is ${overdue ? 'overdue' : 'due'} (${item.dueDate.toISOString().slice(0, 10)}). Please complete it.`,
+        relatedPath: '/training',
+        relatedId: item.id,
       });
 
       updatedIds.push(item.id);

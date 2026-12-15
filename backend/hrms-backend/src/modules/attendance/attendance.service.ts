@@ -533,6 +533,8 @@ export class AttendanceService {
     const employee = await this.loadEmployeeWithLocation(empId);
     const coords = parseCoords(options);
     const tenantId = employee.tenantId || employee.orgUnit?.tenantId || employee.user?.tenantId || 'default-tenant';
+    const { assertPayrollPeriodUnlocked } = await import('../payroll/payroll-advanced.service');
+    await assertPayrollPeriodUnlocked(tenantId, options.punchInTime ? new Date(options.punchInTime) : new Date());
     const rules = await PolicyService.getActiveRules(tenantId);
     const attRules = rules.attendance;
 
@@ -557,6 +559,14 @@ export class AttendanceService {
     }
 
     const now = options.punchInTime ? new Date(options.punchInTime) : new Date();
+    try {
+      const { assertPayrollPeriodUnlocked } = await import('../payroll/payroll-advanced.service');
+      await assertPayrollPeriodUnlocked(tenantId, now);
+    } catch (lockErr: any) {
+      const err: any = new Error(lockErr.message || 'Payroll period locked');
+      err.statusCode = 423;
+      throw err;
+    }
     const { today, tomorrow, todayStr } = getLocalDayRange(now);
 
     // 2. Check for an already active session

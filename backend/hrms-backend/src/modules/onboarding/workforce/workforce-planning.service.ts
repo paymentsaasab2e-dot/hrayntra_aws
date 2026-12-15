@@ -1,12 +1,14 @@
 import prisma from '../../../shared/prisma';
 import { logger } from '../../../shared/logger';
+import { PolicyService } from '../../policies/policy.service';
+import { activeDepartments } from '../../master-data/master-data.helpers';
 
 export class WorkforcePlanningService {
   /**
    * Seed standard approved departmental headcount budgets
    */
   static async seedStandardHeadcountPlans(tenantId: string, fiscalYear: string = 'FY2026-27') {
-    const standards = [
+    const fallbackStandards: { department: string; approvedHeadcount: number; budgetedCtcCap: number | null }[] = [
       { department: 'Engineering', approvedHeadcount: 20, budgetedCtcCap: 30000000 },
       { department: 'Sales', approvedHeadcount: 10, budgetedCtcCap: 15000000 },
       { department: 'Marketing', approvedHeadcount: 5, budgetedCtcCap: 6000000 },
@@ -14,6 +16,19 @@ export class WorkforcePlanningService {
       { department: 'Finance', approvedHeadcount: 4, budgetedCtcCap: 5000000 },
       { department: 'Operations', approvedHeadcount: 10, budgetedCtcCap: 8000000 },
     ];
+
+    // Prefer the tenant's own departments from Master Data
+    const rules = await PolicyService.getActiveRules(tenantId);
+    const masterDepartments = activeDepartments(rules.masterData);
+    const standards =
+      masterDepartments.length > 0
+        ? masterDepartments.map((d) => {
+            const known = fallbackStandards.find(
+              (s) => s.department.toLowerCase() === d.name.toLowerCase()
+            );
+            return known || { department: d.name, approvedHeadcount: 10, budgetedCtcCap: null };
+          })
+        : fallbackStandards;
 
     const results = [];
     for (const s of standards) {
@@ -221,16 +236,9 @@ export class WorkforcePlanningService {
     });
 
     if (!plan) {
-      // Auto-fallback plan creation
-      plan = await prisma.headcountPlan.create({
-        data: {
-          tenantId,
-          fiscalYear,
-          department: input.department,
-          approvedHeadcount: 10,
-          notes: 'Auto-initialized headcount baseline',
-        },
-      });
+      throw new Error(
+        `No approved headcount plan for ${input.department} (${fiscalYear}). HR must set the department cap before raising a requisition.`
+      );
     }
 
     // Count existing active employees in this department

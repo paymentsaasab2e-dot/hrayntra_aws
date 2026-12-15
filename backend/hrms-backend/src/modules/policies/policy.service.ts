@@ -2,6 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import prisma from '../../shared/prisma';
 import { DEFAULT_HR_RULES, mergeRules, TenantHrRules, totalAnnualLeaveDays } from './policy-rules';
+import {
+  DEMO_POLICY_PACKS,
+  DEMO_REGULATIONS,
+  POLICY_REGIONS,
+  getPack,
+  packsForRegion,
+} from './policy-demo-packs';
 
 async function extractPdfText(filePath: string): Promise<string | null> {
   try {
@@ -24,12 +31,15 @@ export class PolicyService {
     return mergeRules(active?.rules as TenantHrRules | null);
   }
 
-  static async listDocuments(tenantId: string) {
+  static async listDocuments(tenantId: string, region?: string) {
+    const where: any = { tenantId };
+    if (region && region !== 'ALL') where.region = region;
     const docs = await prisma.policyDocument.findMany({
-      where: { tenantId },
+      where,
       orderBy: { createdAt: 'desc' },
       include: {
         versions: { orderBy: { version: 'desc' }, take: 3 },
+        regulations: { include: { regulation: true } },
       },
     });
     return docs;
@@ -38,16 +48,206 @@ export class PolicyService {
   static async getDocument(id: string, tenantId: string) {
     const doc = await prisma.policyDocument.findFirst({
       where: { id, tenantId },
-      include: { versions: { orderBy: { version: 'desc' } } },
+      include: {
+        versions: { orderBy: { version: 'desc' } },
+        regulations: { include: { regulation: true } },
+      },
     });
     if (!doc) throw new Error('Policy document not found');
     return doc;
   }
 
+  /** Ensure demo regulation catalog exists for the tenant (idempotent). */
+  static async ensureRegulations(tenantId: string) {
+    const results = [];
+    for (const r of DEMO_REGULATIONS) {
+      const existing = await prisma.regulation.findUnique({
+        where: { tenantId_code: { tenantId, code: r.code } },
+      });
+      if (existing) {
+        results.push(existing);
+        continue;
+      }
+      results.push(
+        await prisma.regulation.create({
+          data: {
+            tenantId,
+            code: r.code,
+            title: r.title,
+            region: r.region,
+            authority: r.authority,
+            summary: r.summary,
+            content: r.content,
+            isDemo: true,
+          },
+        })
+      );
+    }
+    return results;
+  }
+
+  static listRegions() {
+    return POLICY_REGIONS;
+  }
+
+  static listDemoPacks(region?: string) {
+    return packsForRegion(region).map((p) => ({
+      key: p.key,
+      region: p.region,
+      title: p.title,
+      summary: p.summary,
+      regulationCodes: p.regulationCodes,
+      regulations: DEMO_REGULATIONS.filter((r) => p.regulationCodes.includes(r.code)).map((r) => ({
+        code: r.code,
+        title: r.title,
+        authority: r.authority,
+        summary: r.summary,
+      })),
+    }));
+  }
+
+  static async listRegulations(tenantId: string, region?: string) {
+    await this.ensureRegulations(tenantId);
+    const where: any = { tenantId };
+    if (region && region !== 'ALL') where.region = { in: [region, 'GLOBAL'] };
+    return prisma.regulation.findMany({
+      where,
+      orderBy: [{ region: 'asc' }, { code: 'asc' }],
+    });
+  }
+
+  static async linkRegulations(policyDocumentId: string, regulationIds: string[]) {
+    const ids = (regulationIds || []).filter(Boolean);
+    for (const regulationId of ids) {
+      await prisma.policyRegulation.upsert({
+        where: {
+          policyDocumentId_regulationId: { policyDocumentId, regulationId },
+        },
+        create: { policyDocumentId, regulationId },
+        update: {},
+      });
+    }
+  }
+
+  /** Apply a regional demo pack → draft policy with linked regulations. Optionally publish. */
+  static async applyDemoPack(
+    tenantId: string,
+    userId: string,
+    packKey: string,
+    opts?: { publish?: boolean }
+  ) {
+    const pack = getPack(packKey);
+    if (!pack) throw new Error('Unknown policy pack');
+
+    const regulations = await this.ensureRegulations(tenantId);
+    const linked = regulations.filter((r) => pack.regulationCodes.includes(r.code));
+    const rules = mergeRules({
+      leave: { ...DEFAULT_HR_RULES.leave, ...(pack.rules.leave || {}) },
+      attendance: { ...DEFAULT_HR_RULES.attendance, ...(pack.rules.attendance || {}) },
+      exit: { ...DEFAULT_HR_RULES.exit, ...(pack.rules.exit || {}) },
+    } as TenantHrRules);
+
+    // Reuse existing draft for same pack if present
+    let doc = await prisma.policyDocument.findFirst({
+      where: { tenantId, packKey: pack.key, status: 'DRAFT' },
+    });
+
+    if (doc) {
+      doc = await prisma.policyDocument.update({
+        where: { id: doc.id },
+        data: {
+          title: pack.title,
+          region: pack.region,
+          source: 'DEMO_PACK',
+          summary: pack.summary,
+          draftRules: rules as any,
+        },
+      });
+      await prisma.policyRegulation.deleteMany({ where: { policyDocumentId: doc.id } });
+    } else {
+      doc = await prisma.policyDocument.create({
+        data: {
+          tenantId,
+          title: pack.title,
+          category: 'LEAVE_ATTENDANCE',
+          region: pack.region,
+          source: 'DEMO_PACK',
+          packKey: pack.key,
+          summary: pack.summary,
+          draftRules: rules as any,
+          status: 'DRAFT',
+          uploadedByUserId: userId,
+        },
+      });
+    }
+
+    await this.linkRegulations(
+      doc.id,
+      linked.map((r) => r.id)
+    );
+
+    if (opts?.publish) {
+      return this.publish(doc.id, tenantId, userId);
+    }
+    return this.getDocument(doc.id, tenantId);
+  }
+
+  /** Create intentional policy for a customer region with selected regulations. */
+  static async createIntentional(
+    tenantId: string,
+    userId: string,
+    input: {
+      title: string;
+      region?: string;
+      summary?: string;
+      regulationIds?: string[];
+      regulationCodes?: string[];
+      rules?: Partial<TenantHrRules>;
+      publish?: boolean;
+    }
+  ) {
+    await this.ensureRegulations(tenantId);
+    const region = String(input.region || 'IN').toUpperCase();
+    const rules = mergeRules({
+      ...DEFAULT_HR_RULES,
+      ...(input.rules || {}),
+      leave: { ...DEFAULT_HR_RULES.leave, ...(input.rules?.leave || {}) },
+      attendance: { ...DEFAULT_HR_RULES.attendance, ...(input.rules?.attendance || {}) },
+      exit: { ...DEFAULT_HR_RULES.exit, ...(input.rules?.exit || {}) },
+    } as TenantHrRules);
+
+    const doc = await prisma.policyDocument.create({
+      data: {
+        tenantId,
+        title: String(input.title || 'Regional HR Policy').trim(),
+        category: 'LEAVE_ATTENDANCE',
+        region,
+        source: 'MANUAL',
+        summary: input.summary ? String(input.summary).trim() : null,
+        draftRules: rules as any,
+        status: 'DRAFT',
+        uploadedByUserId: userId,
+      },
+    });
+
+    let regulationIds = Array.isArray(input.regulationIds) ? input.regulationIds.filter(Boolean) : [];
+    if (!regulationIds.length && Array.isArray(input.regulationCodes) && input.regulationCodes.length) {
+      const regs = await prisma.regulation.findMany({
+        where: { tenantId, code: { in: input.regulationCodes } },
+        select: { id: true },
+      });
+      regulationIds = regs.map((r) => r.id);
+    }
+    await this.linkRegulations(doc.id, regulationIds);
+
+    if (input.publish) return this.publish(doc.id, tenantId, userId);
+    return this.getDocument(doc.id, tenantId);
+  }
+
   static async createFromUpload(
     tenantId: string,
     userId: string,
-    data: { title: string; file?: Express.Multer.File }
+    data: { title: string; region?: string; file?: Express.Multer.File; regulationIds?: string[] }
   ) {
     const title = String(data.title || 'Leave & Attendance Policy').trim();
     let fileName: string | null = null;
@@ -66,11 +266,13 @@ export class PolicyService {
       }
     }
 
-    return prisma.policyDocument.create({
+    const doc = await prisma.policyDocument.create({
       data: {
         tenantId,
         title,
         category: 'LEAVE_ATTENDANCE',
+        region: String(data.region || 'IN').toUpperCase(),
+        source: data.file ? 'UPLOADED' : 'MANUAL',
         fileName,
         fileUrl,
         mimeType,
@@ -81,18 +283,25 @@ export class PolicyService {
         uploadedByUserId: userId,
       },
     });
+
+    if (data.regulationIds?.length) {
+      await this.ensureRegulations(tenantId);
+      await this.linkRegulations(doc.id, data.regulationIds);
+    }
+
+    return this.getDocument(doc.id, tenantId);
   }
 
-  static async createManual(tenantId: string, userId: string, title: string) {
-    return prisma.policyDocument.create({
-      data: {
-        tenantId,
-        title: title.trim() || 'Leave & Attendance Policy',
-        category: 'LEAVE_ATTENDANCE',
-        draftRules: DEFAULT_HR_RULES as any,
-        status: 'DRAFT',
-        uploadedByUserId: userId,
-      },
+  static async createManual(
+    tenantId: string,
+    userId: string,
+    title: string,
+    opts?: { region?: string; regulationIds?: string[] }
+  ) {
+    return this.createIntentional(tenantId, userId, {
+      title: title.trim() || 'Leave & Attendance Policy',
+      region: opts?.region || 'IN',
+      regulationIds: opts?.regulationIds,
     });
   }
 

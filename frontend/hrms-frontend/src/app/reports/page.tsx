@@ -25,9 +25,11 @@ import {
   Users,
   XCircle,
   CheckCircle2,
+  PieChart,
 } from 'lucide-react'
 import { EmployeeMonthlyAttendanceReport } from '@/modules/reports/components/EmployeeMonthlyAttendanceReport'
 import { TeamAttendanceMusterRoll } from '@/modules/reports/components/TeamAttendanceMusterRoll'
+import { PeopleAnalyticsDashboard } from '@/modules/reports/components/PeopleAnalyticsDashboard'
 import {
   buildMonthlyAttendanceReport,
   defaultMonthYear,
@@ -35,7 +37,7 @@ import {
 } from '@/modules/reports/utils/monthlyAttendanceReport'
 import { PerformanceCycle } from '@/modules/performance/types'
 
-type ReportType = 'attendance' | 'performance' | 'tasks' | 'leave'
+type ReportType = 'people' | 'attendance' | 'performance' | 'tasks' | 'leave'
 
 const formatDate = (d: string) =>
   new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -61,9 +63,15 @@ export default function ReportsPage() {
     hasAction,
   } = useStore()
 
-  const canViewReports = currentUserRole === 'HR' || hasAction('reports_view')
+  const canViewReports =
+    currentUserRole === 'HR' ||
+    currentUserRole === 'Superadmin' ||
+    currentUserRole === 'Manager' ||
+    hasAction('reports_view')
 
-  const [activeTab, setActiveTab] = React.useState<ReportType>('attendance')
+  const [activeTab, setActiveTab] = React.useState<ReportType>(
+    currentUserRole === 'HR' || currentUserRole === 'Superadmin' ? 'people' : 'attendance'
+  )
   const [attendanceViewMode, setAttendanceViewMode] = React.useState<'muster' | 'single'>('muster')
   const [dateRange, setDateRange] = React.useState({ start: '', end: '' })
   const [selectedEmployee, setSelectedEmployee] = React.useState('All')
@@ -80,6 +88,7 @@ export default function ReportsPage() {
   }, [employees, monthlyEmployeeId])
 
   const tabs = [
+    { id: 'people' as const, label: 'People Analytics', icon: PieChart },
     { id: 'attendance' as const, label: 'Attendance', icon: Clock },
     { id: 'performance' as const, label: 'Performance', icon: Target },
     { id: 'tasks' as const, label: 'Tasks', icon: CheckSquare },
@@ -232,13 +241,15 @@ export default function ReportsPage() {
   }, [leaveData])
 
   const activeKPIs =
-    activeTab === 'attendance'
-      ? attendanceKPIs
-      : activeTab === 'tasks'
-        ? taskKPIs
-        : activeTab === 'performance'
-          ? performanceKPIs
-          : leaveKPIs
+    activeTab === 'people'
+      ? []
+      : activeTab === 'attendance'
+        ? attendanceKPIs
+        : activeTab === 'tasks'
+          ? taskKPIs
+          : activeTab === 'performance'
+            ? performanceKPIs
+            : leaveKPIs
 
   const dateEyebrow = React.useMemo(
     () =>
@@ -320,27 +331,31 @@ export default function ReportsPage() {
           compact
           eyebrow={dateEyebrow}
           title="Reports & Analytics"
-          description="Tab-wise workforce reports — attendance sheets, performance scores, tasks, and leave summaries."
+          description="People analytics (attrition, headcount, cost, diversity) plus attendance, performance, tasks, and leave reports."
           actions={
-            <Button variant="outline" onClick={handleExportReport}>
-              <Download className="size-4" />
-              Export Report
-            </Button>
+            activeTab !== 'people' ? (
+              <Button variant="outline" onClick={handleExportReport}>
+                <Download className="size-4" />
+                Export Report
+              </Button>
+            ) : undefined
           }
         />
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {activeKPIs.slice(0, 4).map((kpi) => (
-            <MetricStatCard
-              key={kpi.label}
-              label={kpi.label}
-              value={kpi.value}
-              subtitle={kpi.subtitle}
-              tone={kpi.tone}
-              icon={kpi.icon}
-            />
-          ))}
-        </div>
+        {activeKPIs.length > 0 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {activeKPIs.slice(0, 4).map((kpi) => (
+              <MetricStatCard
+                key={kpi.label}
+                label={kpi.label}
+                value={kpi.value}
+                subtitle={kpi.subtitle}
+                tone={kpi.tone}
+                icon={kpi.icon}
+              />
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="flex flex-wrap gap-2 border-b border-ds-neutral-200 pb-2">
@@ -356,6 +371,8 @@ export default function ReportsPage() {
           </Button>
         ))}
       </div>
+
+      {activeTab === 'people' && <PeopleAnalyticsDashboard />}
 
       {activeTab === 'attendance' && (
         <div className="flex flex-col gap-5">

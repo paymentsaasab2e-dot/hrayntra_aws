@@ -5,13 +5,13 @@ import { useRouter } from 'next/navigation'
 import { PageHeroBanner, SectionCard, Button, FormField, FormFieldInput, Input, Select, Textarea, FormGrid } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
 import { api } from '@/shared/api'
-import { Building2, CalendarDays, Clock, Target, ShieldCheck, Save, Check, Banknote, Layers, SlidersHorizontal, FileCode2 } from 'lucide-react'
-import { ComplianceProfileEditor } from '@/modules/compensation/components/ComplianceProfileEditor'
+import { Building2, CalendarDays, Clock, Target, ShieldCheck, Save, Check, Banknote, Layers, SlidersHorizontal, FileCode2, Bell } from 'lucide-react'
 import { MasterDataManagement } from '@/modules/org/components/MasterDataManagement'
 import { CustomFieldsSettings } from '@/modules/employees/components/CustomFieldsSettings'
 import { TemplatesHub } from '@/modules/templates/components/TemplatesHub'
+import { NotificationSettingsPanel } from '@/modules/notifications/components/NotificationSettingsPanel'
 
-type SettingsTab = 'templates' | 'master-data' | 'organization' | 'custom-fields' | 'leave' | 'attendance' | 'performance' | 'salary' | 'roles'
+type SettingsTab = 'templates' | 'master-data' | 'organization' | 'custom-fields' | 'leave' | 'attendance' | 'performance' | 'salary' | 'roles' | 'notifications'
 
 export default function SettingsPage() {
   const { hasTab } = useStore()
@@ -25,6 +25,7 @@ export default function SettingsPage() {
     if (tab === 'master-data' || tab === 'master') setActiveTab('master-data')
     if (tab === 'organization') setActiveTab('organization')
     if (tab === 'custom-fields' || tab === 'customfields') setActiveTab('custom-fields')
+    if (tab === 'notifications' || tab === 'email') setActiveTab('notifications')
   }, [])
   const [isSaving, setIsSaving] = React.useState(false)
   const [showSuccess, setShowSuccess] = React.useState(false)
@@ -91,6 +92,7 @@ export default function SettingsPage() {
     { id: 'master-data', label: 'Master Data', icon: Layers },
     { id: 'organization', label: 'Organization', icon: Building2 },
     { id: 'custom-fields', label: 'Custom Fields', icon: SlidersHorizontal },
+    { id: 'notifications', label: 'Email & Notifications', icon: Bell },
     { id: 'leave', label: 'Leave', icon: CalendarDays },
     { id: 'attendance', label: 'Attendance', icon: Clock },
     { id: 'performance', label: 'Performance', icon: Target },
@@ -148,19 +150,23 @@ export default function SettingsPage() {
             {activeTab === 'master-data' && <MasterDataManagement />}
             {activeTab === 'organization' && <OrganizationSettings onNavigateMasterData={() => setActiveTab('master-data')} />}
             {activeTab === 'custom-fields' && <CustomFieldsSettings />}
+            {activeTab === 'notifications' && <NotificationSettingsPanel />}
             {activeTab === 'leave' && <LeaveSettings rules={policyRules} onChange={patchRules} />}
             {activeTab === 'attendance' && <AttendanceSettings rules={policyRules} onChange={patchRules} />}
             {activeTab === 'performance' && <PerformanceSettings />}
             {activeTab === 'salary' && (
-              <div className="space-y-4">
-                <div className="pb-4 border-b border-ds-neutral-100">
-                  <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">Salary & CTC templates</h3>
-                  <p className="text-ds-body-sm text-ds-neutral-500 mt-1 max-w-3xl leading-relaxed">
-                    Define how offered CTC splits into Basic, HRA, PF, and other components for onboarding and employee records in HRMS.
-                    Payroll processing stays in your separate payroll application.
-                  </p>
-                </div>
-                <ComplianceProfileEditor />
+              <div className="space-y-4 rounded-xl border border-ds-neutral-200 bg-ds-neutral-50/60 p-5">
+                <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">Moved to Payroll</h3>
+                <p className="text-ds-body-sm text-ds-neutral-600 max-w-2xl leading-relaxed">
+                  Salary structures, country packs, and employee payroll profiles are managed under{' '}
+                  <strong>Payroll → Setup</strong> — the same place you run payroll, revise cycles, and export bank files.
+                </p>
+                <Link
+                  href="/payroll?main=setup&sub=structures"
+                  className="inline-flex items-center rounded-lg bg-ds-brand-navy px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+                >
+                  Open salary structures in Payroll
+                </Link>
               </div>
             )}
             {activeTab === 'roles' && <RoleSettings />}
@@ -851,56 +857,90 @@ function AttendanceSettings({ rules, onChange }: { rules: any; onChange: (patch:
 }
 
 function PerformanceSettings() {
+  const router = useRouter()
+  const [config, setConfig] = React.useState<any>(null)
+  const [error, setError] = React.useState('')
+
+  React.useEffect(() => {
+    api.performance
+      .getConfig()
+      .then((res: any) => setConfig(res?.data || res))
+      .catch((err: any) => setError(err?.message || 'Could not load performance rules'))
+  }, [])
+
+  const weights = config?.weights
+  const rows = weights
+    ? [
+        { label: 'Task completion & delivery', weight: weights.task, note: 'Skipped (and re-balanced) when no tasks were assigned' },
+        { label: 'Attendance & punctuality', weight: weights.attendance },
+        { label: 'Manager rating', weight: weights.manager },
+        { label: 'Leave behaviour', weight: weights.leave, note: 'Shown for information only — not scored' },
+      ]
+    : []
+
   return (
     <div className="space-y-6">
-      <div className="pb-4 border-b border-ds-neutral-100">
-        <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">Performance Configuration</h3>
-        <p className="text-ds-body-xs text-ds-neutral-500 mt-0.5">
-          Review cycle defaults (display only — manage live reviews in the Performance tab).
-        </p>
+      <div className="pb-4 border-b border-ds-neutral-100 flex items-end justify-between gap-4">
+        <div>
+          <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">Performance rules</h3>
+          <p className="text-ds-body-xs text-ds-neutral-500 mt-0.5">
+            Review cycles, goals / KRAs, templates and the rating weights for each employee group are managed on the Performance page.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => router.push('/performance?tab=setup')}>
+            Templates &amp; weights
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => router.push('/performance?tab=cycles')}>
+            Manage review cycles
+          </Button>
+        </div>
       </div>
 
-      <FormGrid cols={2}>
-        <FormField label="Review Frequency">
-          <FormFieldInput>
-            <Select defaultValue="Quarterly">
-              <option value="Quarterly">Quarterly</option>
-              <option value="Biannual">Bi-Annual</option>
-              <option value="Yearly">Yearly</option>
-            </Select>
-          </FormFieldInput>
-        </FormField>
-        <FormField label="Rating Scale">
-          <FormFieldInput>
-            <Select defaultValue="5">
-              <option value="3">1 - 3 (Simple)</option>
-              <option value="5">1 - 5 (Standard)</option>
-              <option value="10">1 - 10 (Detailed)</option>
-            </Select>
-          </FormFieldInput>
-        </FormField>
-      </FormGrid>
+      {error && <p className="text-ds-body-sm text-red-600">{error}</p>}
 
-      <div className="space-y-4">
-         <h4 className="text-[11px] font-bold text-ds-neutral-400 uppercase tracking-wider">Score Weights</h4>
-         <div className="space-y-4 bg-ds-neutral-50 p-5 rounded-xl border border-ds-neutral-200">
-            {[
-              { label: 'Task Completion', weight: '40%' },
-              { label: 'Attendance & Punctuality', weight: '20%' },
-              { label: 'Manager Subjective Feedback', weight: '30%' },
-              { label: 'Peer Feedback', weight: '10%' },
-            ].map(item => (
-              <div key={item.label} className="flex items-center justify-between">
-                <span className="text-ds-body-sm text-ds-neutral-700">{item.label}</span>
-                <span className="text-ds-body-sm font-bold text-ds-brand-navy">{item.weight}</span>
-              </div>
-            ))}
-         </div>
-      </div>
+      {config && (
+        <>
+          <div className="space-y-3">
+            <h4 className="text-[11px] font-bold text-ds-neutral-400 uppercase tracking-wider">Default blend (reviews without a template)</h4>
+            <div className="space-y-3 bg-ds-neutral-50 p-5 rounded-xl border border-ds-neutral-200">
+              {rows.map((item) => (
+                <div key={item.label} className="flex items-center justify-between gap-4">
+                  <div>
+                    <span className="text-ds-body-sm text-ds-neutral-700">{item.label}</span>
+                    {item.note && <p className="text-ds-caption text-ds-neutral-500">{item.note}</p>}
+                  </div>
+                  <span className="text-ds-body-sm font-bold text-ds-brand-navy">{Math.round(item.weight * 100)}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h4 className="text-[11px] font-bold text-ds-neutral-400 uppercase tracking-wider">Rating scale (1 – 5)</h4>
+            <div className="divide-y divide-ds-neutral-100 rounded-xl border border-ds-neutral-200 bg-white">
+              {config.ratingScale.map((r: any) => (
+                <div key={r.value} className="flex items-start gap-4 px-5 py-3">
+                  <span className="flex size-7 items-center justify-center rounded-full bg-ds-brand-navy text-ds-body-sm font-bold text-white">{r.value}</span>
+                  <div>
+                    <p className="text-ds-body-sm font-semibold text-ds-brand-navy">{r.label}</p>
+                    <p className="text-ds-caption text-ds-neutral-500">{r.description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <p className="text-ds-caption text-ds-neutral-500">
+            Comments are required with every rating (at least {config.commentRules.min} characters, {config.commentRules.extreme} for ratings of 1 or 5).
+            Template weights (goals, competencies, values, tasks, attendance, overall) are set by HR in Templates &amp; weights and lock once a cycle starts.
+            Renaming the rating scale per organisation is planned for a later release.
+          </p>
+        </>
+      )}
     </div>
   )
 }
-
 function RoleSettings() {
   const router = useRouter()
   const roles = [

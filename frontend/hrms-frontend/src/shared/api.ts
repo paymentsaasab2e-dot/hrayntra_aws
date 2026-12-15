@@ -1,6 +1,15 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000/api';
+const AUTH_STORAGE_KEY = 'hrms_auth_session';
+export const AUTH_EXPIRED_EVENT = 'hrms:auth-expired';
 
-async function apiFetch(endpoint: string, options: RequestInit = {}) {
+function clearClientAuth() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem('token');
+  localStorage.removeItem(AUTH_STORAGE_KEY);
+  window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+}
+
+async function apiFetch(endpoint: string, options: RequestInit = {}, retried = false) {
   const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
 
   const headers: Record<string, string> = {
@@ -16,17 +25,29 @@ async function apiFetch(endpoint: string, options: RequestInit = {}) {
       headers,
     });
   } catch {
+    // Brief retry covers backend restarts / seed windows without wiping the session.
+    if (!retried) {
+      await new Promise((r) => setTimeout(r, 600));
+      return apiFetch(endpoint, options, true);
+    }
     throw new Error(`Unable to reach HRMS backend at ${API_BASE_URL}.`);
   }
 
   const data = await response.json().catch(() => ({}));
 
-  if (response.status === 401 && token && typeof window !== 'undefined') {
-    localStorage.removeItem('token');
+  if (
+    response.status === 401 &&
+    typeof window !== 'undefined' &&
+    endpoint !== '/auth/login'
+  ) {
+    // Seed/restart invalidates JWTs — force a real logout so pages stop firing authed calls.
+    clearClientAuth();
   }
 
   if (!response.ok) {
-    throw new Error(data.message || 'Something went wrong');
+    const err: Error & { missing?: string[] } = new Error(data.message || 'Something went wrong');
+    if (Array.isArray(data.missing)) err.missing = data.missing;
+    throw err;
   }
 
   return data;
@@ -198,20 +219,41 @@ export const api = {
     getActive: () => apiFetch('/policies/active'),
     updateActive: (rules: Record<string, unknown>) =>
       apiFetch('/policies/active', { method: 'PATCH', body: JSON.stringify({ rules }) }),
-    list: () => apiFetch('/policies'),
+    list: (region?: string) =>
+      apiFetch(`/policies${region && region !== 'ALL' ? `?region=${encodeURIComponent(region)}` : ''}`),
+    listRegions: () => apiFetch('/policies/regions'),
+    listPacks: (region?: string) =>
+      apiFetch(`/policies/packs${region && region !== 'ALL' ? `?region=${encodeURIComponent(region)}` : ''}`),
+    listRegulations: (region?: string) =>
+      apiFetch(`/policies/regulations${region && region !== 'ALL' ? `?region=${encodeURIComponent(region)}` : ''}`),
+    applyPack: (packKey: string, publish?: boolean) =>
+      apiFetch('/policies/packs/apply', {
+        method: 'POST',
+        body: JSON.stringify({ packKey, publish: Boolean(publish) }),
+      }),
+    createIntentional: (data: {
+      title: string
+      region?: string
+      summary?: string
+      regulationIds?: string[]
+      regulationCodes?: string[]
+      publish?: boolean
+    }) => apiFetch('/policies/intentional', { method: 'POST', body: JSON.stringify(data) }),
     getById: (id: string) => apiFetch(`/policies/${id}`),
-    createManual: (title: string) =>
-      apiFetch('/policies', { method: 'POST', body: JSON.stringify({ title }) }),
+    createManual: (title: string, region?: string) =>
+      apiFetch('/policies', { method: 'POST', body: JSON.stringify({ title, region }) }),
     updateRules: (id: string, rules: Record<string, unknown>) =>
       apiFetch(`/policies/${id}/rules`, { method: 'PATCH', body: JSON.stringify({ rules }) }),
     publish: (id: string) => apiFetch(`/policies/${id}/publish`, { method: 'POST' }),
     acknowledge: (versionId: string) =>
       apiFetch(`/policies/versions/${versionId}/acknowledge`, { method: 'POST' }),
-    upload: async (title: string, file: File) => {
+    upload: async (title: string, file: File, opts?: { region?: string; regulationIds?: string[] }) => {
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
       const form = new FormData()
       form.append('title', title)
       form.append('file', file)
+      if (opts?.region) form.append('region', opts.region)
+      if (opts?.regulationIds?.length) form.append('regulationIds', JSON.stringify(opts.regulationIds))
       const response = await fetch(`${API_BASE_URL}/policies/upload`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -580,6 +622,45 @@ export const api = {
     delete: (id: string) => apiFetch(`/projects/${id}`, { method: 'DELETE' }),
   },
 
+  // ── Timesheets & project billing ──
+  timesheets: {
+    seedDemo: () => apiFetch('/timesheets/demo/seed', { method: 'POST' }),
+    list: (params?: {
+      from?: string
+      to?: string
+      status?: string
+      projectId?: string
+      employeeId?: string
+      pendingApproval?: boolean
+    }) => {
+      const q = new URLSearchParams()
+      if (params?.from) q.set('from', params.from)
+      if (params?.to) q.set('to', params.to)
+      if (params?.status) q.set('status', params.status)
+      if (params?.projectId) q.set('projectId', params.projectId)
+      if (params?.employeeId) q.set('employeeId', params.employeeId)
+      if (params?.pendingApproval) q.set('pendingApproval', '1')
+      const qs = q.toString()
+      return apiFetch(`/timesheets${qs ? `?${qs}` : ''}`)
+    },
+    create: (data: any) => apiFetch('/timesheets', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: string, data: any) => apiFetch(`/timesheets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    remove: (id: string) => apiFetch(`/timesheets/${id}`, { method: 'DELETE' }),
+    submit: (ids: string[]) => apiFetch('/timesheets/submit', { method: 'POST', body: JSON.stringify({ ids }) }),
+    review: (id: string, data: { decision: 'APPROVE' | 'REJECT'; note?: string }) =>
+      apiFetch(`/timesheets/${id}/review`, { method: 'POST', body: JSON.stringify(data) }),
+    reviewBulk: (data: { ids: string[]; decision: 'APPROVE' | 'REJECT'; note?: string }) =>
+      apiFetch('/timesheets/review-bulk', { method: 'POST', body: JSON.stringify(data) }),
+    utilisation: (params?: { from?: string; to?: string; projectId?: string }) => {
+      const q = new URLSearchParams()
+      if (params?.from) q.set('from', params.from)
+      if (params?.to) q.set('to', params.to)
+      if (params?.projectId) q.set('projectId', params.projectId)
+      const qs = q.toString()
+      return apiFetch(`/timesheets/utilisation${qs ? `?${qs}` : ''}`)
+    },
+  },
+
   // ── Assets ──
   assets: {
     getAll: () => apiFetch('/assets'),
@@ -612,8 +693,61 @@ export const api = {
 
   // ── Performance ──
   performance: {
-    getAll: (filters?: { employeeId?: string; status?: string; cycleType?: string }) => {
+    getConfig: () => apiFetch('/performance/config'),
+    // Review cycles (HR)
+    listCycles: () => apiFetch('/performance/cycles'),
+    createCycle: (data: any) => apiFetch('/performance/cycles', { method: 'POST', body: JSON.stringify(data) }),
+    updateCycle: (id: string, data: any) =>
+      apiFetch(`/performance/cycles/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCycle: (id: string) => apiFetch(`/performance/cycles/${id}`, { method: 'DELETE' }),
+    startCycle: (id: string) => apiFetch(`/performance/cycles/${id}/start`, { method: 'POST' }),
+    cycleSummary: (id: string) => apiFetch(`/performance/cycles/${id}/summary`),
+    remindCycle: (id: string) => apiFetch(`/performance/cycles/${id}/remind`, { method: 'POST' }),
+    publishCycle: (id: string) => apiFetch(`/performance/cycles/${id}/publish`, { method: 'POST' }),
+    closeCycle: (id: string) => apiFetch(`/performance/cycles/${id}/close`, { method: 'POST' }),
+    // Review steps
+    submitReviewerReview: (id: string, data: { rating: number; comments: string }) =>
+      apiFetch(`/performance/${id}/reviewer-review`, { method: 'PATCH', body: JSON.stringify(data) }),
+    acknowledge: (id: string, data: { response: 'AGREE' | 'DISAGREE'; comment?: string }) =>
+      apiFetch(`/performance/${id}/acknowledge`, { method: 'POST', body: JSON.stringify(data) }),
+    calibrate: (id: string, data: { rating: number; reason: string }) =>
+      apiFetch(`/performance/${id}/calibrate`, { method: 'POST', body: JSON.stringify(data) }),
+    openGoalSetting: (cycleId: string) => apiFetch(`/performance/cycles/${cycleId}/open-goals`, { method: 'POST' }),
+    // Goals / KRAs
+    getGoalSheet: (cycleId: string, employeeId?: string) => {
+      const p = new URLSearchParams({ cycleId });
+      if (employeeId) p.set('employeeId', employeeId);
+      return apiFetch(`/performance/goals/sheet?${p}`);
+    },
+    getGoalTeam: (cycleId: string) => apiFetch(`/performance/goals/team?cycleId=${cycleId}`),
+    addGoal: (sheetId: string, data: any) =>
+      apiFetch(`/performance/goals/sheets/${sheetId}/goals`, { method: 'POST', body: JSON.stringify(data) }),
+    updateGoal: (goalId: string, data: any) =>
+      apiFetch(`/performance/goals/${goalId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteGoal: (goalId: string) => apiFetch(`/performance/goals/${goalId}`, { method: 'DELETE' }),
+    getLinkableTasks: (sheetId: string) => apiFetch(`/performance/goals/sheets/${sheetId}/tasks`),
+    setGoalTasks: (goalId: string, taskIds: string[]) =>
+      apiFetch(`/performance/goals/${goalId}/tasks`, { method: 'PUT', body: JSON.stringify({ taskIds }) }),
+    submitGoalSheet: (sheetId: string) => apiFetch(`/performance/goals/sheets/${sheetId}/submit`, { method: 'POST' }),
+    approveGoalSheet: (sheetId: string) => apiFetch(`/performance/goals/sheets/${sheetId}/approve`, { method: 'POST' }),
+    requestGoalChanges: (sheetId: string, note: string) =>
+      apiFetch(`/performance/goals/sheets/${sheetId}/request-changes`, { method: 'POST', body: JSON.stringify({ note }) }),
+    // Library & templates (HR)
+    listLibrary: () => apiFetch('/performance/library'),
+    seedLibrary: () => apiFetch('/performance/library/seed', { method: 'POST' }),
+    saveLibraryItem: (id: string | null, data: any) =>
+      apiFetch(id ? `/performance/library/${id}` : '/performance/library', { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
+    deleteLibraryItem: (id: string) => apiFetch(`/performance/library/${id}`, { method: 'DELETE' }),
+    listTemplates: () => apiFetch('/performance/templates'),
+    saveTemplate: (id: string | null, data: any) =>
+      apiFetch(id ? `/performance/templates/${id}` : '/performance/templates', { method: id ? 'PUT' : 'POST', body: JSON.stringify(data) }),
+    setDefaultTemplate: (id: string) => apiFetch(`/performance/templates/${id}/default`, { method: 'POST' }),
+    deleteTemplate: (id: string) => apiFetch(`/performance/templates/${id}`, { method: 'DELETE' }),
+    skipStage: (id: string, note: string) =>
+      apiFetch(`/performance/${id}/skip-stage`, { method: 'POST', body: JSON.stringify({ note }) }),
+    getAll: (filters?: { employeeId?: string; status?: string; cycleType?: string; cycleId?: string }) => {
       const params = new URLSearchParams();
+      if (filters?.cycleId) params.set('cycleId', filters.cycleId);
       if (filters?.employeeId) params.set('employeeId', filters.employeeId);
       if (filters?.status) params.set('status', filters.status);
       if (filters?.cycleType) params.set('cycleType', filters.cycleType);
@@ -624,9 +758,12 @@ export const api = {
     getMyReviews: () => apiFetch('/performance/my'),
     create: (data: any) => apiFetch('/performance', { method: 'POST', body: JSON.stringify(data) }),
     update: (id: string, data: any) => apiFetch(`/performance/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-    submitSelfReview: (id: string, data: { rating: number; comments: string }) =>
+    submitSelfReview: (id: string, data: { rating: number; comments: string; items?: any[] }) =>
       apiFetch(`/performance/${id}/self-review`, { method: 'PATCH', body: JSON.stringify(data) }),
-    submitManagerReview: (id: string, data: { rating: number; feedback: string }) =>
+    submitManagerReview: (
+      id: string,
+      data: { rating: number; feedback: string; items?: any[]; recommendPromotion?: boolean; promotionComment?: string }
+    ) =>
       apiFetch(`/performance/${id}/manager-review`, { method: 'PATCH', body: JSON.stringify(data) }),
     delete: (id: string) => apiFetch(`/performance/${id}`, { method: 'DELETE' }),
     compute: (data: { employeeId: string; cycle: string; cycleType?: string; managerScore?: number }) =>
@@ -804,11 +941,17 @@ export const api = {
       apiFetch(`/compensation/planning/recommendations/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     applyCycle: (cycleId: string) =>
       apiFetch(`/compensation/planning/cycles/${cycleId}/apply`, { method: 'POST' }),
+    seedDemo: () => apiFetch('/compensation/planning/demo/seed', { method: 'POST' }),
   },
 
   // ── Succession Planning, Skill Matrix & 9-Box Grid ──
   talentSuccession: {
     seedSkills: () => apiFetch('/performance/succession/skills/seed-standards', { method: 'POST' }),
+    seedDemo: (year?: string) =>
+      apiFetch('/performance/succession/demo/seed', {
+        method: 'POST',
+        body: JSON.stringify({ year: year || '2026' }),
+      }),
     listSkills: (category?: string) =>
       apiFetch(`/performance/succession/skills${category ? `?category=${encodeURIComponent(category)}` : ''}`),
     getEmployeeSkillMatrix: (employeeId: string) =>
@@ -836,6 +979,18 @@ export const api = {
       }),
   },
 
+  // ── People analytics (attrition / headcount / cost / diversity) + home pulse ──
+  analytics: {
+    people: (params?: { department?: string; months?: number }) => {
+      const q = new URLSearchParams()
+      if (params?.department) q.set('department', params.department)
+      if (params?.months) q.set('months', String(params.months))
+      const qs = q.toString()
+      return apiFetch(`/analytics/people${qs ? `?${qs}` : ''}`)
+    },
+    homePulse: () => apiFetch('/analytics/home-pulse'),
+  },
+
   // ── Workforce Planning (Headcount Budget vs Actual) ──
   workforce: {
     seedHeadcountPlans: (fiscalYear?: string) =>
@@ -861,5 +1016,251 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ approvalNotes }),
       }),
+  },
+
+  // ── Continuous feedback, kudos, 1:1s, 360 ──
+  feedback: {
+    seedDemo: () => apiFetch('/feedback/demo/seed', { method: 'POST' }),
+    listFeed: (params?: { kind?: string; employeeId?: string; mine?: boolean }) => {
+      const q = new URLSearchParams()
+      if (params?.kind) q.set('kind', params.kind)
+      if (params?.employeeId) q.set('employeeId', params.employeeId)
+      if (params?.mine) q.set('mine', '1')
+      const qs = q.toString()
+      return apiFetch(`/feedback/feed${qs ? `?${qs}` : ''}`)
+    },
+    createFeedItem: (data: {
+      kind: 'KUDOS' | 'PEER' | 'NOTE'
+      toEmployeeId: string
+      message: string
+      visibility?: 'PUBLIC' | 'MANAGER' | 'PRIVATE'
+      tags?: string[]
+    }) => apiFetch('/feedback/feed', { method: 'POST', body: JSON.stringify(data) }),
+    listOneOnOnes: (params?: { employeeId?: string; status?: string }) => {
+      const q = new URLSearchParams()
+      if (params?.employeeId) q.set('employeeId', params.employeeId)
+      if (params?.status) q.set('status', params.status)
+      const qs = q.toString()
+      return apiFetch(`/feedback/one-on-ones${qs ? `?${qs}` : ''}`)
+    },
+    scheduleOneOnOne: (data: { employeeId: string; scheduledAt: string; agenda?: string }) =>
+      apiFetch('/feedback/one-on-ones', { method: 'POST', body: JSON.stringify(data) }),
+    updateOneOnOne: (id: string, data: any) =>
+      apiFetch(`/feedback/one-on-ones/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    list360Cycles: () => apiFetch('/feedback/360/cycles'),
+    create360Cycle: (data: { name: string; description?: string; dueAt?: string }) =>
+      apiFetch('/feedback/360/cycles', { method: 'POST', body: JSON.stringify(data) }),
+    open360Cycle: (id: string) => apiFetch(`/feedback/360/cycles/${id}/open`, { method: 'POST' }),
+    close360Cycle: (id: string) => apiFetch(`/feedback/360/cycles/${id}/close`, { method: 'POST' }),
+    add360Assignments: (
+      id: string,
+      data: { subjectEmployeeId: string; raters: { userId: string; relationship?: string }[] }
+    ) => apiFetch(`/feedback/360/cycles/${id}/assignments`, { method: 'POST', body: JSON.stringify(data) }),
+    cycle360Summary: (id: string) => apiFetch(`/feedback/360/cycles/${id}/summary`),
+    my360Assignments: () => apiFetch('/feedback/360/mine'),
+    submit360Response: (
+      id: string,
+      data: { overallRating: number; strengths: string; improvements?: string; comments?: string }
+    ) => apiFetch(`/feedback/360/assignments/${id}/submit`, { method: 'POST', body: JSON.stringify(data) }),
+  },
+
+  // ── Notifications (persisted inbox + email / in-app switches) ──
+  notifications: {
+    list: (opts?: { unread?: boolean; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (opts?.unread) q.set('unread', 'true');
+      if (opts?.limit) q.set('limit', String(opts.limit));
+      const qs = q.toString();
+      return apiFetch(`/notifications${qs ? `?${qs}` : ''}`);
+    },
+    markRead: (id: string) => apiFetch(`/notifications/${id}/read`, { method: 'POST' }),
+    markAllRead: () => apiFetch('/notifications/read-all', { method: 'POST' }),
+    getSettings: () => apiFetch('/notifications/settings'),
+    updateSettings: (data: {
+      inAppEnabled?: boolean;
+      emailEnabled?: boolean;
+      events?: Record<string, { inApp?: boolean; email?: boolean }>;
+    }) => apiFetch('/notifications/settings', { method: 'PUT', body: JSON.stringify(data) }),
+    getMyPreferences: () => apiFetch('/notifications/preferences/me'),
+    updateMyPreferences: (data: {
+      inApp?: boolean;
+      email?: boolean;
+      events?: Record<string, { inApp?: boolean; email?: boolean }>;
+    }) => apiFetch('/notifications/preferences/me', { method: 'PUT', body: JSON.stringify(data) }),
+  },
+
+  // ── HR Letters (templates, issue, history) ──
+  letters: {
+    catalog: () => apiFetch('/letters/catalog'),
+    listTemplates: () => apiFetch('/letters/templates'),
+    seedTemplates: () => apiFetch('/letters/templates/seed-standards', { method: 'POST' }),
+    createTemplate: (data: any) =>
+      apiFetch('/letters/templates', { method: 'POST', body: JSON.stringify(data) }),
+    updateTemplate: (id: string, data: any) =>
+      apiFetch(`/letters/templates/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    preview: (data: { templateId?: string; draft?: any; employeeId: string; extra?: Record<string, string> }) =>
+      apiFetch('/letters/preview', { method: 'POST', body: JSON.stringify(data) }),
+    issue: (data: {
+      templateId: string;
+      employeeId: string;
+      extra?: Record<string, string>;
+      sendEmail?: boolean;
+      allowMissing?: boolean;
+    }) => apiFetch('/letters/issue', { method: 'POST', body: JSON.stringify(data) }),
+    listIssued: (params?: { employeeId?: string; letterType?: string }) => {
+      const q = new URLSearchParams();
+      if (params?.employeeId) q.set('employeeId', params.employeeId);
+      if (params?.letterType) q.set('letterType', params.letterType);
+      const qs = q.toString();
+      return apiFetch(`/letters/issued${qs ? `?${qs}` : ''}`);
+    },
+    listMine: () => apiFetch('/letters/mine'),
+    getIssued: (id: string) => apiFetch(`/letters/issued/${id}`),
+    resendEmail: (id: string) => apiFetch(`/letters/issued/${id}/send-email`, { method: 'POST' }),
+  },
+
+  // ── Payroll & Statutory (PAY-01 … PAY-10) ──
+  payroll: {
+    seedDemo: () => apiFetch('/payroll/demo/seed', { method: 'POST' }),
+    listProfiles: () => apiFetch('/payroll/profiles'),
+    upsertProfile: (data: any) => apiFetch('/payroll/profiles', { method: 'PUT', body: JSON.stringify(data) }),
+    listEmployeeSummaries: () => apiFetch('/payroll/employee-summaries'),
+    getEmployeeDossier: (employeeId: string) =>
+      apiFetch(`/payroll/employees/${encodeURIComponent(employeeId)}/dossier`),
+    listRevisions: (employeeId?: string) =>
+      apiFetch(`/payroll/revisions${employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : ''}`),
+    createRevision: (data: {
+      employeeId: string
+      newCtc: number
+      effectiveFrom: string
+      arrearsMonths?: number
+      reason?: string
+    }) => apiFetch('/payroll/revisions', { method: 'POST', body: JSON.stringify(data) }),
+    listInvestments: (financialYear?: string) =>
+      apiFetch(`/payroll/investments${financialYear ? `?financialYear=${encodeURIComponent(financialYear)}` : ''}`),
+    upsertInvestment: (data: any) =>
+      apiFetch('/payroll/investments', { method: 'POST', body: JSON.stringify(data) }),
+    verifyInvestment: (id: string, approve: boolean, hrNote?: string) =>
+      apiFetch(`/payroll/investments/${id}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ approve, hrNote }),
+      }),
+    listClaims: (status?: string) =>
+      apiFetch(`/payroll/claims${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    createClaim: (data: any) => apiFetch('/payroll/claims', { method: 'POST', body: JSON.stringify(data) }),
+    decideClaim: (id: string, approve: boolean) =>
+      apiFetch(`/payroll/claims/${id}/decide`, { method: 'POST', body: JSON.stringify({ approve }) }),
+    listLoans: (status?: string) =>
+      apiFetch(`/payroll/loans${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+    createLoan: (data: any) => apiFetch('/payroll/loans', { method: 'POST', body: JSON.stringify(data) }),
+    getOtConfig: () => apiFetch('/payroll/ot-config'),
+    upsertOtConfig: (data: any) => apiFetch('/payroll/ot-config', { method: 'PUT', body: JSON.stringify(data) }),
+    checklist: (period?: string) =>
+      apiFetch(`/payroll/checklist${period ? `?period=${encodeURIComponent(period)}` : ''}`),
+    listRuns: () => apiFetch('/payroll/runs'),
+    getRun: (id: string) => apiFetch(`/payroll/runs/${id}`),
+    runPayroll: (
+      period: string,
+      force?: boolean,
+      extra?: { runType?: string; bonusAmount?: number; employeeIds?: string[]; notes?: string; code?: string }
+    ) =>
+      apiFetch('/payroll/runs', {
+        method: 'POST',
+        body: JSON.stringify({ period, force, ...(extra || {}) }),
+      }),
+    markPaid: (id: string) => apiFetch(`/payroll/runs/${id}/mark-paid`, { method: 'POST' }),
+
+    // PAY-11…24
+    listHolds: (period?: string) =>
+      apiFetch(`/payroll/holds${period ? `?period=${encodeURIComponent(period)}` : ''}`),
+    createHold: (data: { employeeId: string; period: string; reason: string }) =>
+      apiFetch('/payroll/holds', { method: 'POST', body: JSON.stringify(data) }),
+    releaseHold: (id: string) => apiFetch(`/payroll/holds/${id}/release`, { method: 'POST' }),
+    listLocks: () => apiFetch('/payroll/locks'),
+    lockPeriod: (period: string) =>
+      apiFetch('/payroll/locks/lock', { method: 'POST', body: JSON.stringify({ period }) }),
+    unlockPeriod: (period: string, reason: string) =>
+      apiFetch('/payroll/locks/unlock', { method: 'POST', body: JSON.stringify({ period, reason }) }),
+    listAudit: (limit?: number) =>
+      apiFetch(`/payroll/audit${limit ? `?limit=${limit}` : ''}`),
+    runOffcycle: (data: {
+      period: string
+      runType?: string
+      bonusAmount?: number
+      employeeIds?: string[]
+      notes?: string
+    }) => apiFetch('/payroll/runs/offcycle', { method: 'POST', body: JSON.stringify(data) }),
+    getVariance: (runId: string) => apiFetch(`/payroll/runs/${runId}/variance`),
+    getTemplate: () => apiFetch('/payroll/payslip-template'),
+    upsertTemplate: (data: any) =>
+      apiFetch('/payroll/payslip-template', { method: 'PUT', body: JSON.stringify(data) }),
+    generatePayslip: (payslipId: string) =>
+      apiFetch(`/payroll/payslips/${payslipId}/generate`, { method: 'POST' }),
+    emailPayslip: (payslipId: string) =>
+      apiFetch(`/payroll/payslips/${payslipId}/email`, { method: 'POST' }),
+    exportBank: (runId: string, bank?: string) =>
+      apiFetch(`/payroll/runs/${runId}/bank-file${bank ? `?bank=${encodeURIComponent(bank)}` : ''}`),
+    exportPf: (runId: string) => apiFetch(`/payroll/runs/${runId}/pf-ecr`),
+    exportEsic: (runId: string) => apiFetch(`/payroll/runs/${runId}/esic`),
+    exportTally: (runId: string) => apiFetch(`/payroll/runs/${runId}/tally`),
+    yearEndForms: (financialYear?: string) =>
+      apiFetch(
+        `/payroll/year-end-forms${financialYear ? `?financialYear=${encodeURIComponent(financialYear)}` : ''}`
+      ),
+    exitBenefits: (employeeId: string, params?: { lastWorkingDay?: string; leaveEncashDays?: number }) => {
+      const q = new URLSearchParams()
+      if (params?.lastWorkingDay) q.set('lastWorkingDay', params.lastWorkingDay)
+      if (params?.leaveEncashDays != null) q.set('leaveEncashDays', String(params.leaveEncashDays))
+      const qs = q.toString()
+      return apiFetch(`/payroll/exit-benefits/${employeeId}${qs ? `?${qs}` : ''}`)
+    },
+    listFnf: () => apiFetch('/payroll/fnf'),
+    createFnf: (data: any) => apiFetch('/payroll/fnf', { method: 'POST', body: JSON.stringify(data) }),
+    approveFnf: (id: string) => apiFetch(`/payroll/fnf/${id}/approve`, { method: 'POST' }),
+
+    // International packs (common workflows; params/docs change)
+    listCountryPacks: () => apiFetch('/payroll/country-packs'),
+    getCountryPack: (code: string) => apiFetch(`/payroll/country-packs/${encodeURIComponent(code)}`),
+    createCountryPack: (data: {
+      code: string
+      name: string
+      currency: string
+      currencySymbol?: string
+      cloneFrom?: string
+      baseEngine?: string
+      structureHint?: string
+      documents?: any[]
+      statutoryNotes?: string[]
+    }) => apiFetch('/payroll/country-packs', { method: 'POST', body: JSON.stringify(data) }),
+    deleteCountryPack: (id: string) =>
+      apiFetch(`/payroll/country-packs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    createCountryPackFromDocument: async (form: FormData) => {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null
+      const base = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000/api'
+      let response: Response
+      try {
+        response = await fetch(`${base}/payroll/country-packs/from-document`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: form,
+        })
+      } catch {
+        throw new Error(`Unable to reach HRMS backend at ${base}.`)
+      }
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.message || 'Upload failed')
+      return data
+    },
+    listPayrollDocuments: (params?: { employeeId?: string; countryCode?: string }) => {
+      const q = new URLSearchParams()
+      if (params?.employeeId) q.set('employeeId', params.employeeId)
+      if (params?.countryCode) q.set('countryCode', params.countryCode)
+      const qs = q.toString()
+      return apiFetch(`/payroll/documents${qs ? `?${qs}` : ''}`)
+    },
+    upsertPayrollDocument: (data: any) =>
+      apiFetch('/payroll/documents', { method: 'POST', body: JSON.stringify(data) }),
+    employeeDocChecklist: (employeeId: string) =>
+      apiFetch(`/payroll/employees/${employeeId}/doc-checklist`),
   },
 };

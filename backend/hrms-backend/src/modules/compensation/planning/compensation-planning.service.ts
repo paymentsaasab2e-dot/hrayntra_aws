@@ -1,5 +1,10 @@
 import prisma from '../../../shared/prisma';
 import { logger } from '../../../shared/logger';
+import { PolicyService } from '../../policies/policy.service';
+import {
+  findGradeForEmployee,
+  gradeMidpoint as gradeMidpointValue,
+} from '../../master-data/master-data.helpers';
 
 export interface CreateCompensationCycleInput {
   name: string;
@@ -148,11 +153,15 @@ export class CompensationPlanningService {
     });
     if (!cycle) throw new Error('Compensation cycle not found');
 
+    const masterData = (await PolicyService.getActiveRules(tenantId)).masterData;
+
     const employees = await prisma.employee.findMany({
       where: { tenantId, status: 'ACTIVE' },
       include: {
         compensation: true,
         performanceReviews: {
+          // Only published results count toward increments
+          where: { status: 'Completed' },
           orderBy: { createdAt: 'desc' },
           take: 1,
         },
@@ -172,14 +181,25 @@ export class CompensationPlanningService {
         }
       }
 
-      // Assume Grade midpoint ~ baseline depending on designation level
-      const gradeMidpoint = 800000;
+      // Grade midpoint from Master Data (designation → grade band); fallback to a flat baseline
+      const gradeMidpoint =
+        gradeMidpointValue(findGradeForEmployee(masterData, emp.designation, emp.department)) ?? 800000;
       const { compaRatio } = this.calculateCompaRatio(currentCtc, gradeMidpoint);
 
-      // Latest review rating or default solid performer 3.8
-      const rating = emp.performanceReviews[0]?.metrics?.finalScore
-        ? (emp.performanceReviews[0].metrics.finalScore / 20) // Convert out of 100 to 5-star
-        : 3.8;
+      // Latest PUBLISHED review: prefer the human rating (reviewer, then manager), else score/20.
+      // With no published review we use a neutral 3.0 ("Meets Expectations") and say so in the notes.
+      const latestReview = emp.performanceReviews[0];
+      // Calibrated (HR) rating wins, then reviewing manager, then reporting manager
+      const humanRating =
+        latestReview?.calibration?.ratingAfter ??
+        latestReview?.reviewerAssessment?.rating ??
+        latestReview?.managerAssessment?.rating;
+      const hasRating = Boolean(humanRating || latestReview?.metrics?.finalScore);
+      const rating = humanRating
+        ? humanRating
+        : latestReview?.metrics?.finalScore
+          ? latestReview.metrics.finalScore / 20
+          : 3.0;
 
       const recommendedPercent = this.getRecommendedHike(rating, compaRatio);
       const recommendedHikeAmount = Math.round((currentCtc * recommendedPercent) / 100);
@@ -203,7 +223,13 @@ export class CompensationPlanningService {
           recommendedPercent,
           recommendedHikeAmount,
           newProposedCtc,
-          managerNotes: `Generated via rating ${Math.round(rating * 10) / 10} and compa-ratio ${compaRatio}%`,
+          managerNotes:
+            (hasRating
+              ? `Generated via rating ${Math.round(rating * 10) / 10} and compa-ratio ${compaRatio}%`
+              : `No published performance review found — neutral rating 3.0 assumed. Compa-ratio ${compaRatio}%`) +
+            (latestReview?.promotionRecommended
+              ? ` Promotion recommended${latestReview.promotionComment ? `: ${latestReview.promotionComment}` : ''}.`
+              : ''),
           status: 'SUBMITTED',
         },
         update: {
@@ -399,6 +425,62 @@ export class CompensationPlanningService {
       cycleCode: cycle.code,
       appliedCount,
       effectiveDate: cycle.effectiveDate,
+    };
+  }
+
+  /**
+   * One-click demo: create (or refresh) a planning cycle and generate merit recommendations
+   * from published (Completed) performance reviews — same track as Performance → Comp.
+   */
+  static async seedDemo(tenantId: string) {
+    const code = 'INC-DEMO-2026';
+    let cycle = await prisma.compensationCycle.findUnique({
+      where: { tenantId_code: { tenantId, code } },
+    });
+
+    if (!cycle) {
+      cycle = await this.createCycle(tenantId, {
+        name: 'Demo Merit Cycle FY2026-27',
+        code,
+        fiscalYear: 'FY2026-27',
+        effectiveDate: '2026-04-01',
+        totalBudgetAmount: 5000000,
+        currency: 'INR',
+        overallHikePercent: 10,
+      });
+    } else if (cycle.status === 'APPLIED' || cycle.status === 'CLOSED') {
+      // Reset so demo can be re-run after apply
+      await prisma.employeeIncrementRecommendation.deleteMany({ where: { cycleId: cycle.id } });
+      await prisma.departmentBudgetPool.deleteMany({ where: { cycleId: cycle.id } });
+      cycle = await prisma.compensationCycle.update({
+        where: { id: cycle.id },
+        data: { status: 'PLANNING', totalBudgetAmount: 5000000, overallHikePercent: 10 },
+      });
+    }
+
+    const completedReviews = await prisma.performanceReview.count({
+      where: { status: 'Completed', employee: { tenantId } },
+    });
+
+    const result = await this.generateRecommendationsForCycle(tenantId, cycle.id);
+
+    logger.info('compensation.demo.seeded', {
+      tenantId,
+      cycleId: cycle.id,
+      recommendations: result.totalRecommendations,
+      completedReviews,
+    });
+
+    return {
+      cycleId: cycle.id,
+      cycleCode: cycle.code,
+      cycleName: cycle.name,
+      recommendations: result.totalRecommendations,
+      completedReviewsUsed: completedReviews,
+      note:
+        completedReviews === 0
+          ? 'No published reviews yet — recommendations used neutral rating 3.0. Publish a Performance cycle for rating-driven merit.'
+          : `Merit grid used ${completedReviews} published review(s).`,
     };
   }
 
