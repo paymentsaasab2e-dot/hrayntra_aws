@@ -41,5 +41,22 @@ module.exports = {
         GCI_INDEXER_LOG: '/var/log/gci/gci-indexer.log',
       },
     },
+    // Optional: run when ../backendphase3/hrms-backend is on the host.
+    // Phase 2 also auto-spawns this as a child; PM2 keeps it up across restarts.
+    {
+      name: 'hrms-backend',
+      cwd: `${__dirname}/../backendphase3/hrms-backend`,
+      script: 'dist/server.js',
+      interpreter: 'node',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_restarts: 15,
+      min_uptime: '10s',
+      env: {
+        NODE_ENV: 'production',
+        PORT: '5000',
+      },
+    },
   ],
 };

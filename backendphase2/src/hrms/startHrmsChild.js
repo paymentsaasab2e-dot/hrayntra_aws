@@ -12,7 +12,23 @@ import { resolveHrmsChildEnv } from './resolveHrmsEnv.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const phase2Root = path.resolve(__dirname, '../..');
 const repoRoot = path.resolve(phase2Root, '..');
-const hrmsRoot = path.join(repoRoot, 'backendphase3', 'hrms-backend');
+
+function resolveHrmsRoot() {
+  const candidates = [
+    process.env.HRMS_BACKEND_PATH,
+    path.join(repoRoot, 'backendphase3', 'hrms-backend'),
+    path.join(phase2Root, 'hrms-backend'),
+    path.join(process.cwd(), 'hrms-backend'),
+    path.join(process.cwd(), '..', 'backendphase3', 'hrms-backend'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (fs.existsSync(path.join(resolved, 'package.json'))) return resolved;
+  }
+  return path.join(repoRoot, 'backendphase3', 'hrms-backend');
+}
+
+const hrmsRoot = resolveHrmsRoot();
 
 const HRMS_PORT = Number(process.env.HRMS_PORT || 5000);
 
@@ -109,7 +125,16 @@ export async function startHrmsChild() {
   })();
   console.log(`[hrms] Using Phase 2 env — DB host ${dbHost}, port ${childEnv.PORT}`);
 
+  // In production, reuse an already-running HRMS instead of killing it.
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    process.env.RUNNING_IN_DOCKER === '1' ||
+    process.env.HRMS_REUSE_PORT === '1';
   if (await checkPort(HRMS_PORT)) {
+    if (isProd) {
+      console.log(`[hrms] HRMS already listening on :${HRMS_PORT} — reusing`);
+      return null;
+    }
     console.log(`[hrms] Freeing :${HRMS_PORT} so Phase 2 database/env is applied…`);
     freeHrmsPort(HRMS_PORT);
     await new Promise((r) => setTimeout(r, 800));
@@ -130,9 +155,19 @@ export async function startHrmsChild() {
     });
   }
 
-  console.log(`[hrms] Starting HRMS backend on :${HRMS_PORT} (child of Phase 2) …`);
+  const hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
+  const startArgs =
+    isProd && hasDist
+      ? ['run', 'start']
+      : isProd
+        ? ['run', 'dev:server']
+        : ['run', 'dev:server'];
 
-  const child = spawn(npm, ['run', 'dev:server'], {
+  console.log(
+    `[hrms] Starting HRMS backend on :${HRMS_PORT} (child of Phase 2, ${startArgs.join(' ')}) …`,
+  );
+
+  const child = spawn(npm, startArgs, {
     cwd: hrmsRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
     shell: isWin,
@@ -163,5 +198,11 @@ export async function startHrmsChild() {
 }
 
 export function getHrmsProxyTarget() {
+  const configured = String(
+    process.env.HRMS_INTERNAL_URL || process.env.HRMS_PROXY_TARGET || '',
+  )
+    .trim()
+    .replace(/\/$/, '');
+  if (configured) return configured;
   return `http://127.0.0.1:${HRMS_PORT}`;
 }
