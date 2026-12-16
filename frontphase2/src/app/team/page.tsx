@@ -110,13 +110,20 @@ function TeamPageContent() {
 
   const actionButtonLabel = getActionButtonLabel();
 
+  const canAddMember = mounted && (hasPermission('add_team_member') || isSuperAdmin());
+
   const primaryHeaderAction = useMemo(() => {
     if (!mounted || !actionButtonLabel) return null;
     const btnClass =
       'flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/30 transition-all hover:from-blue-700 hover:via-indigo-700 hover:to-violet-700 active:scale-[0.98]';
-    if (activeTab === 'members' && hasPermission('add_team_member')) {
+    if (activeTab === 'members' && canAddMember) {
       return (
-        <button type="button" onClick={() => setShowAddMemberDrawer(true)} className={btnClass}>
+        <button
+          type="button"
+          onClick={() => setShowAddMemberDrawer(true)}
+          className={btnClass}
+          aria-haspopup="dialog"
+        >
           <Plus size={16} className="text-white" strokeWidth={2.5} />
           <span>{actionButtonLabel}</span>
         </button>
@@ -147,7 +154,7 @@ function TeamPageContent() {
       );
     }
     return null;
-  }, [mounted, actionButtonLabel, activeTab, hasPermission]);
+  }, [mounted, actionButtonLabel, activeTab, canAddMember]);
 
   return (
     <>

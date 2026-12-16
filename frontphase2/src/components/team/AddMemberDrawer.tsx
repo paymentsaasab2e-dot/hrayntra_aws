@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Check, Minus, KeyRound, Shield, User } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
@@ -127,6 +128,11 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [createdMember, setCreatedMember] = useState<TeamMember | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Reset form when opening; parent may close without calling handleClose (e.g. onSuccess).
   useEffect(() => {
@@ -361,7 +367,9 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
     onClose: handleClose,
   });
 
-  return (
+  // Portal to document.body — Team page lives inside motion.main (margin animation /
+  // overflow), which otherwise traps position:fixed and hides this drawer.
+  const drawerTree = (
     <AnimatePresence>
       {isOpen && (
         <>
@@ -371,7 +379,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => void requestClose()}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[60]"
+            className="fixed inset-0 z-[200] bg-slate-900/40 backdrop-blur-[2px]"
             data-drawer-skip-dirty="true"
           />
 
@@ -383,7 +391,10 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
             onClick={(e) => e.stopPropagation()}
-            className="fixed right-0 top-0 h-full w-3/4 max-w-6xl bg-white shadow-2xl z-[70] flex flex-col"
+            className="fixed right-0 top-0 z-[210] flex h-full w-3/4 max-w-6xl flex-col bg-white shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Add Team Member"
           >
             {/* Header */}
             <div className={DRAWER_FORM_HEADER_CLASS}>
@@ -735,4 +746,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
       )}
     </AnimatePresence>
   );
+
+  if (!mounted || typeof document === 'undefined') return null;
+  return createPortal(drawerTree, document.body);
 };
