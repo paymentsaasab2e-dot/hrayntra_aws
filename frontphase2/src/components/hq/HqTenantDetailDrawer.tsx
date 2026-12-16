@@ -43,8 +43,25 @@ import { RazorpayCloneCheckoutModal } from '@/components/billing/RazorpayCloneCh
 import {
   ALL_TENANT_MODULES,
   defaultModulesForProductLine,
+  inferPrimaryProductLine,
+  mergeModulesForProductLines,
   type TenantProductLine,
 } from '@/lib/tenantModuleCatalog';
+
+function parseTenantProductLine(raw: string | null | undefined): TenantProductLine {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'recruitment') return 'recruitment';
+  if (v === 'hrms') return 'hrms';
+  return 'crm';
+}
+
+function tenantProductLineLabel(line: string | null | undefined): string {
+  const v = String(line || '').toLowerCase();
+  if (v === 'recruitment') return 'Recruitment';
+  if (v === 'hrms') return 'HRMS';
+  if (v === 'crm') return 'CRM';
+  return String(line || '');
+}
 import { getPackageOptionLabel, type BillingCycle } from './hqPackagePresentation';
 import {
   findPackageForPlan,
@@ -177,8 +194,7 @@ export function HqTenantDetailDrawer({
   useEffect(() => {
     if (!open || !tenant) return;
     setActiveTab('overview');
-    const line: TenantProductLine =
-      String(tenant.productLine || '').toLowerCase() === 'recruitment' ? 'recruitment' : 'crm';
+    const line = parseTenantProductLine(tenant.productLine);
     setProductLine(line);
     setEnabledModules(
       Array.isArray(tenant.enabledModules) && tenant.enabledModules.length > 0
@@ -523,10 +539,12 @@ export function HqTenantDetailDrawer({
                           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ring-1 ${
                             tenant.productLine === 'recruitment'
                               ? 'bg-amber-50 text-amber-800 ring-amber-100'
-                              : 'bg-sky-50 text-sky-800 ring-sky-100'
+                              : tenant.productLine === 'hrms'
+                                ? 'bg-teal-50 text-teal-800 ring-teal-100'
+                                : 'bg-sky-50 text-sky-800 ring-sky-100'
                           }`}
                         >
-                          {tenant.productLine === 'recruitment' ? 'Recruitment' : 'CRM'}
+                          {tenantProductLineLabel(tenant.productLine)}
                         </span>
                       ) : null}
                       {tenant.organizationType ? (
@@ -1243,7 +1261,7 @@ export function HqTenantDetailDrawer({
                         Product line presets
                       </p>
                       <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
-                        {(['crm', 'recruitment'] as TenantProductLine[]).map((line) => (
+                        {(['crm', 'recruitment', 'hrms'] as TenantProductLine[]).map((line) => (
                           <button
                             key={line}
                             type="button"
@@ -1253,13 +1271,35 @@ export function HqTenantDetailDrawer({
                               productLine === line
                                 ? line === 'recruitment'
                                   ? 'bg-amber-600 text-white'
-                                  : 'bg-blue-600 text-white'
+                                  : line === 'hrms'
+                                    ? 'bg-teal-600 text-white'
+                                    : 'bg-blue-600 text-white'
                                 : 'text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            {line === 'recruitment' ? 'Recruitment defaults' : 'CRM defaults'}
+                            {line === 'recruitment'
+                              ? 'Recruitment defaults'
+                              : line === 'hrms'
+                                ? 'HRMS defaults'
+                                : 'CRM defaults'}
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          disabled={readOnly}
+                          onClick={() => {
+                            const enabled = mergeModulesForProductLines([
+                              'crm',
+                              'recruitment',
+                              'hrms',
+                            ]);
+                            setProductLine(inferPrimaryProductLine(enabled));
+                            setEnabledModules(enabled);
+                          }}
+                          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-50 disabled:opacity-50"
+                        >
+                          All products
+                        </button>
                         <button
                           type="button"
                           disabled={readOnly}

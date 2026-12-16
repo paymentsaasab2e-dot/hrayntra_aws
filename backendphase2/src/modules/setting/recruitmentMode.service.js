@@ -243,7 +243,10 @@ export async function setTableColumnVisibility(columnsMap) {
 const KEY_TENANT_MODULES = 'hqEnabledModules';
 
 function normalizeProductLine(raw) {
-  return String(raw || '').trim().toLowerCase() === 'recruitment' ? 'recruitment' : 'crm';
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'recruitment') return 'recruitment';
+  if (v === 'hrms') return 'hrms';
+  return 'crm';
 }
 
 const CRM_SURFACE_MODULE_IDS = new Set(['leads', 'crm_dashboard']);
@@ -259,7 +262,6 @@ const RECRUITMENT_SURFACE_MODULE_IDS = new Set([
   'inbox',
   'contacts',
   'peoplecore',
-  'hrms',
   'payroll',
 ]);
 
@@ -294,16 +296,57 @@ function normalizePhase1CommonPoolEnabled(value) {
   return value !== false;
 }
 
+/**
+ * Existing tenants (module list set before HRMS was a sellable product) get HRMS
+ * turned on once. After HQ saves modules intentionally, `hrmsDefaultApplied` stays
+ * true so CRM-only / HRMS-off stays off.
+ */
+async function ensureLegacyHrmsEnabledOnTenantModules(value) {
+  let enabledModules = normalizeEnabledModules(value?.enabledModules);
+  const modulesRestricted = value?.modulesRestricted === true || enabledModules.length > 0;
+  const hrmsDefaultApplied = value?.hrmsDefaultApplied === true;
+  if (
+    !modulesRestricted ||
+    enabledModules.length === 0 ||
+    enabledModules.includes('hrms') ||
+    hrmsDefaultApplied
+  ) {
+    return {
+      enabledModules,
+      modulesRestricted,
+      hrmsDefaultApplied,
+      changed: false,
+    };
+  }
+  enabledModules = [...enabledModules, 'hrms'];
+  return {
+    enabledModules,
+    modulesRestricted: true,
+    hrmsDefaultApplied: true,
+    changed: true,
+  };
+}
+
 export async function getHqEnabledModules() {
   const row = await findOrgSettingRow(KEY_TENANT_MODULES);
   const value = row?.value && typeof row.value === 'object' ? row.value : null;
-  const enabledModules = normalizeEnabledModules(value?.enabledModules);
-  const modulesRestricted = value?.modulesRestricted === true || enabledModules.length > 0;
+  const legacy = await ensureLegacyHrmsEnabledOnTenantModules(value);
+  if (legacy.changed) {
+    await upsertOrgSettingJson(KEY_TENANT_MODULES, {
+      productLine: value?.productLine ? normalizeProductLine(value.productLine) : '',
+      enabledModules: legacy.enabledModules,
+      modulesRestricted: true,
+      phase1CommonPoolEnabled: normalizePhase1CommonPoolEnabled(value?.phase1CommonPoolEnabled),
+      hrmsDefaultApplied: true,
+      updatedAt: new Date().toISOString(),
+    });
+  }
   return {
     productLine: value?.productLine ? normalizeProductLine(value.productLine) : '',
-    enabledModules,
-    modulesRestricted,
+    enabledModules: legacy.enabledModules,
+    modulesRestricted: legacy.modulesRestricted,
     phase1CommonPoolEnabled: normalizePhase1CommonPoolEnabled(value?.phase1CommonPoolEnabled),
+    hrmsDefaultApplied: legacy.hrmsDefaultApplied || legacy.enabledModules.includes('hrms'),
   };
 }
 
@@ -312,6 +355,7 @@ export async function setHqEnabledModules({
   enabledModules,
   modulesRestricted = true,
   phase1CommonPoolEnabled,
+  hrmsDefaultApplied = true,
 } = {}) {
   const existing = await getHqEnabledModules().catch(() => null);
   const normalized = {
@@ -322,6 +366,8 @@ export async function setHqEnabledModules({
       phase1CommonPoolEnabled === undefined
         ? normalizePhase1CommonPoolEnabled(existing?.phase1CommonPoolEnabled)
         : phase1CommonPoolEnabled !== false,
+    // Any intentional HQ/tenant write marks the legacy default as applied.
+    hrmsDefaultApplied: hrmsDefaultApplied !== false,
     updatedAt: new Date().toISOString(),
   };
   await upsertOrgSettingJson(KEY_TENANT_MODULES, normalized);

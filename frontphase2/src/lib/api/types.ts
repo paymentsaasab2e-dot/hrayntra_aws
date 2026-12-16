@@ -493,7 +493,7 @@ export type HqCompanyApiRow = {
     loginId?: string | null;
     hasPassword?: boolean;
     organizationType?: 'agency' | 'standalone';
-    productLine?: 'crm' | 'recruitment';
+    productLine?: 'crm' | 'recruitment' | 'hrms';
     enabledModules?: string[];
     phase1CommonPoolEnabled?: boolean;
     billingCycle?: 'monthly' | 'annual';

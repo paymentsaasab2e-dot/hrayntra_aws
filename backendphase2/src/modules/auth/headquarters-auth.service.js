@@ -697,7 +697,10 @@ function normalizePendingPlanForHq(value) {
 }
 
 function normalizeProductLine(value) {
-  return String(value || '').trim().toLowerCase() === 'recruitment' ? 'recruitment' : 'crm';
+  const v = String(value || '').trim().toLowerCase();
+  if (v === 'recruitment') return 'recruitment';
+  if (v === 'hrms') return 'hrms';
+  return 'crm';
 }
 
 function normalizeEnabledModules(value) {
@@ -723,6 +726,7 @@ function normalizeHeadquartersUser(document) {
     modulesRestricted:
       document.modulesRestricted === true ||
       normalizeEnabledModules(document.enabledModules).length > 0,
+    hrmsDefaultApplied: document.hrmsDefaultApplied === true,
     phase1CommonPoolEnabled: normalizePhase1CommonPoolEnabled(document.phase1CommonPoolEnabled),
     subscriptionPlan: normalizeSubscriptionPlanForHq(document.subscriptionPlan),
     role: String(document.role || ''),
@@ -1083,11 +1087,12 @@ export const headquartersAuthService = {
         const emailDb = String(byEmail.tenantDbName || '').trim();
         const sessionDb = String(tenantDbName || '').trim();
         if (!sessionDb || !emailDb || emailDb === sessionDb) {
-          return byEmail;
+          return this.ensureLegacyHrmsDefaultForWorkspaceUser(byEmail);
         }
       }
     }
-    return this.findTenantByDbName(tenantDbName);
+    const byDb = await this.findTenantByDbName(tenantDbName);
+    return this.ensureLegacyHrmsDefaultForWorkspaceUser(byDb);
   },
 
   async findWorkspaceUserByJobsApiKey(apiKey) {
@@ -1310,7 +1315,7 @@ export const headquartersAuthService = {
    */
   async setEnabledModulesForEmail(
     email,
-    { productLine, enabledModules, phase1CommonPoolEnabled } = {},
+    { productLine, enabledModules, phase1CommonPoolEnabled, hrmsDefaultApplied = true } = {},
   ) {
     const collection = await getCollection();
     if (!collection) return null;
@@ -1321,6 +1326,8 @@ export const headquartersAuthService = {
     const $set = {
       enabledModules: modules,
       modulesRestricted: true,
+      // Intentional HQ writes stop the one-time legacy “turn HRMS on” migration.
+      hrmsDefaultApplied: hrmsDefaultApplied !== false,
       updatedAt: new Date(),
     };
     if (line) $set.productLine = line;
@@ -1330,6 +1337,31 @@ export const headquartersAuthService = {
     await collection.updateOne({ email: normalizedEmail }, { $set });
     const updated = await collection.findOne({ email: normalizedEmail });
     return normalizeHeadquartersUser(updated);
+  },
+
+  /**
+   * One-time: existing HQ tenants with a module list but no `hrms` get HRMS enabled.
+   * Skipped after HQ saves modules (hrmsDefaultApplied) so CRM-only stays CRM-only.
+   */
+  async ensureLegacyHrmsDefaultForWorkspaceUser(user) {
+    if (!user?.email) return user;
+    const modules = Array.isArray(user.enabledModules) ? user.enabledModules : [];
+    const restricted = Boolean(user.modulesRestricted) || modules.length > 0;
+    if (
+      !restricted ||
+      modules.length === 0 ||
+      modules.includes('hrms') ||
+      user.hrmsDefaultApplied === true
+    ) {
+      return user;
+    }
+    const nextModules = [...modules, 'hrms'];
+    return this.setEnabledModulesForEmail(user.email, {
+      productLine: user.productLine || undefined,
+      enabledModules: nextModules,
+      phase1CommonPoolEnabled: user.phase1CommonPoolEnabled,
+      hrmsDefaultApplied: true,
+    });
   },
 
   async setOrganizationNameForEmail(email, organizationName) {

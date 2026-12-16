@@ -102,6 +102,21 @@ const nextConfig = {
       './node_modules/.pnpm/**/node_modules/@superdoc/docx-engine/dist/**/*',
     ],
   },
+  // Same-origin HRMS UI: /hrms-app/* → Phase 3 Next (:3002), started by `pnpm dev`.
+  // Allows Phase 2 sidenav /hrms embeds without a separate browser origin.
+  async rewrites() {
+    const hrmsOrigin = (process.env.HRMS_FE_ORIGIN || 'http://127.0.0.1:3002').replace(/\/$/, '');
+    return [
+      {
+        source: '/hrms-app',
+        destination: `${hrmsOrigin}/`,
+      },
+      {
+        source: '/hrms-app/:path*',
+        destination: `${hrmsOrigin}/:path*`,
+      },
+    ];
+  },
 };
 
 module.exports = nextConfig;

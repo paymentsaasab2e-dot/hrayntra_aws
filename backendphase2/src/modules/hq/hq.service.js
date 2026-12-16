@@ -542,8 +542,13 @@ export const hqService = {
     const password = String(data?.password || '');
     const organizationType =
       String(data?.organizationType || 'agency').toLowerCase() === 'standalone' ? 'standalone' : 'agency';
+    const productLineRaw = String(data?.productLine || 'crm').toLowerCase();
     const productLine =
-      String(data?.productLine || 'crm').toLowerCase() === 'recruitment' ? 'recruitment' : 'crm';
+      productLineRaw === 'recruitment'
+        ? 'recruitment'
+        : productLineRaw === 'hrms'
+          ? 'hrms'
+          : 'crm';
     const enabledModules = Array.isArray(data?.enabledModules)
       ? [...new Set(data.enabledModules.map((m) => String(m || '').trim()).filter(Boolean))]
       : [];
@@ -561,7 +566,7 @@ export const hqService = {
       throw new Error('Password must be at least 8 characters');
     }
     if (enabledModules.length === 0) {
-      throw new Error('Select at least one CRM or Recruitment tab');
+      throw new Error('Select at least one CRM, Recruitment, or HRMS tab');
     }
     const hqUser = await headquartersAuthService.registerWorkspaceUserAndProvisionTenant({
       name,
@@ -880,12 +885,15 @@ export const hqService = {
     const email = String(data?.email || '').trim().toLowerCase();
     if (!email) throw new Error('email is required');
 
+    const productLineRaw = String(data?.productLine || '').toLowerCase();
     const productLine =
-      String(data?.productLine || '').toLowerCase() === 'recruitment'
+      productLineRaw === 'recruitment'
         ? 'recruitment'
-        : String(data?.productLine || '').toLowerCase() === 'crm'
-          ? 'crm'
-          : '';
+        : productLineRaw === 'hrms'
+          ? 'hrms'
+          : productLineRaw === 'crm'
+            ? 'crm'
+            : '';
     const enabledModules = Array.isArray(data?.enabledModules)
       ? [...new Set(data.enabledModules.map((m) => String(m || '').trim()).filter(Boolean))]
       : [];

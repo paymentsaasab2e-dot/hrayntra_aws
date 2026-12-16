@@ -1,0 +1,167 @@
+/**
+ * Auto-starts Phase 3 HRMS backend as a child of Phase 2.
+ * Env + database always come from Phase 2 `.env` (see resolveHrmsEnv.js).
+ */
+import { spawn, execSync } from 'child_process';
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { resolveHrmsChildEnv } from './resolveHrmsEnv.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const phase2Root = path.resolve(__dirname, '../..');
+const repoRoot = path.resolve(phase2Root, '..');
+const hrmsRoot = path.join(repoRoot, 'backendphase3', 'hrms-backend');
+
+const HRMS_PORT = Number(process.env.HRMS_PORT || 5000);
+
+function checkPort(port) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
+      socket.end();
+      resolve(true);
+    });
+    socket.on('error', () => resolve(false));
+    socket.setTimeout(800, () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+/** Stop whatever is bound to HRMS_PORT so Phase 2 env is applied fresh. */
+function freeHrmsPort(port) {
+  if (process.platform !== 'win32') {
+    try {
+      execSync(`fuser -k ${port}/tcp`, { stdio: 'ignore' });
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
+  try {
+    const out = execSync(`netstat -ano | findstr :${port}`, { encoding: 'utf8' });
+    const pids = new Set();
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.includes('LISTENING')) continue;
+      const parts = line.trim().split(/\s+/);
+      const pid = parts[parts.length - 1];
+      if (pid && /^\d+$/.test(pid) && pid !== '0') pids.add(pid);
+    }
+    for (const pid of pids) {
+      try {
+        execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore' });
+        console.log(`[hrms] Stopped PID ${pid} on :${port}`);
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch {
+    /* nothing listening */
+  }
+}
+
+function syncHrmsDotEnv(childEnv) {
+  // Keep backendphase3/.env aligned with Phase 2 so standalone scripts also match.
+  const envPath = path.join(hrmsRoot, '.env');
+  const lines = [
+    '# Auto-synced from backendphase2/.env — do not edit by hand for local merge',
+    `DATABASE_URL="${childEnv.DATABASE_URL}"`,
+    `JWT_SECRET="${childEnv.JWT_SECRET}"`,
+    `HRMS_BRIDGE_SECRET="${childEnv.HRMS_BRIDGE_SECRET}"`,
+    `PORT=${childEnv.PORT}`,
+    `HRMS_APP_URL="${childEnv.HRMS_APP_URL}"`,
+    `RESEND_API_KEY="${childEnv.RESEND_API_KEY || ''}"`,
+    `RESEND_FROM_EMAIL="${childEnv.RESEND_FROM_EMAIL || ''}"`,
+    '',
+  ];
+  try {
+    fs.writeFileSync(envPath, lines.join('\n'), 'utf8');
+  } catch (err) {
+    console.warn('[hrms] Could not sync backendphase3/.env:', err?.message || err);
+  }
+}
+
+/**
+ * @returns {Promise<import('child_process').ChildProcess | null>}
+ */
+export async function startHrmsChild() {
+  if (process.env.HRMS_SKIP_CHILD === '1') {
+    console.log('[hrms] HRMS_SKIP_CHILD=1 — not spawning HRMS backend');
+    return null;
+  }
+
+  if (!fs.existsSync(hrmsRoot)) {
+    console.warn('[hrms] Missing backendphase3/hrms-backend — HRMS API disabled');
+    return null;
+  }
+
+  const childEnv = resolveHrmsChildEnv(process.env);
+  syncHrmsDotEnv(childEnv);
+
+  const dbHost = (() => {
+    try {
+      return childEnv.DATABASE_URL.replace(/^mongodb(\+srv)?:\/\//, '').split('/')[0].split('@').pop();
+    } catch {
+      return '(unknown)';
+    }
+  })();
+  console.log(`[hrms] Using Phase 2 env — DB host ${dbHost}, port ${childEnv.PORT}`);
+
+  if (await checkPort(HRMS_PORT)) {
+    console.log(`[hrms] Freeing :${HRMS_PORT} so Phase 2 database/env is applied…`);
+    freeHrmsPort(HRMS_PORT);
+    await new Promise((r) => setTimeout(r, 800));
+  }
+
+  const isWin = process.platform === 'win32';
+  const npm = isWin ? 'npm.cmd' : 'npm';
+
+  if (!fs.existsSync(path.join(hrmsRoot, 'node_modules'))) {
+    console.log('[hrms] Installing HRMS backend dependencies (first run) …');
+    await new Promise((resolve, reject) => {
+      const install = spawn(npm, ['install'], {
+        cwd: hrmsRoot,
+        stdio: 'inherit',
+        shell: isWin,
+      });
+      install.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`npm install exited ${code}`))));
+    });
+  }
+
+  console.log(`[hrms] Starting HRMS backend on :${HRMS_PORT} (child of Phase 2) …`);
+
+  const child = spawn(npm, ['run', 'dev:server'], {
+    cwd: hrmsRoot,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    shell: isWin,
+    env: childEnv,
+  });
+
+  const prefix = (buf) =>
+    String(buf)
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .forEach((line) => console.log(`[hrms-be] ${line}`));
+
+  child.stdout?.on('data', prefix);
+  child.stderr?.on('data', prefix);
+  child.on('exit', (code) => {
+    console.warn(`[hrms] HRMS backend exited with code ${code}`);
+  });
+
+  for (let i = 0; i < 50; i++) {
+    if (await checkPort(HRMS_PORT)) {
+      console.log(`[hrms] HRMS backend ready on :${HRMS_PORT}`);
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
+  return child;
+}
+
+export function getHrmsProxyTarget() {
+  return `http://127.0.0.1:${HRMS_PORT}`;
+}

@@ -1,0 +1,44 @@
+/**
+ * Proxies /api/hrms/* → Phase 3 HRMS backend /api/*
+ * Mount with: app.use('/api/hrms', hrmsProxyMiddleware)
+ */
+import http from 'http';
+import { getHrmsProxyTarget } from './startHrmsChild.js';
+
+export function hrmsProxyMiddleware(req, res) {
+  const targetBase = getHrmsProxyTarget();
+  // When mounted at /api/hrms, Express strips the mount path from req.url
+  const remainder = req.url || '/';
+  const targetPath = `/api${remainder.startsWith('/') ? remainder : `/${remainder}`}`;
+  const targetUrl = new URL(targetPath, targetBase);
+
+  const headers = { ...req.headers, host: targetUrl.host };
+
+  const proxyReq = http.request(
+    {
+      protocol: targetUrl.protocol,
+      hostname: targetUrl.hostname,
+      port: targetUrl.port || 80,
+      path: targetUrl.pathname + targetUrl.search,
+      method: req.method,
+      headers,
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+      proxyRes.pipe(res);
+    },
+  );
+
+  proxyReq.on('error', (err) => {
+    console.error('[hrms-proxy]', err.message);
+    if (!res.headersSent) {
+      res.status(502).json({
+        error: 'HRMS backend unreachable',
+        detail: err.message,
+        hint: 'Phase 2 auto-starts HRMS. Check HRMS_DATABASE_URL and Mongo on :27017.',
+      });
+    }
+  });
+
+  req.pipe(proxyReq);
+}

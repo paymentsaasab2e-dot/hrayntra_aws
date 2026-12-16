@@ -1,0 +1,194 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { getAccessToken, getTenantDbName, LOCAL_API_BASE } from '@/lib/api/core';
+
+/**
+ * HRMS inside Phase 2 — Phase 2 login only (SSO).
+ * Keep a single iframe document alive and route via postMessage so tab
+ * switches do not remount Phase 3 (JS + SSO + store hydrate).
+ */
+const HRMS_ORIGIN =
+  (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_HRMS_ORIGIN?.trim()) ||
+  'http://localhost:3002';
+
+const BRIDGE_MSG = 'hrms:phase2-session';
+const NAV_MSG = 'hrms:navigate';
+const BRIDGE_CACHE_KEY = 'hrms:bridge-cache';
+
+type BridgePayload = { token: string; user: unknown; cachedAt: number };
+
+function readCachedBridge(): { token: string; user: unknown } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(BRIDGE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as BridgePayload;
+    // Reuse for 10 minutes to avoid re-bridging on soft remounts.
+    if (!parsed?.token || Date.now() - (parsed.cachedAt || 0) > 10 * 60_000) return null;
+    return { token: parsed.token, user: parsed.user };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedBridge(token: string, user: unknown) {
+  try {
+    sessionStorage.setItem(
+      BRIDGE_CACHE_KEY,
+      JSON.stringify({ token, user, cachedAt: Date.now() } satisfies BridgePayload),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export default function HrmsEmbedPage() {
+  const params = useParams<{ slug?: string[] }>();
+  const slug = Array.isArray(params?.slug) ? params.slug : [];
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [bridge, setBridge] = useState<{ token: string; user: unknown } | null>(() => readCachedBridge());
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const [iframeReady, setIframeReady] = useState(false);
+  /** Locked once — changing this remounts HRMS and re-hydrates the whole store. */
+  const [stableSrc, setStableSrc] = useState<string | null>(null);
+  const lastNavPathRef = useRef<string | null>(null);
+
+  const pathOnly = useMemo(() => {
+    return slug.length ? `/${slug.map(encodeURIComponent).join('/')}` : '/';
+  }, [slug]);
+
+  // Build iframe URL once after bridge is ready (first path becomes the boot route).
+  useEffect(() => {
+    if (!bridge?.token || stableSrc) return;
+    const url = new URL(pathOnly, HRMS_ORIGIN.endsWith('/') ? HRMS_ORIGIN : `${HRMS_ORIGIN}/`);
+    url.searchParams.set('embed', '1');
+    url.searchParams.set('sso', '1');
+    url.hash = `hrms_token=${encodeURIComponent(bridge.token)}`;
+    setStableSrc(url.toString());
+    lastNavPathRef.current = pathOnly;
+  }, [bridge, pathOnly, stableSrc]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadBridge() {
+      setBridgeError(null);
+      const token = getAccessToken();
+      if (!token) {
+        setBridgeError('Phase 2 session missing — log in to the CRM first.');
+        return;
+      }
+      // Warm cache is fine for UI; still refresh token in background.
+      try {
+        const tenantDbName = getTenantDbName() || '';
+        const res = await fetch(`${LOCAL_API_BASE}/hrms/session`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            ...(tenantDbName ? { 'x-tenant-db-name': tenantDbName } : {}),
+          },
+          credentials: 'include',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token) {
+          if (!cancelled && !bridge) {
+            setBridgeError(
+              data?.message ||
+                'Could not open HRMS with your Phase 2 session. Restart backendphase2 so HRMS uses Phase 2 env.',
+            );
+          }
+          return;
+        }
+        if (!cancelled) {
+          const next = { token: data.token as string, user: data.user };
+          setBridge(next);
+          writeCachedBridge(next.token, next.user);
+        }
+      } catch (err) {
+        if (!cancelled && !bridge) {
+          setBridgeError(err instanceof Error ? err.message : 'HRMS session bridge failed');
+        }
+      }
+    }
+    void loadBridge();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh once on mount; cache seeds state
+  }, []);
+
+  const postSession = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win || !bridge?.token) return;
+    win.postMessage({ type: BRIDGE_MSG, token: bridge.token, user: bridge.user }, HRMS_ORIGIN);
+  }, [bridge]);
+
+  const postNavigate = useCallback(
+    (path: string) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !iframeReady) return;
+      win.postMessage({ type: NAV_MSG, path }, HRMS_ORIGIN);
+      lastNavPathRef.current = path;
+    },
+    [iframeReady],
+  );
+
+  useEffect(() => {
+    if (iframeReady && bridge) postSession();
+  }, [iframeReady, bridge, postSession]);
+
+  // Client-side route inside the iframe instead of rewriting iframe.src.
+  useEffect(() => {
+    if (!iframeReady || !stableSrc) return;
+    if (lastNavPathRef.current === pathOnly) return;
+    postNavigate(pathOnly);
+  }, [pathOnly, iframeReady, stableSrc, postNavigate]);
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== HRMS_ORIGIN && event.origin !== 'http://127.0.0.1:3002') return;
+      if (event.data?.type === 'hrms:ready' || event.data?.type === 'hrms:need-session') {
+        postSession();
+        // Re-sync route after iframe boots / hot reloads.
+        if (pathOnly) postNavigate(pathOnly);
+      }
+    }
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [postSession, postNavigate, pathOnly]);
+
+  if (bridgeError) {
+    return (
+      <div className="flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-600">
+        <p className="font-medium text-slate-800">HRMS unavailable</p>
+        <p className="max-w-md">{bridgeError}</p>
+      </div>
+    );
+  }
+
+  if (!stableSrc) {
+    return (
+      <div className="flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] items-center justify-center text-sm text-slate-500">
+        Opening HRMS with your Phase 2 session…
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] min-h-0 w-full flex-col overflow-hidden bg-white">
+      <iframe
+        ref={iframeRef}
+        title="HRMS"
+        src={stableSrc}
+        className="h-full w-full flex-1 border-0 bg-white"
+        allow="geolocation; clipboard-read; clipboard-write"
+        onLoad={() => {
+          setIframeReady(true);
+          postSession();
+          postNavigate(pathOnly);
+        }}
+      />
+    </div>
+  );
+}

@@ -15,6 +15,29 @@ import {
   Cloud,
   Inbox,
   Wallet,
+  Building2,
+  Sparkles,
+  CalendarDays,
+  CalendarRange,
+  Navigation,
+  CheckSquare,
+  CheckCircle2,
+  Boxes,
+  FileText,
+  BarChart3,
+  Settings,
+  Shield,
+  MapPin,
+  ScrollText,
+  DoorOpen,
+  UserMinus,
+  GraduationCap,
+  Coins,
+  MessageSquareHeart,
+  Clock3,
+  FileSignature,
+  ShieldCheck,
+  Network,
 } from 'lucide-react';
 
 /**
@@ -186,4 +209,134 @@ export function peopleNavItems(flags: PeopleNavFlags): NavItemConfig[] {
     { icon: Wallet, label: 'Payroll', href: '/people/payroll', accent: 'orange' as NavAccent },
     { icon: Inbox, label: 'Inbox', href: '/people/inbox', accent: 'fuchsia' as NavAccent },
   ];
+}
+
+/** Main HRMS rail groups — sub-tabs open in the flyout (Phase 2 shell only). */
+export interface HrmsNavGroup {
+  icon: ElementType;
+  label: string;
+  accent: NavAccent;
+  /** Direct link when the group has no sub-tabs (Dashboard). */
+  href?: string;
+  items: NavItemConfig[];
+}
+
+/**
+ * Phase 3 HRMS modules under `/hrms/*`.
+ * Grouped: People → Time & work → Performance → Pay & exit → Operations → Admin.
+ */
+export function hrmsNavGroups(): HrmsNavGroup[] {
+  return [
+    {
+      icon: LayoutDashboard,
+      label: 'Dashboard',
+      accent: 'indigo',
+      href: '/hrms',
+      items: [],
+    },
+    {
+      icon: Users,
+      label: 'People',
+      accent: 'teal',
+      items: [
+        { icon: Users, label: 'Employees', href: '/hrms/employees', accent: 'teal' },
+        { icon: Network, label: 'Org Chart', href: '/hrms/org-chart', accent: 'cyan' },
+        { icon: Building2, label: 'Org Structure', href: '/hrms/org-structure', accent: 'blue' },
+        { icon: Sparkles, label: 'Onboarding', href: '/hrms/onboarding', accent: 'violet' },
+      ],
+    },
+    {
+      icon: Clock,
+      label: 'Time & work',
+      accent: 'sky',
+      items: [
+        { icon: Clock, label: 'Attendance', href: '/hrms/attendance', accent: 'sky' },
+        { icon: CalendarRange, label: 'Roster & Shifts', href: '/hrms/roster', accent: 'cyan' },
+        { icon: CalendarDays, label: 'Leave', href: '/hrms/leave', accent: 'lime' },
+        { icon: Calendar, label: 'Holidays', href: '/hrms/time-off', accent: 'emerald' },
+        { icon: Navigation, label: 'Field Tracking', href: '/hrms/field-visits', accent: 'orange' },
+        { icon: CheckSquare, label: 'Tasks', href: '/hrms/tasks', accent: 'amber' },
+        { icon: Clock3, label: 'Timesheets', href: '/hrms/timesheets', accent: 'sky' },
+      ],
+    },
+    {
+      icon: Target,
+      label: 'Performance',
+      accent: 'rose',
+      items: [
+        { icon: Target, label: 'Reviews & Goals', href: '/hrms/performance', accent: 'rose' },
+        { icon: MessageSquareHeart, label: 'Feedback & 1:1s', href: '/hrms/feedback', accent: 'fuchsia' },
+        { icon: Award, label: 'Talent & 9-Box', href: '/hrms/talent-succession', accent: 'violet' },
+        { icon: Coins, label: 'Comp Planning', href: '/hrms/compensation-planning', accent: 'amber' },
+      ],
+    },
+    {
+      icon: Wallet,
+      label: 'Pay & exit',
+      accent: 'orange',
+      items: [
+        { icon: Wallet, label: 'Payroll', href: '/hrms/payroll', accent: 'orange' },
+        { icon: Briefcase, label: 'Workforce Planning', href: '/hrms/workforce-planning', accent: 'indigo' },
+        { icon: GraduationCap, label: 'Training (POSH)', href: '/hrms/training', accent: 'teal' },
+        { icon: DoorOpen, label: 'My Exit', href: '/hrms/my-exit', accent: 'slate' },
+        { icon: UserMinus, label: 'Separations', href: '/hrms/separations', accent: 'rose' },
+      ],
+    },
+    {
+      icon: Boxes,
+      label: 'Operations',
+      accent: 'cyan',
+      items: [
+        { icon: CheckCircle2, label: 'Approvals', href: '/hrms/approvals', accent: 'emerald' },
+        { icon: Boxes, label: 'Assets', href: '/hrms/assets', accent: 'cyan' },
+        { icon: FileText, label: 'Documents', href: '/hrms/documents', accent: 'blue' },
+        { icon: FileSignature, label: 'HR Letters', href: '/hrms/letters', accent: 'sky' },
+        { icon: ShieldCheck, label: 'Compliance & Terms', href: '/hrms/compliance', accent: 'indigo' },
+        { icon: ScrollText, label: 'Policy Center', href: '/hrms/policies', accent: 'violet' },
+        { icon: BarChart3, label: 'Reports', href: '/hrms/reports', accent: 'pink' },
+      ],
+    },
+    {
+      icon: Settings,
+      label: 'Admin',
+      accent: 'slate',
+      items: [
+        { icon: Settings, label: 'Settings', href: '/hrms/settings', accent: 'slate' },
+        { icon: Shield, label: 'Users', href: '/hrms/users', accent: 'blue' },
+        { icon: MapPin, label: 'Locations', href: '/hrms/locations', accent: 'teal' },
+      ],
+    },
+  ];
+}
+
+/** Flat list (compat). */
+export function hrmsNavItems(): NavItemConfig[] {
+  return hrmsNavGroups().flatMap((group) =>
+    group.href
+      ? [{ icon: group.icon, label: group.label, href: group.href, accent: group.accent }]
+      : group.items,
+  );
+}
+
+/** Sectioned flyout content for the single HRMS rail tab. */
+export function hrmsFlyoutSections(): { title: string; items: NavItemConfig[] }[] {
+  return hrmsNavGroups().map((group) => ({
+    title: group.label,
+    items: group.href
+      ? [{ icon: group.icon, label: group.label, href: group.href, accent: group.accent }]
+      : group.items,
+  }));
+}
+
+export function isHrmsRouteActive(pathname: string): boolean {
+  return pathname === '/hrms' || pathname.startsWith('/hrms/');
+}
+
+export function isHrmsGroupActive(pathname: string, group: HrmsNavGroup): boolean {
+  if (group.href) {
+    return pathname === group.href || pathname === `${group.href}/`;
+  }
+  return group.items.some(
+    (item) => pathname === item.href || pathname.startsWith(`${item.href}/`),
+  );
 }

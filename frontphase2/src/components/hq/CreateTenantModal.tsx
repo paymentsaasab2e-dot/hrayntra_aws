@@ -3,9 +3,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
+  BriefcaseBusiness,
   Hash,
+  HeartHandshake,
   Lock,
   Mail,
+  Target,
   User,
   X,
 } from 'lucide-react';
@@ -13,8 +16,13 @@ import { apiHqListCompanies, type HqCompanyApiRow } from '@/lib/api';
 import {
   ALL_TENANT_MODULES,
   CRM_TENANT_MODULES,
+  HRMS_TENANT_MODULES,
   RECRUITMENT_TENANT_MODULES,
   defaultModulesForProductLine,
+  detectSelectedProductLines,
+  inferPrimaryProductLine,
+  mergeModulesForProductLines,
+  modulesForProductLine,
   type TenantProductLine,
 } from '@/lib/tenantModuleCatalog';
 import { HqFieldText, HqPrimaryButton, HqSecondaryButton } from './hqUi';
@@ -50,9 +58,16 @@ export type ProvisionTenantFormData = {
 
 export {
   CRM_TENANT_MODULES,
+  HRMS_TENANT_MODULES,
   RECRUITMENT_TENANT_MODULES,
   defaultModulesForProductLine,
 };
+
+function parseProductLineHint(raw: string | null | undefined): TenantProductLine | null {
+  const v = String(raw || '').trim().toLowerCase();
+  if (v === 'recruitment' || v === 'hrms' || v === 'crm') return v;
+  return null;
+}
 
 const PLAN_PRESETS: Record<TenantPlanName, { price: string; yearlyPrice: string; maxUsers: string; maxJobs: string; coins: string }> = {
   Starter: { price: '149', yearlyPrice: '119', maxUsers: '5', maxJobs: '25', coins: '100' },
@@ -117,11 +132,19 @@ export function provisionFormFromCompany(company: {
   interestedModules?: string[];
   tenantDbName?: string | null;
 }): ProvisionTenantFormData {
-  const line: TenantProductLine =
-    String(company.hqProductLine || '').toLowerCase() === 'recruitment' ||
-    (company.interestedModules || []).some((m) => /recruit/i.test(String(m)))
-      ? 'recruitment'
-      : 'crm';
+  const modulesHint = (company.interestedModules || []).map((m) => String(m).toLowerCase());
+  const hinted = parseProductLineHint(company.hqProductLine);
+  let line: TenantProductLine = 'crm';
+  if (hinted) {
+    line = hinted;
+  } else if (modulesHint.includes('hrms')) {
+    line = 'hrms';
+  } else if (
+    modulesHint.includes('recruitment') ||
+    modulesHint.some((m) => /recruit/i.test(m))
+  ) {
+    line = 'recruitment';
+  }
   const contactName = company.directorName || company.contact || company.name || '';
   const loginSeed = String(company.email || company.name || 'admin')
     .split('@')[0]
@@ -164,59 +187,56 @@ export function ProvisionTenantFormFields({
   companiesLoading = false,
   lockCompany = false,
 }: ProvisionTenantFormFieldsProps) {
-  const crmModuleIds = useMemo(() => new Set(CRM_TENANT_MODULES.map((m) => m.id)), []);
-  const recruitmentModuleIds = useMemo(
-    () => new Set(RECRUITMENT_TENANT_MODULES.map((m) => m.id)),
-    [],
+  const selectedProductLines = useMemo(
+    () => detectSelectedProductLines(data.enabledModules),
+    [data.enabledModules],
   );
 
-  const crmOnlyModuleIds = useMemo(() => {
-    const s = new Set<string>();
-    for (const id of crmModuleIds) {
-      if (!recruitmentModuleIds.has(id)) s.add(id);
+  const moduleCatalog = useMemo(() => {
+    if (selectedProductLines.length !== 1) return ALL_TENANT_MODULES;
+    return modulesForProductLine(selectedProductLines[0]);
+  }, [selectedProductLines]);
+
+  const productLinesLabel = useMemo(() => {
+    if (selectedProductLines.length === 0) return 'Products';
+    if (selectedProductLines.length > 1) {
+      return selectedProductLines
+        .map((line) =>
+          line === 'recruitment' ? 'Recruitment' : line === 'hrms' ? 'HRMS' : 'CRM',
+        )
+        .join(' + ');
     }
-    return s;
-  }, [crmModuleIds, recruitmentModuleIds]);
-
-  const recruitmentOnlyModuleIds = useMemo(() => {
-    const s = new Set<string>();
-    for (const id of recruitmentModuleIds) {
-      if (!crmModuleIds.has(id)) s.add(id);
-    }
-    return s;
-  }, [crmModuleIds, recruitmentModuleIds]);
-
-  const isBothProductLinesSelected = useMemo(() => {
-    const hasCrmOnly = data.enabledModules.some((id) => crmOnlyModuleIds.has(id));
-    const hasRecruitmentOnly = data.enabledModules.some((id) => recruitmentOnlyModuleIds.has(id));
-    return hasCrmOnly && hasRecruitmentOnly;
-  }, [data.enabledModules, crmOnlyModuleIds, recruitmentOnlyModuleIds]);
-
-  const bothModuleIds = useMemo(() => {
-    return Array.from(
-      new Set([
-        ...CRM_TENANT_MODULES.map((m) => m.id),
-        ...RECRUITMENT_TENANT_MODULES.map((m) => m.id),
-      ]),
-    );
-  }, []);
-
-  const moduleCatalog = isBothProductLinesSelected
-    ? ALL_TENANT_MODULES
-    : data.productLine === 'recruitment'
-      ? RECRUITMENT_TENANT_MODULES
-      : CRM_TENANT_MODULES;
+    const line = selectedProductLines[0];
+    return line === 'recruitment' ? 'Recruitment' : line === 'hrms' ? 'HRMS' : 'CRM';
+  }, [selectedProductLines]);
 
   const availableCompanies = useMemo(
     () => companies.filter((c) => !c.tenantDbName),
     [companies],
   );
 
-  const setProductLine = (line: TenantProductLine) => {
+  const setSingleProductLine = (line: TenantProductLine) => {
     onChange({
       ...data,
       productLine: line,
       enabledModules: defaultModulesForProductLine(line),
+    });
+  };
+
+  const toggleProductLine = (line: TenantProductLine) => {
+    const current = detectSelectedProductLines(data.enabledModules);
+    const next = current.includes(line)
+      ? current.filter((item) => item !== line)
+      : [...current, line];
+    if (next.length === 0) {
+      onChange({ ...data, enabledModules: [], productLine: 'crm' });
+      return;
+    }
+    const enabledModules = mergeModulesForProductLines(next);
+    onChange({
+      ...data,
+      productLine: inferPrimaryProductLine(enabledModules),
+      enabledModules,
     });
   };
 
@@ -398,7 +418,7 @@ export function ProvisionTenantFormFields({
       <div className="space-y-3 rounded-2xl border border-indigo-100 bg-gradient-to-br from-slate-50 via-white to-indigo-50/40 p-4">
         <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Product line
+            Products
           </label>
           <span className="text-[10px] font-medium text-slate-400">Phase 2 sidebar modules</span>
         </div>
@@ -406,77 +426,78 @@ export function ProvisionTenantFormFields({
         <div className="relative">
           <Building2
             className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ${
-              isBothProductLinesSelected
+              selectedProductLines.length > 1
                 ? 'text-violet-500'
                 : data.productLine === 'recruitment'
                   ? 'text-amber-500'
-                  : 'text-sky-500'
+                  : data.productLine === 'hrms'
+                    ? 'text-teal-500'
+                    : 'text-sky-500'
             }`}
           />
           <select
             value={data.productLine}
-            onChange={(e) => setProductLine(e.target.value as TenantProductLine)}
+            onChange={(e) => setSingleProductLine(e.target.value as TenantProductLine)}
             className="w-full appearance-none rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-3 text-sm font-semibold text-slate-900 outline-none transition focus:border-sky-300 focus:ring-2 focus:ring-sky-100"
-            aria-label="Select CRM or Recruitment"
+            aria-label="Select product line preset"
           >
             <option value="crm">CRM</option>
             <option value="recruitment">Recruitment</option>
+            <option value="hrms">HRMS</option>
           </select>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <button
             type="button"
-            onClick={() => setProductLine('crm')}
+            onClick={() => toggleProductLine('crm')}
             className={`rounded-xl border px-3 py-3 text-left transition ${
-              data.productLine === 'crm' && !isBothProductLinesSelected
+              selectedProductLines.includes('crm')
                 ? 'border-sky-300 bg-sky-50 ring-2 ring-sky-400/20'
                 : 'border-slate-200 bg-white hover:border-sky-200'
             }`}
           >
-            <p className="text-sm font-bold text-slate-900">CRM</p>
+            <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+              <Target className="h-3.5 w-3.5 text-sky-600" aria-hidden />
+              CRM
+            </p>
             <p className="mt-0.5 text-[11px] text-slate-500">Leads, CRM Clients, CRM dashboard…</p>
           </button>
           <button
             type="button"
-            onClick={() => setProductLine('recruitment')}
+            onClick={() => toggleProductLine('recruitment')}
             className={`rounded-xl border px-3 py-3 text-left transition ${
-              data.productLine === 'recruitment' && !isBothProductLinesSelected
+              selectedProductLines.includes('recruitment')
                 ? 'border-amber-300 bg-amber-50 ring-2 ring-amber-400/20'
                 : 'border-slate-200 bg-white hover:border-amber-200'
             }`}
           >
-            <p className="text-sm font-bold text-slate-900">Recruitment</p>
+            <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+              <BriefcaseBusiness className="h-3.5 w-3.5 text-amber-600" aria-hidden />
+              Recruitment
+            </p>
             <p className="mt-0.5 text-[11px] text-slate-500">Recruitment Clients, jobs, candidates…</p>
           </button>
           <button
             type="button"
-            onClick={() =>
-              onChange({
-                ...data,
-                // backend only stores a single productLine, but the enabledModules decide real access
-                productLine: 'crm',
-                enabledModules: bothModuleIds,
-              })
-            }
+            onClick={() => toggleProductLine('hrms')}
             className={`rounded-xl border px-3 py-3 text-left transition ${
-              isBothProductLinesSelected
-                ? 'border-violet-300 bg-violet-50 ring-2 ring-violet-400/20'
-                : 'border-slate-200 bg-white hover:border-slate-200'
+              selectedProductLines.includes('hrms')
+                ? 'border-teal-300 bg-teal-50 ring-2 ring-teal-400/20'
+                : 'border-slate-200 bg-white hover:border-teal-200'
             }`}
           >
-            <p className="text-sm font-bold text-slate-900">CRM + Recruitment</p>
-            <p className="mt-0.5 text-[11px] text-slate-500">Enable access for both modules</p>
+            <p className="flex items-center gap-1.5 text-sm font-bold text-slate-900">
+              <HeartHandshake className="h-3.5 w-3.5 text-teal-600" aria-hidden />
+              HRMS
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Employees, attendance, leave, payroll…</p>
           </button>
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-1">
           <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            {isBothProductLinesSelected
-              ? 'CRM + Recruitment tabs'
-              : data.productLine === 'recruitment'
-                ? 'Recruitment tabs'
-                : 'CRM tabs'}
+            {productLinesLabel} tabs
           </p>
           <div className="flex gap-2">
             <button
@@ -532,7 +553,7 @@ export function ProvisionTenantFormFields({
         ) : (
           <p className="text-[11px] text-slate-500">
             {data.enabledModules.length} tab{data.enabledModules.length === 1 ? '' : 's'} selected
-            for {isBothProductLinesSelected ? 'CRM + Recruitment' : data.productLine === 'recruitment' ? 'Recruitment' : 'CRM'}.
+            for {productLinesLabel}.
           </p>
         )}
 

@@ -8,8 +8,17 @@ import { apiHqUpdateTenantModules, type HqTenantRow } from '@/lib/api';
 import {
   ALL_TENANT_MODULES,
   defaultModulesForProductLine,
+  inferPrimaryProductLine,
+  mergeModulesForProductLines,
   type TenantProductLine,
 } from '@/lib/tenantModuleCatalog';
+
+function parseTenantProductLine(raw: string | null | undefined): TenantProductLine {
+  const v = String(raw || '').toLowerCase();
+  if (v === 'recruitment') return 'recruitment';
+  if (v === 'hrms') return 'hrms';
+  return 'crm';
+}
 import { HqPrimaryButton, HqSecondaryButton } from './hqUi';
 import { DrawerCloseButton } from '../drawers/DrawerCloseButton';
 import { requestSuccess } from '@/lib/appDialog';
@@ -35,8 +44,7 @@ export function EditTenantModulesModal({ open, tenant, onClose, onSaved }: Props
 
   useEffect(() => {
     if (!open || !tenant) return;
-    const line: TenantProductLine =
-      String(tenant.productLine || '').toLowerCase() === 'recruitment' ? 'recruitment' : 'crm';
+    const line = parseTenantProductLine(tenant.productLine);
     setProductLine(line);
     setEnabledModules(
       Array.isArray(tenant.enabledModules) && tenant.enabledModules.length > 0
@@ -164,7 +172,7 @@ export function EditTenantModulesModal({ open, tenant, onClose, onSaved }: Props
                     aria-label="Product line presets"
                     className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/90 bg-white p-1 shadow-sm"
                   >
-                    {(['crm', 'recruitment'] as TenantProductLine[]).map((line) => (
+                    {(['crm', 'recruitment', 'hrms'] as TenantProductLine[]).map((line) => (
                       <button
                         key={line}
                         type="button"
@@ -173,13 +181,30 @@ export function EditTenantModulesModal({ open, tenant, onClose, onSaved }: Props
                           productLine === line
                             ? line === 'recruitment'
                               ? 'bg-amber-600 text-white shadow-sm'
-                              : 'bg-blue-600 text-white shadow-sm'
+                              : line === 'hrms'
+                                ? 'bg-teal-600 text-white shadow-sm'
+                                : 'bg-blue-600 text-white shadow-sm'
                             : 'text-slate-600 hover:bg-slate-50'
                         }`}
                       >
-                        {line === 'recruitment' ? 'Recruitment defaults' : 'CRM defaults'}
+                        {line === 'recruitment'
+                          ? 'Recruitment defaults'
+                          : line === 'hrms'
+                            ? 'HRMS defaults'
+                            : 'CRM defaults'}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const enabled = mergeModulesForProductLines(['crm', 'recruitment', 'hrms']);
+                        setProductLine(inferPrimaryProductLine(enabled));
+                        setEnabledModules(enabled);
+                      }}
+                      className="rounded-lg px-3 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-50"
+                    >
+                      All products
+                    </button>
                     <button
                       type="button"
                       onClick={selectAll}

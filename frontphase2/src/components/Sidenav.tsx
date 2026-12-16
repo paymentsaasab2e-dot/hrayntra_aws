@@ -5,10 +5,16 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { usePermissions } from '../hooks/usePermissions';
 import { MODULE_ACCESS_MAP } from '../lib/rbac/moduleAccess';
 import { matchesQuickSearch, buildQuickSearchHaystack } from '../lib/quickSearch';
-import { crmNavItems, peopleNavItems, recruitmentNavItems } from '../lib/navConfig';
+import {
+  crmNavItems,
+  hrmsNavGroups,
+  isHrmsRouteActive,
+  peopleNavItems,
+  recruitmentNavItems,
+} from '../lib/navConfig';
 import { JobPublishQuotaMeter } from './jobs/JobPublishQuotaMeter';
 import { useUser } from '../hooks/useUser';
-import { NavItem, NavGroupFlyout } from './sidenavParts/NavItems';
+import { NavItem, NavGroupFlyout, HrmsCascadingFlyout } from './sidenavParts/NavItems';
 
 import { PageErrorBoundary } from './PageErrorBoundary';
 import { dashTextFont } from '../lib/dashTypeFonts';
@@ -69,6 +75,7 @@ import {
   History,
   Coins,
   MessageSquarePlus,
+  HeartHandshake,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppShellHeader, UserDropdown, resolveSidenavAvatar, Tooltip, type GlobalSearchResult } from './AppShellHeader';
@@ -921,6 +928,20 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
               onNavigate={handleNavigate}
               expandInline={mobileNavOpen}
               items={peopleNavItems({ canViewEmployees: canViewPeopleNav })}
+            />
+          )}
+
+          {/* HRMS — hover → groups → hover group → sub-tabs */}
+          {mounted && isOrgModuleEnabled('hrms') && (
+            <HrmsCascadingFlyout
+              icon={HeartHandshake}
+              label="HRMS"
+              collapsed={navCollapsed}
+              accent="indigo"
+              active={isHrmsRouteActive(pathname || '')}
+              onNavigate={handleNavigate}
+              expandInline={mobileNavOpen}
+              groups={hrmsNavGroups()}
             />
           )}
 

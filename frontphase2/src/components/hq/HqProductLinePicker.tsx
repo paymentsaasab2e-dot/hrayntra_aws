@@ -2,11 +2,11 @@
 import type { AppIcon } from '@/types/appIcon';
 
 import React from 'react';
-import { BriefcaseBusiness, Check, Target, X } from 'lucide-react';
+import { BriefcaseBusiness, Check, HeartHandshake, Target, X } from 'lucide-react';
 import { HqPrimaryButton, HqSecondaryButton } from './hqUi';
 
-/** HQ multi-SaaS product lines — mirrors Phase 2 sidebar CRM vs Recruitment. */
-export type HqProductLine = 'crm' | 'recruitment';
+/** HQ multi-SaaS product lines — mirrors Phase 2 sidebar CRM vs Recruitment vs HRMS. */
+export type HqProductLine = 'crm' | 'recruitment' | 'hrms';
 
 export const HQ_PRODUCT_LINE_OPTIONS: Array<{
   id: HqProductLine;
@@ -26,10 +26,22 @@ export const HQ_PRODUCT_LINE_OPTIONS: Array<{
     description: 'Jobs, candidates, interviews & placements',
     icon: BriefcaseBusiness,
   },
+  {
+    id: 'hrms',
+    label: 'HRMS',
+    description: 'Employees, attendance, leave, payroll',
+    icon: HeartHandshake,
+  },
 ];
 
 const PRODUCT_LINE_SELECT_CLASS =
   'w-full cursor-pointer appearance-none rounded-xl border border-slate-200 bg-white bg-[length:1rem] bg-[right_0.85rem_center] bg-no-repeat py-2.5 pl-10 pr-10 text-sm font-semibold text-slate-900 shadow-sm transition focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100 [background-image:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 fill=%27none%27 viewBox=%270 0 20 20%27%3E%3Cpath stroke=%27%2364748b%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27 stroke-width=%271.6%27 d=%27m6 8 4 4 4-4%27/%3E%3C/svg%3E")]';
+
+function productLineIconClass(line: HqProductLine | null | undefined): string {
+  if (line === 'recruitment') return 'text-violet-500';
+  if (line === 'hrms') return 'text-teal-500';
+  return 'text-indigo-500';
+}
 
 type SelectProps = {
   value: HqProductLine | '' | null;
@@ -59,9 +71,7 @@ export function HqProductLineSelect({
         <Icon
           size={16}
           strokeWidth={2.2}
-          className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${
-            selected?.id === 'recruitment' ? 'text-violet-500' : 'text-indigo-500'
-          }`}
+          className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 ${productLineIconClass(selected?.id)}`}
         />
         <select
           id={id}
@@ -69,7 +79,7 @@ export function HqProductLineSelect({
           value={value || ''}
           onChange={(e) => {
             const next = e.target.value;
-            if (next === 'crm' || next === 'recruitment') onChange(next);
+            if (next === 'crm' || next === 'recruitment' || next === 'hrms') onChange(next);
           }}
           className={PRODUCT_LINE_SELECT_CLASS}
         >
@@ -96,7 +106,9 @@ export function normalizeHqProductLines(value: unknown): HqProductLine[] {
         .map((item) => item.trim());
   const lines = raw
     .map((item) => String(item || '').trim().toLowerCase())
-    .filter((item): item is HqProductLine => item === 'crm' || item === 'recruitment');
+    .filter((item): item is HqProductLine =>
+      item === 'crm' || item === 'recruitment' || item === 'hrms',
+    );
   return [...new Set(lines)];
 }
 
@@ -124,7 +136,7 @@ export function HqProductLineSelectBoxes({
 
   return (
     <div
-      className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${className || ''}`}
+      className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${className || ''}`}
       role="group"
       aria-label="Product line"
     >
@@ -132,6 +144,7 @@ export function HqProductLineSelectBoxes({
         const Icon = opt.icon;
         const checked = selected.includes(opt.id);
         const recruitment = opt.id === 'recruitment';
+        const hrms = opt.id === 'hrms';
         return (
           <button
             key={opt.id}
@@ -142,7 +155,9 @@ export function HqProductLineSelectBoxes({
               checked
                 ? recruitment
                   ? 'border-violet-300 bg-violet-50 ring-2 ring-violet-200'
-                  : 'border-indigo-300 bg-indigo-50 ring-2 ring-indigo-200'
+                  : hrms
+                    ? 'border-teal-300 bg-teal-50 ring-2 ring-teal-200'
+                    : 'border-indigo-300 bg-indigo-50 ring-2 ring-indigo-200'
                 : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
             }`}
           >
@@ -151,7 +166,9 @@ export function HqProductLineSelectBoxes({
                 checked
                   ? recruitment
                     ? 'border-violet-500 bg-violet-600 text-white'
-                    : 'border-indigo-500 bg-indigo-600 text-white'
+                    : hrms
+                      ? 'border-teal-500 bg-teal-600 text-white'
+                      : 'border-indigo-500 bg-indigo-600 text-white'
                   : 'border-slate-300 bg-white text-transparent'
               }`}
               aria-hidden
@@ -163,7 +180,9 @@ export function HqProductLineSelectBoxes({
                 checked
                   ? recruitment
                     ? 'bg-white text-violet-600 ring-1 ring-violet-100'
-                    : 'bg-white text-indigo-600 ring-1 ring-indigo-100'
+                    : hrms
+                      ? 'bg-white text-teal-600 ring-1 ring-teal-100'
+                      : 'bg-white text-indigo-600 ring-1 ring-indigo-100'
                   : 'bg-slate-100 text-slate-500'
               }`}
             >
@@ -195,6 +214,7 @@ export function resolveHqLeadProductLines(lead: {
   const fromModules: HqProductLine[] = [];
   if (modules.includes('crm')) fromModules.push('crm');
   if (modules.includes('recruitment')) fromModules.push('recruitment');
+  if (modules.includes('hrms')) fromModules.push('hrms');
   return fromModules;
 }
 
@@ -216,7 +236,9 @@ export function HqLeadProductLineBadges({
           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide ring-1 ${
             line === 'recruitment'
               ? 'bg-violet-50 text-violet-700 ring-violet-200'
-              : 'bg-indigo-50 text-indigo-700 ring-indigo-200'
+              : line === 'hrms'
+                ? 'bg-teal-50 text-teal-700 ring-teal-200'
+                : 'bg-indigo-50 text-indigo-700 ring-indigo-200'
           }`}
         >
           {hqProductLineLabel(line)}
@@ -228,6 +250,7 @@ export function HqLeadProductLineBadges({
 
 export function hqProductLineLabel(line: HqProductLine | null | undefined): string {
   if (line === 'recruitment') return 'Recruitment';
+  if (line === 'hrms') return 'HRMS';
   if (line === 'crm') return 'CRM';
   return '';
 }
@@ -248,7 +271,7 @@ type PickerProps = {
 export function HqProductLinePickerModal({
   open,
   title = 'Choose workspace',
-  subtitle = 'Select CRM or Recruitment — same Phase 2 modules your tenants use.',
+  subtitle = 'Select CRM, Recruitment, or HRMS — same Phase 2 modules your tenants use.',
   value = null,
   onSelect,
   onClose,
@@ -293,7 +316,7 @@ export function HqProductLinePickerModal({
             id="hq-product-line-modal"
             value={selected}
             allowEmpty={!selected}
-            placeholder="Select CRM or Recruitment"
+            placeholder="Select product line"
             onChange={setSelected}
           />
         </div>
@@ -356,9 +379,10 @@ export function withHqProductLine<T extends Record<string, unknown>>(
   const existing = Array.isArray(data.interestedModules)
     ? (data.interestedModules as string[]).map(String)
     : [];
-  const withoutLines = existing.filter(
-    (m) => m.toLowerCase() !== 'crm' && m.toLowerCase() !== 'recruitment',
-  );
+  const withoutLines = existing.filter((m) => {
+    const lower = m.toLowerCase();
+    return lower !== 'crm' && lower !== 'recruitment' && lower !== 'hrms';
+  });
   return {
     ...data,
     hqProductLine: line,

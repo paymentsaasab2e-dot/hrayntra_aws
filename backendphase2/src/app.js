@@ -93,6 +93,8 @@ import publicTenantJobsRoutes from './modules/public/tenant-jobs.routes.js';
 import jobPostingPlanRoutes from './modules/job-posting-plan/jobPostingPlan.routes.js';
 import razorpayWebhookRoutes from './modules/payment/razorpay.webhook.routes.js';
 import peoplecoreRoutes from './modules/peoplecore/peoplecore.routes.js';
+import { hrmsProxyMiddleware } from './hrms/hrmsProxy.middleware.js';
+import hrmsSessionRoutes from './hrms/hrmsSession.routes.js';
 
 const app = express();
 
@@ -104,7 +106,7 @@ if (process.env.TRUST_PROXY === 'true' || process.env.NODE_ENV === 'production')
 // Middleware
 const allowedOrigins = (
   process.env.FRONTEND_URLS ||
-  `${env.FRONTEND_URL},http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,https://employers.hryantra.com,https://testing-employers.hryantra.com,https://frontendphase2.vercel.app,https://phase2.hryantra.com,https://hryantra.com`
+  `${env.FRONTEND_URL},http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,https://employers.hryantra.com,https://testing-employers.hryantra.com,https://frontendphase2.vercel.app,https://phase2.hryantra.com,https://hryantra.com`
 )
   .split(',')
   .map((v) => v.trim())
@@ -145,6 +147,8 @@ const jsonBodyLimit = process.env.JSON_BODY_LIMIT || '15mb';
 app.use(securityHeaders);
 // Razorpay webhooks need the raw body for HMAC verification — mount BEFORE express.json.
 app.use('/api/v1/payments/razorpay', razorpayWebhookRoutes);
+// HRMS (Phase 3) — proxy before body parsers so request streams forward intact.
+app.use('/api/hrms', hrmsProxyMiddleware);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: jsonBodyLimit }));
 app.use(compression());
@@ -262,6 +266,8 @@ app.use('/api/v1/resume-preview', publicTokenRateLimit, resumePreviewRoutes);
 app.use('/api/v1/public/tenant-jobs', publicFormRateLimit, publicTenantJobsRoutes);
 app.use('/api/v1/public', publicFormRateLimit, publicLandingRoutes);
 app.use('/api/v1/auth', authRoutes);
+// Phase 2 login → HRMS JWT (SSO into Phase 3)
+app.use('/api/v1/hrms', hrmsSessionRoutes);
 // HQ routes include a public pricing endpoint and must be mounted before
 // router-level auth middlewares mounted on generic /api/v1 routers.
 app.use('/api/v1/hq', hqRoutes);

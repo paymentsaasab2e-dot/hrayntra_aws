@@ -2,6 +2,7 @@
 import { apiFetch, apiFetchFormData } from './core';
 import { dedupeCompanyNamedPayload } from '../companyNameKey';
 import type { CreateClientData, CreateLeadData, HqAccountSupportLookup, HqAiCoinPack, HqFreeJobPack, HqAiFeature, HqAnalyticsPayload, HqBillingCandidateLedgerPayload, HqBillingEmployerLedgerPayload, HqBillingPayload, HqCandidateBehaviorAnalysis, HqCompanyApiRow, HqCompanyStats, HqCourseCertificate, HqCourseEnrollmentResult, HqCoursePayload, HqCourseRow, HqCourseStats, HqCustomReportRow, HqDemoRequestApiRow, HqDemoStats, HqHelpTicket, HqHelpTicketMessage, HqHelpTicketStats, HqHelpTicketStatus, HqKycInterviewerRow, HqLeadApiRow, HqLeadStats, HqLeadStorageInfo, HqPermissionRow, HqPortalCandidateRow, HqPortalJobRow, HqPortalStats, HqPortalStorageInfo, HqPushJobsToFeedsResult, HqRoleRow, HqSubscriptionPackage, HqSupportTicket, HqSupportTicketMessage, HqSupportTicketPriority, HqSupportTicketStats, HqSupportTicketStatus, HqSyncTenantJobsToPhase1Result, HqTeamMemberRow, HqTeamMemberStatus, HqTeamStats, HqTenantBehaviorAnalysis, HqTenantRow, HqTenantSubscriptionPlan, HqTenantUsersCredentials, SubscriptionPaymentOrder } from './types';
+import type { TenantProductLine } from '../tenantModuleCatalog';
 
 
 export type HqProvisionTenantBody = {
@@ -14,8 +15,8 @@ export type HqProvisionTenantBody = {
   billingCycle?: 'monthly' | 'annual';
   planStartDate?: string;
   planEndDate?: string;
-  /** Phase 2 workspace line: CRM or Recruitment */
-  productLine?: 'crm' | 'recruitment';
+  /** Phase 2 workspace line: CRM, Recruitment, or HRMS (primary when multiple products). */
+  productLine?: TenantProductLine;
   /** Enabled Phase 2 sidebar module ids for this tenant */
   enabledModules?: string[];
   /** When true, All candidates includes Phase 1 (Hrayntra) candidatecommon pool. Default true. */
@@ -41,7 +42,7 @@ export async function apiHqProvisionTenant(body: HqProvisionTenantBody) {
     tenantDatabaseUrl?: string;
     tenantProvisioningMode?: string;
     organizationType?: string;
-    productLine?: 'crm' | 'recruitment';
+    productLine?: TenantProductLine;
     enabledModules?: string[];
     phase1CommonPoolEnabled?: boolean;
     subscriptionPlan?: { name: string } | null;
@@ -1294,7 +1295,7 @@ export async function apiHqRevokeTenantJobsApiKey(body: { email: string }) {
 
 export async function apiHqUpdateTenantModules(body: {
   email: string;
-  productLine?: 'crm' | 'recruitment';
+  productLine?: TenantProductLine;
   enabledModules: string[];
   phase1CommonPoolEnabled?: boolean;
 }) {
