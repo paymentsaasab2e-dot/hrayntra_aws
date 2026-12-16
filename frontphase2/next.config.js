@@ -8,11 +8,14 @@ const isMonorepoChild = fs.existsSync(path.join(parentDir, 'backendphase2'));
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Vendored HRMS UI is a sibling app under ./hrms-frontend — built by start-with-hrms, not this Next app.
   typescript: {
     ignoreBuildErrors: process.env.UAT_SKIP_FRONT_GATES === '1' ? true : false,
+    tsconfigPath: 'tsconfig.json',
   },
   eslint: {
     ignoreDuringBuilds: process.env.UAT_SKIP_FRONT_GATES === '1',
+    dirs: ['src'],
   },
   // Standalone Vercel deploy must NOT set this — it doubles /vercel/path0/path0/.next
   ...(isMonorepoChild

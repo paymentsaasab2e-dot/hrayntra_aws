@@ -110,7 +110,7 @@ export async function startHrmsChild() {
   }
 
   if (!fs.existsSync(hrmsRoot)) {
-    console.warn('[hrms] Missing backendphase3/hrms-backend — HRMS API disabled');
+    console.warn('[hrms] Missing hrms-backend (vendored Phase 2 module) — HRMS API disabled');
     return null;
   }
 

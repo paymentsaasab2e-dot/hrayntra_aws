@@ -1,49 +1,23 @@
-# Phase 2 + vendored HRMS UI (frontphase2/hrms-frontend).
-# Normal frontend deploy starts both — no separate Phase 3 container.
+# Matches testing's simple frontendphase2 Dockerfile shape.
+# Vendored HRMS lives in ./hrms-frontend and is NOT part of `next build`
+# (excluded in tsconfig). It is built/started by `npm start` → start-with-hrms.
 #
-#   docker build -f Dockerfile.example -t frontphase2 .
+#   cp Dockerfile.example Dockerfile
 
-FROM node:20-bookworm-slim AS deps
+FROM node:20-bookworm-slim
+
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
 
-FROM node:20-bookworm-slim AS hrms-deps
-WORKDIR /app/hrms-frontend
-COPY hrms-frontend/package.json hrms-frontend/package-lock.json ./
-COPY hrms-frontend/packages ./packages
-RUN npm ci
-
-FROM node:20-bookworm-slim AS builder
-WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DOCKER=1
 ENV NODE_OPTIONS=--max-old-space-size=6144
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
-RUN npm run build
-
-FROM node:20-bookworm-slim AS hrms-builder
-WORKDIR /app/hrms-frontend
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
-ENV HRMS_BASE_PATH=/hrms-app
-ENV NODE_OPTIONS=--max-old-space-size=4096
-COPY --from=hrms-deps /app/hrms-frontend/node_modules ./node_modules
-COPY hrms-frontend ./
-RUN npm run build
-
-FROM node:20-bookworm-slim AS runner
-WORKDIR /app
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
 ENV HRMS_FE_FORCE_LOCAL=1
 ENV HRMS_FE_ORIGIN=http://127.0.0.1:3002
 ENV HRMS_BASE_PATH=/hrms-app
-ENV NODE_OPTIONS=--max-old-space-size=2048
+
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     libreoffice-writer-nogui \
@@ -55,12 +29,19 @@ RUN apt-get update \
     fonts-crosextra-caladea \
   && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/scripts ./scripts
-COPY --from=builder /app/next.config.js ./next.config.js
-COPY --from=hrms-builder /app/hrms-frontend ./hrms-frontend
+
+COPY package*.json ./
+RUN npm ci
+
+COPY . .
+
+# Phase 2 only — hrms-frontend is excluded from this tsconfig/next build
+RUN npm run build
+
+# Pre-build vendored HRMS UI so first container start is fast
+RUN cd hrms-frontend \
+  && npm ci \
+  && HRMS_BASE_PATH=/hrms-app NEXT_TELEMETRY_DISABLED=1 npm run build
+
 EXPOSE 3001
 CMD ["npm", "run", "start"]
