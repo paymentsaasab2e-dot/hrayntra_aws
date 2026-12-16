@@ -1,7 +1,10 @@
 /**
  * Resolve HRMS runtime env from Phase 2 `.env` (single source of truth).
  *
- * Default: use Phase 2 DATABASE_URL as-is (same Mongo cluster + same database).
+ * HRMS is a tenant module like CRM / Recruitment:
+ * - SSO uses the authenticated Phase 2 tenant user (tenant DB)
+ * - Child process inherits Phase 2 DATABASE_URL (no separate HRMS URL required)
+ *
  * Optional:
  *   HRMS_DB_NAME        → same cluster, sibling database name only
  *   HRMS_DATABASE_URL   → full override (rarely needed)

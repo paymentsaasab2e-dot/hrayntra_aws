@@ -113,7 +113,7 @@ export default function HrmsEmbedPage() {
       setBridgeError(null);
       const token = getAccessToken();
       if (!token) {
-        setBridgeError('Phase 2 session missing — log in to the CRM first.');
+        setBridgeError('Phase 2 session missing — log in to the employer workspace first.');
         return;
       }
       // Warm cache is fine for UI; still refresh token in background.

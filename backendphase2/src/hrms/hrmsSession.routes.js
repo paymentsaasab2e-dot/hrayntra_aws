@@ -1,10 +1,8 @@
 /**
- * Phase 2 → HRMS session bridge.
- * Authenticated Phase 2 users get an HRMS JWT so the CRM login unlocks Phase 3.
+ * Phase 2 → HRMS session bridge (tenant module, same pattern as CRM / Recruitment).
  *
- * Tries the HRMS Express child (or HRMS_INTERNAL_URL) first; if unreachable,
- * falls back to an inline Mongo+JWT bridge so testing/prod still works when
- * backendphase3 is not spawned as a child process.
+ * Authenticated Phase 2 users (resolved from the **tenant DB** by authMiddleware)
+ * get an HRMS JWT. HRMS data is scoped by tenantDbName like other employer modules.
  */
 import express from 'express';
 import http from 'http';
@@ -12,7 +10,7 @@ import https from 'https';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import { getHqEnabledModules } from '../modules/setting/recruitmentMode.service.js';
 import { getHrmsProxyTarget } from './startHrmsChild.js';
-import { bridgeHrmsSessionInline } from './hrmsInlineBridge.js';
+import { bridgeFromPhase2User, bridgeHrmsSessionInline } from './hrmsInlineBridge.js';
 
 const router = express.Router();
 
@@ -77,8 +75,11 @@ router.get('/session', authMiddleware, async (req, res) => {
     }
 
     const email = String(req.user?.email || '').trim().toLowerCase();
-    if (!email) {
-      return res.status(400).json({ success: false, message: 'Phase 2 user has no email' });
+    if (!email || !req.user?.id) {
+      return res.status(400).json({
+        success: false,
+        message: 'Phase 2 tenant session missing — log in to the employer workspace first',
+      });
     }
 
     const secret = bridgeSecret();
@@ -86,19 +87,43 @@ router.get('/session', authMiddleware, async (req, res) => {
       req.user?.systemRole?.roleName ||
       (typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name) ||
       '';
-    const displayName = req.user?.name || req.user?.firstName || email;
-    const payload = { email, displayName, roleHint: roleName, secret };
+    const displayName =
+      req.user?.name ||
+      [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') ||
+      email;
+    const tenantDbName = req.user?.tenantDbName || req.user?.orgId || null;
 
-    // 1) Prefer live HRMS API (child process or HRMS_INTERNAL_URL).
+    // 1) Preferred: mint from authenticated Phase 2 tenant user + store in tenant DB.
+    try {
+      const bridged = await bridgeFromPhase2User(req.user, { displayName, secret });
+      return res.json({
+        success: true,
+        token: bridged.token,
+        user: bridged.user,
+        tenantDbName,
+        via: 'phase2-tenant-user',
+      });
+    } catch (tenantErr) {
+      console.warn('[hrms-session] tenant-user bridge failed:', tenantErr?.message || tenantErr);
+    }
+
+    // 2) Optional: live HRMS Express child (when running).
     let httpError = null;
     try {
       const target = `${getHrmsProxyTarget()}/api/auth/phase2-bridge`;
-      const { status, data } = await postJson(target, payload);
+      const { status, data } = await postJson(target, {
+        email,
+        displayName,
+        roleHint: roleName,
+        secret,
+        tenantDbName,
+      });
       if (status < 400 && data?.token) {
         return res.json({
           success: true,
           token: data.token,
           user: data.user,
+          tenantDbName,
           via: 'hrms-http',
         });
       }
@@ -107,17 +132,19 @@ router.get('/session', authMiddleware, async (req, res) => {
       httpError = err?.message || String(err);
     }
 
-    // 2) Inline Mongo + JWT fallback (works when HRMS Express is not running).
+    // 3) Last resort: shared-DB mongo lookup.
     try {
       const bridged = await bridgeHrmsSessionInline({
         email,
         displayName,
         secret,
+        phase2User: req.user,
       });
       return res.json({
         success: true,
         token: bridged.token,
         user: bridged.user,
+        tenantDbName,
         via: 'inline-mongo',
       });
     } catch (inlineErr) {
@@ -127,10 +154,11 @@ router.get('/session', authMiddleware, async (req, res) => {
         message:
           inlineErr?.message ||
           httpError ||
-          'HRMS backend unreachable for session bridge',
+          'HRMS session bridge failed for this tenant',
         detail: {
           http: httpError,
           inline: inlineErr?.message || String(inlineErr),
+          tenantDbName,
         },
       });
     }
@@ -138,7 +166,7 @@ router.get('/session', authMiddleware, async (req, res) => {
     console.error('[hrms-session]', err?.message || err);
     return res.status(502).json({
       success: false,
-      message: 'HRMS backend unreachable for session bridge',
+      message: 'HRMS session bridge failed',
       detail: err?.message || String(err),
     });
   }

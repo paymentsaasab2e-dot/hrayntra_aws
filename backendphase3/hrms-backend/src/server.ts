@@ -39,6 +39,7 @@ import payrollRoutes from './modules/payroll/payroll.routes';
 import { AttendanceService } from './modules/attendance/attendance.service';
 import prisma from './shared/prisma';
 import { logger } from './shared/logger';
+import { tenantContextMiddleware } from './shared/middleware/tenant-context';
 
 dotenv.config();
 
@@ -48,6 +49,8 @@ const PORT = process.env.PORT || 5000;
 app.use(cors());
 app.use(express.json());
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+// CRM-like: honor x-tenant-db-name so HRMS data lands in the employer tenant DB.
+app.use(tenantContextMiddleware);
 
 app.use((req: Request, res: Response, next) => {
   const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;

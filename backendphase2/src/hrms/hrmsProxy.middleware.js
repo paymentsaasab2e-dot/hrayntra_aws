@@ -12,7 +12,14 @@ export function hrmsProxyMiddleware(req, res) {
   const targetPath = `/api${remainder.startsWith('/') ? remainder : `/${remainder}`}`;
   const targetUrl = new URL(targetPath, targetBase);
 
-  const headers = { ...req.headers, host: targetUrl.host };
+  // Forward tenant context so HRMS can scope data like CRM/Recruitment.
+  const headers = {
+    ...req.headers,
+    host: targetUrl.host,
+  };
+  if (req.user?.tenantDbName && !headers['x-tenant-db-name']) {
+    headers['x-tenant-db-name'] = req.user.tenantDbName;
+  }
 
   const proxyReq = http.request(
     {

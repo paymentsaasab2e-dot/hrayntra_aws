@@ -40,6 +40,10 @@ export class AuthController {
         displayName: req.body?.displayName,
         roleHint: req.body?.roleHint,
         secret: req.body?.secret || req.headers['x-hrms-bridge-secret'],
+        tenantDbName:
+          req.body?.tenantDbName ||
+          req.headers['x-tenant-db-name'] ||
+          undefined,
       });
       res.status(200).json({ success: true, ...result });
     } catch (error: any) {
