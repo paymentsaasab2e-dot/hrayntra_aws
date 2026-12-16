@@ -1,6 +1,10 @@
 /**
  * Resolve HRMS runtime env from Phase 2 `.env` (single source of truth).
- * Database = same Atlas cluster as Phase 2, database name `hrms` (or HRMS_DATABASE_URL override).
+ *
+ * Default: use Phase 2 DATABASE_URL as-is (same Mongo cluster + same database).
+ * Optional:
+ *   HRMS_DB_NAME        → same cluster, sibling database name only
+ *   HRMS_DATABASE_URL   → full override (rarely needed)
  */
 
 /** Swap `/dbname` in a Mongo URI while keeping query string. */
@@ -24,22 +28,24 @@ export function withMongoDatabase(mongoUrl, dbName) {
 }
 
 /**
- * Build env bag passed into the HRMS child process.
- * Prefer explicit HRMS_* overrides; otherwise inherit Phase 2 DATABASE_URL / secrets.
+ * Build env bag passed into the HRMS child process / inline bridge.
+ * Inherit Phase 2 DATABASE_URL + secrets — no separate HRMS URL required.
  */
 export function resolveHrmsChildEnv(baseEnv = process.env) {
   const phase2Db = (baseEnv.DATABASE_URL || '').replace(/^"|"$/g, '');
   const hrmsDbExplicit = (baseEnv.HRMS_DATABASE_URL || '').replace(/^"|"$/g, '');
+  const siblingName = String(baseEnv.HRMS_DB_NAME || '').trim();
 
-  // Always prefer Phase 2 cluster: HRMS_DATABASE_URL or rewrite DATABASE_URL → /hrms
+  // Same Phase 2 database by default. Only diverge when explicitly configured.
   const databaseUrl =
     hrmsDbExplicit ||
-    (phase2Db ? withMongoDatabase(phase2Db, baseEnv.HRMS_DB_NAME || 'hrms') : '') ||
+    (phase2Db && siblingName ? withMongoDatabase(phase2Db, siblingName) : '') ||
+    phase2Db ||
     '';
 
   if (!databaseUrl) {
     throw new Error(
-      '[hrms] No DATABASE_URL / HRMS_DATABASE_URL in Phase 2 .env — cannot start HRMS',
+      '[hrms] No DATABASE_URL in Phase 2 .env — cannot start HRMS (uses the same DB as Phase 2)',
     );
   }
 

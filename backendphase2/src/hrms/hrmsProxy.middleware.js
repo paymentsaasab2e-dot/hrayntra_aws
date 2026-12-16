@@ -35,7 +35,7 @@ export function hrmsProxyMiddleware(req, res) {
       res.status(502).json({
         error: 'HRMS backend unreachable',
         detail: err.message,
-        hint: 'Phase 2 auto-starts HRMS. Check HRMS_DATABASE_URL and Mongo on :27017.',
+        hint: 'Phase 2 auto-starts HRMS using DATABASE_URL. Ensure Mongo is reachable and HRMS child is running.',
       });
     }
   });

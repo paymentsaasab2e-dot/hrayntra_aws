@@ -1,7 +1,9 @@
 /**
  * Phase 2 → HRMS SSO without requiring the HRMS Express child to be up.
- * Talks to the HRMS Mongo database (HRMS_DATABASE_URL) and mints a JWT with
- * the same secret the Phase 3 auth middleware expects.
+ *
+ * Uses the same Mongo database as Phase 2 (DATABASE_URL). Lookup order:
+ *   1) HRMS `User` collection (if HRMS tables live in this DB)
+ *   2) Phase 2 `users` collection — so CRM team members open HRMS with no extra seed
  */
 import jwt from 'jsonwebtoken';
 import { MongoClient, ObjectId } from 'mongodb';
@@ -29,16 +31,16 @@ function dbNameFromUri(uri) {
     const noQuery = cleaned.split('?')[0];
     const parts = noQuery.split('/');
     const name = parts[parts.length - 1];
-    return name && name !== '' ? name : 'hrms';
+    return name && name !== '' ? name : 'jobportal';
   } catch {
-    return 'hrms';
+    return 'jobportal';
   }
 }
 
-async function getHrmsDb() {
+async function getSharedDb() {
   const envBag = resolveHrmsChildEnv(process.env);
   const uri = envBag.DATABASE_URL;
-  if (!uri) throw new Error('HRMS database URL not configured');
+  if (!uri) throw new Error('Phase 2 DATABASE_URL not configured for HRMS bridge');
 
   const dbName = dbNameFromUri(uri);
   if (cachedClient && cachedDbName === dbName) {
@@ -61,6 +63,15 @@ function idStr(value) {
   if (value instanceof ObjectId) return value.toString();
   if (value?.$oid) return String(value.$oid);
   return String(value);
+}
+
+function mapPhase2RoleToHrms(role, roleName) {
+  const raw = `${roleName || ''} ${role || ''}`.toLowerCase();
+  if (raw.includes('super admin') || raw.includes('platform')) return 'PLATFORM_OWNER';
+  if (raw.includes('admin')) return 'ADMIN';
+  if (raw.includes('hr')) return 'HR';
+  if (raw.includes('manager')) return 'MANAGER';
+  return 'EMPLOYEE';
 }
 
 function mapEmployee(employee) {
@@ -88,8 +99,8 @@ function buildUserResponse(user, employee) {
     id: idStr(user._id),
     email: user.email,
     role: user.role || 'EMPLOYEE',
-    displayName: user.displayName || user.email,
-    status: user.status || 'ACTIVE',
+    displayName: user.displayName || user.name || user.email,
+    status: user.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
     permissions,
     tenantId: idStr(user.tenantId),
     orgUnitId: idStr(user.orgUnitId) || employee?.orgUnitId || null,
@@ -98,29 +109,76 @@ function buildUserResponse(user, employee) {
   };
 }
 
-async function findActiveUser(db, email) {
-  const users = db.collection('User');
-  const employees = db.collection('Employee');
+function phase2UserIsActive(doc) {
+  if (!doc) return false;
+  if (doc.isActive === false) return false;
+  if (doc.status && String(doc.status).toUpperCase() === 'INACTIVE') return false;
+  if (doc.status && String(doc.status).toUpperCase() === 'TERMINATED') return false;
+  return true;
+}
 
-  let user = await users.findOne({ email, status: 'ACTIVE' });
+async function findActiveUser(db, email) {
+  const hrmsUsers = db.collection('User');
+  const hrmsEmployees = db.collection('Employee');
+  const phase2Users = db.collection('users');
+
+  // 1) Native HRMS user in the shared Phase 2 database
+  let user = await hrmsUsers.findOne({ email, status: 'ACTIVE' });
   if (!user) {
     user =
-      (await users.findOne({ email: 'superadmin@hrms.local', status: 'ACTIVE' })) ||
-      (await users.findOne({ status: 'ACTIVE', role: 'ADMIN' })) ||
-      (await users.findOne({ status: 'ACTIVE', role: 'PLATFORM_OWNER' }));
+      (await hrmsUsers.findOne({ email: 'superadmin@hrms.local', status: 'ACTIVE' })) ||
+      (await hrmsUsers.findOne({ status: 'ACTIVE', role: 'ADMIN' })) ||
+      (await hrmsUsers.findOne({ status: 'ACTIVE', role: 'PLATFORM_OWNER' }));
   }
-  if (!user) return { user: null, employee: null };
 
-  const employee =
-    (await employees.findOne({ userId: user._id })) ||
-    (await employees.findOne({ email: user.email })) ||
-    null;
+  if (user) {
+    const employee =
+      (await hrmsEmployees.findOne({ userId: user._id })) ||
+      (await hrmsEmployees.findOne({ email: user.email })) ||
+      null;
+    return { user, employee, source: 'hrms' };
+  }
 
-  return { user, employee };
+  // 2) Phase 2 CRM/team user — same org data, no separate HRMS seed required
+  const p2 =
+    (await phase2Users.findOne({ email })) ||
+    (await phase2Users.findOne({ email: new RegExp(`^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }));
+
+  if (p2 && phase2UserIsActive(p2)) {
+    const role = mapPhase2RoleToHrms(p2.role, p2.roleName);
+    const synthetic = {
+      _id: p2._id,
+      email: String(p2.email || email).toLowerCase(),
+      role,
+      displayName:
+        p2.displayName ||
+        p2.name ||
+        [p2.firstName, p2.lastName].filter(Boolean).join(' ') ||
+        email,
+      status: 'ACTIVE',
+      permissions: Array.isArray(p2.permissions) ? p2.permissions : [],
+      tenantId: p2.tenantId || null,
+      orgUnitId: p2.orgUnitId || null,
+      name: p2.name,
+    };
+    const employee = {
+      _id: p2._id,
+      employeeId: p2.loginId || idStr(p2._id),
+      firstName: p2.firstName || (p2.name || '').split(/\s+/)[0] || 'User',
+      lastName: p2.lastName || (p2.name || '').split(/\s+/).slice(1).join(' ') || '',
+      email: synthetic.email,
+      designation: p2.designation || p2.role || role,
+      department: p2.department || null,
+      orgUnitId: p2.orgUnitId || null,
+    };
+    return { user: synthetic, employee, source: 'phase2-users' };
+  }
+
+  return { user: null, employee: null, source: null };
 }
 
 /**
- * Mint an HRMS JWT for a Phase 2 user email.
+ * Mint an HRMS JWT for a Phase 2 user email using the shared Phase 2 database.
  * @returns {{ token: string, user: object }}
  */
 export async function bridgeHrmsSessionInline({
@@ -138,14 +196,18 @@ export async function bridgeHrmsSessionInline({
     .toLowerCase();
   if (!normalizedEmail) throw new Error('Email required');
 
-  const db = await getHrmsDb();
+  const db = await getSharedDb();
   const { user, employee } = await findActiveUser(db, normalizedEmail);
-  if (!user || user.status !== 'ACTIVE') {
-    throw new Error('No HRMS user available for bridge — seed HRMS or create a matching user');
+  if (!user) {
+    throw new Error(
+      'No Phase 2 / HRMS user available for bridge — log in with a team member that exists in Phase 2',
+    );
   }
 
   if (user.tenantId) {
-    const tenant = await db.collection('Tenant').findOne({ _id: user.tenantId });
+    const tenant =
+      (await db.collection('Tenant').findOne({ _id: user.tenantId })) ||
+      (await db.collection('tenants').findOne({ _id: user.tenantId }));
     if (tenant?.status === 'SUSPENDED' || tenant?.status === 'INACTIVE') {
       throw new Error('HRMS tenant inactive');
     }
@@ -166,7 +228,7 @@ export async function bridgeHrmsSessionInline({
       permissions,
       bridgedFrom: 'phase2',
       phase2Email: normalizedEmail,
-      displayName: displayName || user.displayName || user.email,
+      displayName: displayName || user.displayName || user.name || user.email,
     },
     jwtSecret,
     { expiresIn: '7d' },
