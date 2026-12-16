@@ -3,6 +3,8 @@
 import React from 'react';
 import {
   PH2_PAGE_HEADER_BRAND_CLASS,
+  PH2_PAGE_HEADER_CLASS,
+  PH2_PAGE_HEADER_ICON_TILE_CLASS,
   PH2_PAGE_HEADER_TITLE_CLASS,
   PH2_KPI_ROW_CLASS,
   PH2_TABLE_BODY_SCROLL_CLASS,
@@ -11,6 +13,8 @@ import {
   PH2_TABLE_CLASS,
   PH2_TOOLBAR_ROW_CLASS,
   PH2_TOOLBAR_SELECT_CLASS,
+  PH2_HEADER_PILL,
+  PH2_HEADER_PILL_PRIMARY,
 } from '@/components/layout/Ph2ModulePageLayout';
 
 /** Re-export Phase 2 surface tokens so HQ pages share the same chrome. */
@@ -24,18 +28,23 @@ export {
   PH2_KPI_ROW_CLASS as HQ_KPI_ROW_CLASS,
   PH2_PAGE_HEADER_BRAND_CLASS as HQ_PAGE_HEADER_BRAND_CLASS,
   PH2_PAGE_HEADER_TITLE_CLASS as HQ_PAGE_HEADER_TITLE_CLASS,
+  PH2_PAGE_HEADER_ICON_TILE_CLASS as HQ_PAGE_HEADER_ICON_TILE_CLASS,
+  PH2_PAGE_HEADER_CLASS as HQ_PAGE_HEADER_CLASS,
+  PH2_HEADER_PILL as HQ_HEADER_PILL,
+  PH2_HEADER_PILL_PRIMARY as HQ_HEADER_PILL_PRIMARY,
+  PH2_PAGE_HEADER_CLASS,
 };
 
-export const HQ_HEADER_ICON_TILE_CLASS =
-  'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-blue-900 text-white shadow-[0_12px_28px_-14px_rgba(15,23,42,0.55)] ring-1 ring-white/15';
+/** Same Phase 2 title icon (blue → violet). */
+export const HQ_HEADER_ICON_TILE_CLASS = PH2_PAGE_HEADER_ICON_TILE_CLASS;
 
-export const HQ_PAGE_HEADER_ICON_TILE_CLASS = HQ_HEADER_ICON_TILE_CLASS;
-
+/** Phase 2 primary CTA — blue → violet pill. */
 export const HQ_PRIMARY_BUTTON_CLASS =
-  'inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-slate-900 via-slate-800 to-blue-900 px-4 py-2.5 text-sm font-semibold text-white shadow-[0_12px_28px_-14px_rgba(15,23,42,0.45)] transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50';
+  'hry-btn-primary inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50';
 
+/** Phase 2 glass secondary. */
 export const HQ_SECONDARY_BUTTON_CLASS =
-  'inline-flex items-center gap-2 rounded-xl border border-indigo-100/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50/40 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50';
+  'hry-btn-glass inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-slate-700 transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50';
 
 type HqModulePageLayoutProps = {
   title: string;
@@ -51,13 +60,8 @@ type HqModulePageLayoutProps = {
 };
 
 /**
- * HQ page chrome mirrored from Phase 2 `Ph2ModulePageLayout`:
- * frosted header → content column → SummaryCards → table card.
+ * HQ page chrome = Phase 2 `Ph2ModulePageLayout` (aurora + glass header + same tokens).
  * Height fills the HQ main surface (shell already locks to 100dvh).
- *
- * `locked` (default): viewport-fixed list pages — only an inner table panel scrolls.
- * `locked={false}`: dashboards — the main content column scrolls (parent CSS also
- * locks `.ph2-main-surface:has(.ph2-page-shell--scroll)` to overflow:hidden).
  */
 export function HqModulePageLayout({
   title,
@@ -75,9 +79,10 @@ export function HqModulePageLayout({
       }`}
     >
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex min-h-[4.5rem] shrink-0 flex-wrap items-center justify-between gap-3 border-b border-indigo-100/50 bg-white/80 px-4 py-3 shadow-[inset_0_-1px_0_0_rgba(99,102,241,0.08)] backdrop-blur-md sm:px-6">
+        <div className="hry-aurora" aria-hidden />
+        <header className={PH2_PAGE_HEADER_CLASS}>
           <div className={PH2_PAGE_HEADER_BRAND_CLASS}>
-            <div className={HQ_HEADER_ICON_TILE_CLASS}>{icon}</div>
+            <div className={PH2_PAGE_HEADER_ICON_TILE_CLASS}>{icon}</div>
             <div className="min-w-0">
               <h1 className={PH2_PAGE_HEADER_TITLE_CLASS}>{title}</h1>
               {subtitle ? (
@@ -92,7 +97,7 @@ export function HqModulePageLayout({
           ) : null}
         </header>
         <div
-          className={`flex min-h-0 min-w-0 flex-1 flex-col px-3 py-2 sm:px-5 sm:py-4 lg:px-6 ${
+          className={`flex min-h-0 min-w-0 flex-1 flex-col px-2 py-1.5 sm:px-3 sm:py-2 lg:px-4 ${
             locked ? 'overflow-hidden' : 'overflow-y-auto overscroll-y-contain custom-scrollbar'
           }`}
         >

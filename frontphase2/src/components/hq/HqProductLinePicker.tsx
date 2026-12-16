@@ -293,7 +293,7 @@ export function HqProductLinePickerModal({
         onClick={onClose}
       />
       <div className="relative w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-indigo-100/70 bg-gradient-to-r from-blue-50/95 via-indigo-50/50 to-white px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-white/60 bg-gradient-to-r from-[#eef2ff]/95 via-[#f5f3ff]/70 to-white px-5 py-4">
           <div>
             <h2 className="text-lg font-bold tracking-tight text-slate-900">{title}</h2>
             <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>

@@ -266,8 +266,9 @@ export function HqFreeJobPacksPanel() {
             </HqPrimaryButton>
           </div>
         ) : (
-          <div className="hq-table-scroll -mx-1">
-            <table className="min-w-full text-left">
+          <div className="hry-table-shell overflow-hidden rounded-2xl">
+            <div className="ph2-table-body-scroll">
+            <table className="w-max min-w-full text-left">
               <thead>
                 <tr>
                   <th>Pack</th>
@@ -343,6 +344,7 @@ export function HqFreeJobPacksPanel() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </HqPanel>

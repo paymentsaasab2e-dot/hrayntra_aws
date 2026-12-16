@@ -229,28 +229,28 @@ export function HqCustomReportsPanel({
         <p className="px-5 py-8 text-sm text-slate-500">No custom reports yet. Save one from the builder.</p>
       ) : (
         <div className="ph2-table-body-scroll min-h-0 min-w-0 overflow-x-auto overflow-y-auto">
-          <table className="w-max min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+          <table className="w-max min-w-full text-left">
+            <thead>
               <tr>
-                <th className="px-4 py-2">Report name</th>
-                <th className="px-4 py-2">Dataset</th>
-                <th className="px-4 py-2">Group by</th>
-                <th className="px-4 py-2">Metric</th>
-                <th className="px-4 py-2">Date range</th>
-                <th className="px-4 py-2">Created by</th>
-                <th className="px-4 py-2">Created</th>
-                <th className="px-4 py-2">Updated</th>
-                <th className="px-4 py-2">Actions</th>
+                <th>Report name</th>
+                <th>Dataset</th>
+                <th>Group by</th>
+                <th>Metric</th>
+                <th>Date range</th>
+                <th>Created by</th>
+                <th>Created</th>
+                <th>Updated</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {savedReports.map((report) => (
-                <tr key={report.id} className="border-t border-slate-100">
-                  <td className="px-4 py-2 font-semibold text-slate-900">{report.name}</td>
-                  <td className="px-4 py-2 capitalize">{report.dataset}</td>
-                  <td className="px-4 py-2">{report.groupBy}</td>
-                  <td className="px-4 py-2">{report.metric}</td>
-                  <td className="px-4 py-2">
+                <tr key={report.id}>
+                  <td className="font-semibold text-slate-900">{report.name}</td>
+                  <td className="capitalize">{report.dataset}</td>
+                  <td>{report.groupBy}</td>
+                  <td>{report.metric}</td>
+                  <td>
                     {report.dateFrom || report.dateTo
                       ? `${report.dateFrom ? new Date(report.dateFrom).toLocaleDateString() : '…'} – ${
                           report.dateTo ? new Date(report.dateTo).toLocaleDateString() : '…'

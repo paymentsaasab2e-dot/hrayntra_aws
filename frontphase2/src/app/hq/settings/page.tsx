@@ -125,7 +125,7 @@ export default function HqSettingsPage() {
       <div className="mx-auto w-full max-w-5xl space-y-5">
         {/* ── Top row: rate hero + rate info ── */}
         <div className="grid gap-4 lg:grid-cols-3">
-          <div className="rounded-2xl border border-indigo-200/60 bg-gradient-to-br from-indigo-600 via-indigo-600 to-violet-700 p-6 text-white shadow-[0_20px_50px_-18px_rgba(79,70,229,0.7)] lg:col-span-2">
+          <div className="rounded-2xl border border-white/20 bg-gradient-to-br from-[#3867ff] via-[#5b6bff] to-[#7864ff] p-6 text-white shadow-[0_20px_50px_-18px_rgba(56,103,255,0.7)] lg:col-span-2">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/90 backdrop-blur">
                 <Globe2 className="h-3 w-3" />

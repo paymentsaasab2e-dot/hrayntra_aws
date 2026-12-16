@@ -51,6 +51,19 @@ import { TableBrandAvatar } from '@/components/ui/TableBrandAvatar';
 import { AssigneeAvatars } from '@/app/leads/AssigneeAvatars';
 import PaginationAll from '@/components/PaginationAll';
 import { TABLE_PAGE_SIZE_OPTIONS, type TablePageSize } from '@/constants/tablePagination';
+import {
+  HQ_HEADER_PILL,
+  HQ_HEADER_PILL_PRIMARY,
+  HQ_PAGE_HEADER_BRAND_CLASS,
+  HQ_PAGE_HEADER_ICON_TILE_CLASS,
+  HQ_PAGE_HEADER_TITLE_CLASS,
+  HQ_TABLE_BODY_SCROLL_CLASS,
+  HQ_TABLE_CARD_CLASS,
+  HQ_TABLE_CLASS,
+  HQ_TOOLBAR_ROW_CLASS,
+  HQ_TOOLBAR_SELECT_CLASS,
+  PH2_PAGE_HEADER_CLASS,
+} from '@/components/hq/HqModulePageLayout';
 import { isValidFollowUpInstant, splitDateTimeForDisplay } from '@/utils/formatLeadDateTime';
 import { AiCoinLockBadge, useAiCoinGate } from '@/components/coins/AiCoinGate';
 import {
@@ -1166,32 +1179,31 @@ export default function HqLeadsPage() {
         )}
 
         <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          <header className="min-h-[4.5rem] flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 shrink-0 border-b border-indigo-100/50 bg-white/80 backdrop-blur-md shadow-[inset_0_-1px_0_0_rgba(99,102,241,0.08)]">
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 via-orange-500 to-amber-500 text-white shadow-lg shadow-rose-500/30 ring-1 ring-white/20">
+          <div className="hry-aurora" aria-hidden />
+          <header className={PH2_PAGE_HEADER_CLASS}>
+            <div className={HQ_PAGE_HEADER_BRAND_CLASS}>
+              <div className={HQ_PAGE_HEADER_ICON_TILE_CLASS}>
                 <Target className="h-5 w-5" strokeWidth={2.2} />
               </div>
-              <div>
-                <h1 className="text-xl sm:text-[1.35rem] font-bold tracking-tight text-slate-900 leading-none">
-                  Leads
-                </h1>
+              <div className="min-w-0">
+                <h1 className={HQ_PAGE_HEADER_TITLE_CLASS}>Leads</h1>
                 {storage ? (
-                  <p className="mt-1 text-[10px] font-medium text-slate-400">
+                  <p className="mt-1 text-[10px] font-medium text-slate-500">
                     HQ · {storage.database}/{storage.collection} · convert → Client + Company
                   </p>
                 ) : (
-                  <p className="mt-1 text-[10px] font-medium text-slate-400">
+                  <p className="mt-1 text-[10px] font-medium text-slate-500">
                     Convert a lead to create the Client / Company record
                   </p>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
                 onClick={() => void (isDemosTab ? loadDemos() : loadLeads())}
                 disabled={loading || demosLoading}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-200/80 bg-white text-indigo-700 shadow-[0_4px_14px_-4px_rgba(99,102,241,0.2)] transition-all hover:border-indigo-300 hover:bg-indigo-50/90 active:scale-[0.98] disabled:opacity-50"
+                className={HQ_HEADER_PILL}
                 title="Refresh"
               >
                 <RefreshCcw
@@ -1199,27 +1211,23 @@ export default function HqLeadsPage() {
                   strokeWidth={2.25}
                   className={loading || demosLoading ? 'animate-spin' : ''}
                 />
-            </button>
-            <button
-              type="button"
-                onClick={exportCsv}
-                className="bg-white hover:bg-indigo-50/90 text-indigo-900 px-3 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-all shadow-[0_4px_14px_-4px_rgba(99,102,241,0.25)] border border-indigo-200/70 hover:border-indigo-300 hover:shadow-[0_6px_20px_-4px_rgba(99,102,241,0.35)] active:scale-[0.98]"
-            >
-                <Download size={16} className="text-indigo-600" strokeWidth={2.25} />
-                <span>Export</span>
-            </button>
-            <button
-              type="button"
+              </button>
+              <button type="button" onClick={exportCsv} className={HQ_HEADER_PILL}>
+                <Download size={16} strokeWidth={2.25} />
+                <span className="hidden sm:inline">Export</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => toast.message('CSV import for HQ leads is coming soon')}
-                className="bg-white hover:bg-indigo-50/90 text-indigo-900 px-3 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-all shadow-[0_4px_14px_-4px_rgba(99,102,241,0.25)] border border-indigo-200/70 hover:border-indigo-300 hover:shadow-[0_6px_20px_-4px_rgba(99,102,241,0.35)] active:scale-[0.98]"
+                className={HQ_HEADER_PILL}
               >
-                <Upload size={16} className="text-indigo-600" strokeWidth={2.25} />
-                <span>Import</span>
+                <Upload size={16} strokeWidth={2.25} />
+                <span className="hidden sm:inline">Import</span>
               </button>
               <div
                 role="group"
                 aria-label="Create lead"
-                className="inline-flex items-center rounded-lg border border-slate-200/90 bg-slate-100/90 p-0.5 shadow-[0_4px_14px_-4px_rgba(99,102,241,0.18)]"
+                className="inline-flex items-center rounded-full border border-white/70 bg-white/70 p-0.5 shadow-sm backdrop-blur"
               >
                 <button
                   type="button"
@@ -1234,12 +1242,12 @@ export default function HqLeadsPage() {
                     setSelectedLeadId(null);
                     setAddLeadDrawerOpen(true);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
                     leadAiGate.locked
                       ? 'text-amber-800 hover:bg-amber-50'
                       : createLeadMode === 'ai'
-                        ? 'bg-white text-violet-800 shadow-sm ring-1 ring-violet-200/70'
-                        : 'text-slate-500 hover:bg-white/60 hover:text-violet-700'
+                        ? 'hry-btn-ai bg-white text-[#101B35] shadow-sm'
+                        : 'text-slate-500 hover:bg-white/60 hover:text-[#7864ff]'
                   }`}
                   title={
                     leadAiGate.locked
@@ -1250,7 +1258,7 @@ export default function HqLeadsPage() {
                   {leadAiGate.locked ? (
                     <Lock size={14} className="text-amber-600" strokeWidth={2.25} />
                   ) : (
-                    <Sparkles size={14} className="text-violet-600" strokeWidth={2.25} />
+                    <Sparkles size={14} className="text-[#7864ff]" strokeWidth={2.25} />
                   )}
                   <span>Create with AI</span>
                   <AiCoinLockBadge featureId="ai.lead_chat" />
@@ -1265,25 +1273,25 @@ export default function HqLeadsPage() {
                     setSelectedLeadId(null);
                     setHqCrmCreateOpen(true);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
                     createLeadMode === 'manual'
-                      ? 'bg-gradient-to-r from-emerald-600 via-teal-600 to-slate-800 text-white shadow-sm'
-                      : 'text-slate-500 hover:bg-white/60 hover:text-emerald-700'
+                      ? HQ_HEADER_PILL_PRIMARY
+                      : 'text-slate-500 hover:bg-white/60 hover:text-[#3867ff]'
                   }`}
                   title="Create an HQ CRM lead (sales pipeline form)"
                 >
                   <Plus
                     size={14}
-                    className={createLeadMode === 'manual' ? 'text-white' : 'text-emerald-600'}
+                    className={createLeadMode === 'manual' ? 'text-white' : 'text-[#3867ff]'}
                     strokeWidth={2.5}
                   />
                   <span>Create Manually</span>
-            </button>
-          </div>
+                </button>
+              </div>
             </div>
           </header>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-4 sm:px-5 sm:py-6 lg:px-6">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-1.5 sm:px-3 sm:py-2 lg:px-4">
             {loadError ? (
               <div className="mb-4 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
                 {loadError}
@@ -1372,11 +1380,11 @@ export default function HqLeadsPage() {
               )}
             </div>
 
-            <div className="mb-0 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-indigo-100/60 bg-white/70 shadow-[0_12px_40px_-18px_rgba(59,130,246,0.18)] backdrop-blur-sm transition-shadow hover:shadow-[0_16px_48px_-14px_rgba(79,70,229,0.16)]">
-              <div className="flex shrink-0 items-center gap-2 overflow-x-auto ph2-invisible-scrollbar border-b border-indigo-100/40 bg-gradient-to-br from-white via-indigo-50/25 to-violet-50/20 p-3 sm:p-4">
+            <div className="mb-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div className={HQ_TOOLBAR_ROW_CLASS}>
                 <div className="relative min-w-[14rem] max-w-md shrink-0 grow basis-[14rem] sm:basis-[18rem]">
                   <Search
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-indigo-400"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#7864ff]/80"
                     size={16}
                     strokeWidth={2.25}
                   />
@@ -1387,7 +1395,7 @@ export default function HqLeadsPage() {
                         ? 'Search signups by name, email, or company...'
                         : 'Search company, email, or contact...'
                     }
-                    className="h-9 w-full rounded-xl border border-indigo-100/90 bg-white/95 pl-10 pr-3 text-xs text-slate-800 placeholder:text-slate-400 transition-all focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 [box-shadow:inset_0_1px_2px_rgba(15,23,42,0.04)]"
+                    className="h-9 w-full rounded-full border border-white/70 bg-white/80 pl-10 pr-3 text-xs text-slate-800 placeholder:text-slate-400 transition-all focus:border-[#3867FF]/40 focus:outline-none focus:ring-2 focus:ring-[#3867FF]/25"
                     value={search}
                     onChange={(e) => {
                       setCurrentPage(1);
@@ -1396,7 +1404,7 @@ export default function HqLeadsPage() {
               />
             </div>
                 <select
-                  className="h-9 shrink-0 rounded-lg border border-indigo-100/90 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-300 cursor-pointer hover:border-indigo-200/90 hover:bg-indigo-50/40"
+                  className={HQ_TOOLBAR_SELECT_CLASS}
                   value={statusFilter}
                   onChange={(e) => {
                     setCurrentPage(1);
@@ -1415,7 +1423,7 @@ export default function HqLeadsPage() {
                 </select>
                 {!isDemosTab ? (
                   <select
-                    className="h-9 shrink-0 rounded-lg border border-indigo-100/90 bg-white/95 px-2.5 py-1.5 text-xs font-medium text-slate-800 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-indigo-500/25 focus:border-indigo-300 cursor-pointer hover:border-indigo-200/90 hover:bg-indigo-50/40"
+                    className={HQ_TOOLBAR_SELECT_CLASS}
                     value={sourceFilter}
                     onChange={(e) => {
                       setCurrentPage(1);
@@ -1432,7 +1440,8 @@ export default function HqLeadsPage() {
                 ) : null}
           </div>
 
-              <div className="ph2-table-body-scroll min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto">
+              <section className={HQ_TABLE_CARD_CLASS}>
+              <div className={HQ_TABLE_BODY_SCROLL_CLASS}>
             {isDemosTab ? (
                   <>
                   {filteredDemos.length > 0 && (
@@ -1465,7 +1474,7 @@ export default function HqLeadsPage() {
                       </button>
                     </div>
                   )}
-                  <table className="w-max min-w-full text-left" aria-label="Landing signups">
+                  <table className={HQ_TABLE_CLASS} aria-label="Landing signups">
                     <thead className="sticky top-0 z-10">
                       <tr>
                         <th>Contact</th>
@@ -1569,7 +1578,7 @@ export default function HqLeadsPage() {
               </table>
                   </>
                 ) : (
-                  <table className="w-max min-w-full text-left" aria-label="Leads">
+                  <table className={HQ_TABLE_CLASS} aria-label="Leads">
                     <thead className="sticky top-0 z-10">
                       <tr>
                         <th className="min-w-[14rem]">Company</th>
@@ -1766,7 +1775,7 @@ export default function HqLeadsPage() {
             )}
           </div>
               {!isDemosTab && !loading && !loadError ? (
-                <div className="mt-0 w-full shrink-0 border-t border-indigo-100/50 bg-gradient-to-r from-slate-50/40 via-white to-indigo-50/25 px-3 py-2 sm:px-4">
+                <div className="mt-0 w-full min-w-0 shrink-0 border-t border-slate-100/80 bg-white/80 px-2.5 py-2 sm:px-4">
                   <PaginationAll
                     page={currentPage}
                     initialPage={currentPage}
@@ -1784,6 +1793,7 @@ export default function HqLeadsPage() {
                   />
                 </div>
               ) : null}
+              </section>
             </div>
           </div>
         </main>

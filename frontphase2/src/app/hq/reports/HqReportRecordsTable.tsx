@@ -144,11 +144,11 @@ export function HqReportRecordsTable({
       ) : (
         <>
           <div className="ph2-table-body-scroll max-h-[32rem] min-h-0 min-w-0 overflow-x-auto overflow-y-auto">
-            <table className="w-max min-w-full text-left text-sm">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+            <table className="w-max min-w-full text-left">
+              <thead className="sticky top-0 z-10">
                 <tr>
                   {columns.map((col) => (
-                    <th key={col.key} className={`whitespace-nowrap px-4 py-2 ${col.className || ''}`}>
+                    <th key={col.key} className={`whitespace-nowrap ${col.className || ''}`}>
                       <button type="button" onClick={() => toggleSort(col.key)} className="hover:text-slate-800">
                         {col.label}
                         {sortKey === col.key ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
@@ -159,7 +159,7 @@ export function HqReportRecordsTable({
               </thead>
               <tbody>
                 {visible.map((row, index) => (
-                  <tr key={String(row.id || index)} className="border-t border-slate-100 hover:bg-indigo-50/40">
+                  <tr key={String(row.id || index)}>
                     {columns.map((col) => {
                       const raw = row[col.key];
                       const text = raw == null || raw === '' ? '—' : String(raw);

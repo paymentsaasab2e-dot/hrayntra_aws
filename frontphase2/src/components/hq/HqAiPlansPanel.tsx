@@ -203,8 +203,9 @@ export function HqAiPlansPanel({
             {Object.entries(byCategory).map(([category, items]) => (
               <div key={category}>
                 <h3 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">{category}</h3>
-                <div className="hq-table-wrap overflow-hidden">
-                  <table className="w-full text-left">
+                <div className="hry-table-shell overflow-hidden rounded-2xl">
+                  <div className="ph2-table-body-scroll">
+                  <table className="w-max min-w-full text-left">
                     <thead>
                       <tr>
                         <th>Feature</th>
@@ -281,6 +282,7 @@ export function HqAiPlansPanel({
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             ))}

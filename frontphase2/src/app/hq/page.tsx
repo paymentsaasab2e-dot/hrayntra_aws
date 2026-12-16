@@ -73,7 +73,11 @@ import {
 import { HqPhase1CommandDashboard } from '../../components/hq/analytics/HqPhase1CommandDashboard';
 import { HqPhase2CommandDashboard } from '../../components/hq/analytics/HqPhase2CommandDashboard';
 import { HqAnalyticsLoadingSkeleton } from '../../components/hq/analytics/HqAnalyticsLoadingSkeleton';
-import { HQ_TABLE_BODY_SCROLL_CLASS, HQ_TABLE_CLASS } from '../../components/hq/HqModulePageLayout';
+import {
+  HQ_TABLE_BODY_SCROLL_CLASS,
+  HQ_TABLE_CARD_CLASS,
+  HQ_TABLE_CLASS,
+} from '../../components/hq/HqModulePageLayout';
 
 interface HqStats {
   total: number;
@@ -955,7 +959,7 @@ function TenantsPanel({
         <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/hq/recycle-bin"
-            className="inline-flex items-center gap-2 rounded-xl border border-indigo-100/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50/40"
+            className="hry-btn-glass inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-slate-700 transition active:scale-[0.98]"
           >
             <Trash2 className="h-4 w-4" />
             Recycle Bin
@@ -982,7 +986,8 @@ function TenantsPanel({
       ) : visibleTenants.length === 0 ? (
         <div className="px-5 pb-5 text-xs text-slate-500">{tenantsLoading ? 'Loading…' : 'No users yet.'}</div>
       ) : (
-        <div className={`${HQ_TABLE_BODY_SCROLL_CLASS} px-1 pb-2`}>
+        <div className={`m-3 ${HQ_TABLE_CARD_CLASS} min-h-[18rem]`}>
+          <div className={HQ_TABLE_BODY_SCROLL_CLASS}>
           <table className={HQ_TABLE_CLASS}>
             <thead>
               <tr>
@@ -1193,6 +1198,7 @@ function TenantsPanel({
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </HqPanel>

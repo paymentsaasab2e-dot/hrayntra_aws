@@ -423,7 +423,7 @@ function HqNavItem({
       }`}
     >
       {active ? (
-        <div className="absolute -left-[3px] top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.55)]" />
+        <div className="absolute -left-[3px] top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full bg-[#3867ff] shadow-[0_0_10px_rgba(56,103,255,0.55)]" />
       ) : null}
       <div
         className={`mr-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-all duration-150 ${
@@ -609,7 +609,7 @@ export function HqSidebar() {
 
   return (
     <aside
-      className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#071018] text-white"
+      className="ph2-sidenav-aside flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#0b1220] text-white"
       style={{ width: HQ_SIDEBAR_W }}
     >
       <div className="shrink-0 border-b border-white/[0.06] px-4 py-4">
@@ -621,7 +621,7 @@ export function HqSidebar() {
             <h1 className="hq-display truncate text-[15px] font-semibold tracking-tight text-white">
               Headquarters
             </h1>
-            <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#7a92a8]">
+            <p className="mt-0.5 text-[11px] font-medium leading-snug text-[#8899AA]">
               Portal + entrepreneur console
             </p>
           </div>

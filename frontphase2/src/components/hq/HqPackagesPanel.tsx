@@ -19,6 +19,7 @@ import {
   HqPrimaryButton,
   HqSecondaryButton,
 } from './hqUi';
+import { HQ_TABLE_BODY_SCROLL_CLASS, HQ_TABLE_CARD_CLASS, HQ_TABLE_CLASS } from './HqModulePageLayout';
 import {
   getDisplayedPrice,
   getPackageLimitsForCycle,
@@ -590,9 +591,9 @@ export function HqPackagesPanel({
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</div>
       ) : null}
 
-      <div className="hq-table-wrap">
-        <div className="hq-table-scroll">
-          <table className="w-full min-w-[720px] text-left">
+      <div className={HQ_TABLE_CARD_CLASS}>
+        <div className={HQ_TABLE_BODY_SCROLL_CLASS}>
+          <table className={`${HQ_TABLE_CLASS} min-w-[720px]`}>
             <thead>
               <tr>
                 <th>Plan</th>

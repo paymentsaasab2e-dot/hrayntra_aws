@@ -34,6 +34,18 @@ import {
 } from '@/components/hq/HqProductLinePicker';
 import { SummaryCard, SummaryCardSkeleton, type SummaryCardColor } from '@/components/ui/SummaryCard';
 import { PH2_KPI_ROW_CLASS } from '@/components/layout/Ph2ModulePageLayout';
+import {
+  HQ_HEADER_PILL,
+  HQ_HEADER_PILL_PRIMARY,
+  HQ_PAGE_HEADER_BRAND_CLASS,
+  HQ_PAGE_HEADER_ICON_TILE_CLASS,
+  HQ_PAGE_HEADER_TITLE_CLASS,
+  HQ_TABLE_BODY_SCROLL_CLASS,
+  HQ_TABLE_CARD_CLASS,
+  HQ_TABLE_CLASS,
+  HQ_TOOLBAR_ROW_CLASS,
+  PH2_PAGE_HEADER_CLASS,
+} from '@/components/hq/HqModulePageLayout';
 import { TableBrandAvatar } from '@/components/ui/TableBrandAvatar';
 import {
   HQ_COMPANY_STATUS_LABELS,
@@ -590,69 +602,64 @@ export default function HqClientsPage() {
           />
         )}
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <header className="min-h-[4.5rem] flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 shrink-0 border-b border-indigo-100/50 bg-white/80 backdrop-blur-md shadow-[inset_0_-1px_0_0_rgba(99,102,241,0.08)]">
-            <div className="flex items-center gap-2.5 sm:gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/30 ring-1 ring-white/20">
+        <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="hry-aurora" aria-hidden />
+          <header className={PH2_PAGE_HEADER_CLASS}>
+            <div className={HQ_PAGE_HEADER_BRAND_CLASS}>
+              <div className={HQ_PAGE_HEADER_ICON_TILE_CLASS}>
                 <Building2 className="h-5 w-5" strokeWidth={2.2} />
               </div>
-              <div>
-                <h1 className="text-xl sm:text-[1.35rem] font-bold tracking-tight text-slate-900 leading-none">
-                  Clients
-                </h1>
+              <div className="min-w-0">
+                <h1 className={HQ_PAGE_HEADER_TITLE_CLASS}>Clients</h1>
                 {storage ? (
-                  <p className="mt-1 text-[10px] font-medium text-slate-400">
+                  <p className="mt-1 text-[10px] font-medium text-slate-500">
                     HQ · {storage.database}/{storage.collection} · converted leads appear here and under Companies
                   </p>
                 ) : (
-                  <p className="mt-1 text-[10px] font-medium text-slate-400">
+                  <p className="mt-1 text-[10px] font-medium text-slate-500">
                     Converted leads become clients here and companies for provisioning
                   </p>
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => void loadCompanies()}
                 disabled={loading}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-indigo-200/80 bg-white text-indigo-700 shadow-[0_4px_14px_-4px_rgba(99,102,241,0.2)] transition-all hover:border-indigo-300 hover:bg-indigo-50/90 active:scale-[0.98] disabled:opacity-50"
+                className={HQ_HEADER_PILL}
                 title="Refresh"
               >
                 <RefreshCcw size={16} strokeWidth={2.25} className={loading ? 'animate-spin' : ''} />
               </button>
-              <button
-                type="button"
-                onClick={exportCsv}
-                className="bg-white hover:bg-indigo-50/90 text-indigo-900 px-3 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-all shadow-[0_4px_14px_-4px_rgba(99,102,241,0.25)] border border-indigo-200/70 hover:border-indigo-300 hover:shadow-[0_6px_20px_-4px_rgba(99,102,241,0.35)] active:scale-[0.98]"
-              >
-                <Download size={16} className="text-indigo-600" strokeWidth={2.25} />
-                <span>Export</span>
+              <button type="button" onClick={exportCsv} className={HQ_HEADER_PILL}>
+                <Download size={16} strokeWidth={2.25} />
+                <span className="hidden sm:inline">Export</span>
               </button>
               <button
                 type="button"
                 onClick={() => toast.message('CSV import for HQ clients is coming soon')}
-                className="bg-white hover:bg-indigo-50/90 text-indigo-900 px-3 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-all shadow-[0_4px_14px_-4px_rgba(99,102,241,0.25)] border border-indigo-200/70 hover:border-indigo-300 hover:shadow-[0_6px_20px_-4px_rgba(99,102,241,0.35)] active:scale-[0.98]"
+                className={HQ_HEADER_PILL}
               >
-                <Upload size={16} className="text-indigo-600" strokeWidth={2.25} />
-                <span>Import</span>
+                <Upload size={16} strokeWidth={2.25} />
+                <span className="hidden sm:inline">Import</span>
               </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedClientId(null);
-                setCreateDrawerOpen(false);
-                setProductLinePickerOpen(true);
-              }}
-              className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-700 hover:via-indigo-700 hover:to-violet-700 text-white px-3.5 py-2 rounded-lg font-semibold text-xs flex items-center gap-1.5 transition-all shadow-lg shadow-indigo-500/30 active:scale-[0.98]"
-            >
-              <Plus size={16} className="text-white" strokeWidth={2.5} />
-              <span>Add Client</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedClientId(null);
+                  setCreateDrawerOpen(false);
+                  setProductLinePickerOpen(true);
+                }}
+                className={HQ_HEADER_PILL_PRIMARY}
+              >
+                <Plus size={16} className="text-white" strokeWidth={2.5} />
+                <span className="hidden sm:inline">Add Client</span>
+              </button>
             </div>
           </header>
 
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-4 sm:px-5 sm:py-6 lg:px-6">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 py-1.5 sm:px-3 sm:py-2 lg:px-4">
             {loadError ? (
               <div className="mb-4 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
                 {loadError}
@@ -684,26 +691,27 @@ export default function HqClientsPage() {
                   ))}
             </div>
 
-            <div className="mb-0 flex min-h-0 flex-1 flex-col overflow-hidden hq-table-wrap">
-              <div className="flex shrink-0 items-center gap-2 overflow-x-auto ph2-invisible-scrollbar border-b border-slate-100 bg-gradient-to-b from-white to-slate-50/80 p-3 sm:p-4">
+            <div className="mb-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <div className={HQ_TOOLBAR_ROW_CLASS}>
                 <div className="relative min-w-[14rem] max-w-md shrink-0 grow basis-[14rem] sm:basis-[18rem]">
                   <Search
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-teal-600/70"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#7864ff]/80"
                     size={16}
                     strokeWidth={2.25}
                   />
                   <input
                     type="text"
                     placeholder="Search clients by name, contact, or owner..."
-                    className="h-9 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-xs text-slate-800 placeholder:text-slate-400 transition-all focus:border-teal-300 focus:outline-none focus:ring-2 focus:ring-teal-100"
+                    className="h-9 w-full rounded-full border border-white/70 bg-white/80 pl-10 pr-3 text-xs text-slate-800 placeholder:text-slate-400 transition-all focus:border-[#3867FF]/40 focus:outline-none focus:ring-2 focus:ring-[#3867FF]/25"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
                 </div>
               </div>
 
-              <div className="ph2-table-body-scroll min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-auto">
-                <table className="w-max min-w-full text-left" aria-label="Clients">
+              <section className={HQ_TABLE_CARD_CLASS}>
+              <div className={HQ_TABLE_BODY_SCROLL_CLASS}>
+                <table className={HQ_TABLE_CLASS} aria-label="Clients">
                   <thead className="sticky top-0 z-10">
                     <tr>
                       <th className="min-w-[11rem]">Client</th>
@@ -747,7 +755,7 @@ export default function HqClientsPage() {
                                   setCreateDrawerOpen(false);
                                   setProductLinePickerOpen(true);
                                 }}
-                                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-blue-700"
+                                className={`${HQ_HEADER_PILL_PRIMARY} px-5`}
                               >
                                 <Plus className="h-4 w-4" strokeWidth={2.5} /> Create Client
                               </button>
@@ -890,6 +898,7 @@ export default function HqClientsPage() {
                   </tbody>
                 </table>
               </div>
+              </section>
             </div>
           </div>
         </main>
