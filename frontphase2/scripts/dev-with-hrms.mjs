@@ -12,7 +12,10 @@ import net from 'node:net';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const frontphase2 = path.resolve(__dirname, '..');
 const root = path.resolve(frontphase2, '..');
-const hrmsFe = path.join(root, 'frontphase3', 'hrms-frontend');
+// Prefer vendored Phase 2 module, fall back to legacy frontphase3 path.
+const hrmsFe = fs.existsSync(path.join(frontphase2, 'hrms-frontend', 'package.json'))
+  ? path.join(frontphase2, 'hrms-frontend')
+  : path.join(root, 'frontphase3', 'hrms-frontend');
 
 const isWin = process.platform === 'win32';
 const npm = isWin ? 'npm.cmd' : 'npm';

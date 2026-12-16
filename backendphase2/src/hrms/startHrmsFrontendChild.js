@@ -15,18 +15,20 @@ const repoRoot = path.resolve(phase2Root, '..');
 const HRMS_FE_PORT = Number(process.env.HRMS_FE_PORT || 3002);
 
 function resolveHrmsFeRoot() {
+  // Prefer FE next to this API repo, then vendored Phase 2 front, then legacy frontphase3.
+  const frontphase2 = path.join(repoRoot, 'frontphase2');
   const candidates = [
     process.env.HRMS_FRONTEND_PATH,
+    path.join(frontphase2, 'hrms-frontend'),
     path.join(repoRoot, 'frontphase3', 'hrms-frontend'),
     path.join(phase2Root, 'hrms-frontend'),
     path.join(process.cwd(), 'hrms-frontend'),
-    path.join(process.cwd(), '..', 'frontphase3', 'hrms-frontend'),
   ].filter(Boolean);
   for (const candidate of candidates) {
     const resolved = path.resolve(candidate);
     if (fs.existsSync(path.join(resolved, 'package.json'))) return resolved;
   }
-  return path.join(repoRoot, 'frontphase3', 'hrms-frontend');
+  return path.join(frontphase2, 'hrms-frontend');
 }
 
 function checkPort(port) {

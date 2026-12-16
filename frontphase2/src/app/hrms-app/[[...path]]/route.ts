@@ -37,8 +37,14 @@ function hrmsUiBases(): string[] {
   const bases: string[] = [];
   const explicit = String(process.env.HRMS_FE_ORIGIN || '').trim().replace(/\/$/, '');
   const forceLocal = process.env.HRMS_FE_FORCE_LOCAL === '1';
+  const localOrigin = `http://127.0.0.1:${process.env.HRMS_FE_PORT || 3002}`;
 
-  if (explicit && (!isLoopbackUrl(explicit) || forceLocal)) {
+  // Same-container Phase 2 deploy (start-with-hrms): HRMS UI is a sibling on :3002.
+  if (forceLocal) {
+    bases.push(`${(explicit && isLoopbackUrl(explicit) ? explicit : localOrigin)}/hrms-app`);
+  }
+
+  if (explicit && !isLoopbackUrl(explicit)) {
     if (explicit.includes('/hrms-ui')) {
       bases.push(`${explicit.replace(/\/hrms-app$/, '')}/hrms-app`);
       bases.push(`${explicit}/hrms-app`);
@@ -48,7 +54,7 @@ function hrmsUiBases(): string[] {
   }
 
   const root = backendRoot();
-  // /api/hrms-ui is reachable through gateways that only expose /api/*
+  // API-hosted UI (backend also vendors/starts HRMS FE when present).
   bases.push(`${root}/api/hrms-ui/hrms-app`);
   bases.push(`${root}/api/v1/hrms-ui/hrms-app`);
   bases.push(`${root}/hrms-ui/hrms-app`);

@@ -14,18 +14,19 @@ const phase2Root = path.resolve(__dirname, '../..');
 const repoRoot = path.resolve(phase2Root, '..');
 
 function resolveHrmsRoot() {
+  // Prefer vendored copy inside backendphase2 (normal Phase 2 deploy / Docker COPY . .)
   const candidates = [
     process.env.HRMS_BACKEND_PATH,
-    path.join(repoRoot, 'backendphase3', 'hrms-backend'),
     path.join(phase2Root, 'hrms-backend'),
     path.join(process.cwd(), 'hrms-backend'),
+    path.join(repoRoot, 'backendphase3', 'hrms-backend'),
     path.join(process.cwd(), '..', 'backendphase3', 'hrms-backend'),
   ].filter(Boolean);
   for (const candidate of candidates) {
     const resolved = path.resolve(candidate);
     if (fs.existsSync(path.join(resolved, 'package.json'))) return resolved;
   }
-  return path.join(repoRoot, 'backendphase3', 'hrms-backend');
+  return path.join(phase2Root, 'hrms-backend');
 }
 
 const hrmsRoot = resolveHrmsRoot();

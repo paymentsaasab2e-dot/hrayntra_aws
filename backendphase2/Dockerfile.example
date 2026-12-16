@@ -1,6 +1,7 @@
 # Copy to backendphase2/Dockerfile on AWS (not tracked by git).
 #
-# REQUIRED: copy prisma/ BEFORE npm install (fixes "schema.prisma: file not found")
+# HRMS is vendored at ./hrms-backend (Phase 2 module). Normal compose build of
+# backendphase2 starts CRM + HRMS API in one container — no separate Phase 3 service.
 #
 #   cp Dockerfile.example Dockerfile
 
@@ -13,18 +14,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     graphicsmagick \
     ghostscript \
     ca-certificates \
+    python3 \
+    make \
+    g++ \
   && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
 COPY prisma ./prisma
 
 RUN npm config set legacy-peer-deps true
-# postinstall runs prisma generate when prisma/ is present (no scripts/ needed yet)
 RUN npm install --legacy-peer-deps
+RUN npx prisma generate
+
+# Vendored HRMS API (same image as Phase 2)
+COPY hrms-backend/package*.json ./hrms-backend/
+COPY hrms-backend/prisma ./hrms-backend/prisma
+RUN cd hrms-backend \
+  && npm install --legacy-peer-deps \
+  && npx prisma generate
 
 COPY . .
 
-RUN npx prisma generate
+RUN cd hrms-backend && npm run build
 
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1

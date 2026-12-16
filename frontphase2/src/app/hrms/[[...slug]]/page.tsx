@@ -5,13 +5,9 @@ import { useParams } from 'next/navigation';
 import { getAccessToken, getTenantDbName, resolveApiBase } from '@/lib/api/core';
 
 /**
- * HRMS inside Phase 2 — Phase 2 login only (SSO).
- * Keep a single iframe document alive and route via postMessage so tab
- * switches do not remount Phase 3 (JS + SSO + store hydrate).
- *
- * Embed URL:
- * - `NEXT_PUBLIC_HRMS_ORIGIN` if set (absolute, e.g. http://localhost:3002)
- * - else same-origin `/hrms-app/*` (Next rewrite → Phase 3 UI)
+ * HRMS module in Phase 2 (same product line as CRM / Recruitment).
+ * Phase 2 login only (SSO). Iframe loads same-origin `/hrms-app/*`
+ * (vendored HRMS UI started by `npm start` / start-with-hrms).
  */
 function resolveHrmsEmbed() {
   const configured = (
