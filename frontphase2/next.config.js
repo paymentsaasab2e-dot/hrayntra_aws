@@ -104,8 +104,16 @@ const nextConfig = {
   },
   // Same-origin HRMS UI: /hrms-app/* → Phase 3 Next (:3002), started by `pnpm dev`.
   // Allows Phase 2 sidenav /hrms embeds without a separate browser origin.
+  // Set HRMS_FE_ORIGIN on testing/prod to the deployed HRMS frontend origin.
   async rewrites() {
     const hrmsOrigin = (process.env.HRMS_FE_ORIGIN || 'http://127.0.0.1:3002').replace(/\/$/, '');
+    const backendRoot = (
+      process.env.BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      'https://api2.hryantra.com/api/v1'
+    )
+      .replace(/\/$/, '')
+      .replace(/\/api\/v1$/i, '');
     return [
       {
         source: '/hrms-app',
@@ -114,6 +122,14 @@ const nextConfig = {
       {
         source: '/hrms-app/:path*',
         destination: `${hrmsOrigin}/:path*`,
+      },
+      {
+        source: '/api/hrms',
+        destination: `${backendRoot}/api/hrms`,
+      },
+      {
+        source: '/api/hrms/:path*',
+        destination: `${backendRoot}/api/hrms/:path*`,
       },
     ];
   },

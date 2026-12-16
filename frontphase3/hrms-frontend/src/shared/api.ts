@@ -1,10 +1,26 @@
 // When embedded in Phase 2, launcher sets NEXT_PUBLIC_API_BASE_URL to
 // http://127.0.0.1:5001/api/hrms (Phase 2 proxy → HRMS backend).
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000/api';
+// On employers.*.hryantra.com use same-origin /api/proxy/hrms-proxy (gateway exposes /api/v1).
 const AUTH_STORAGE_KEY = 'hrms_auth_session';
 /** Dedicated key — never reuse Phase 2's `token` (same-origin embeds would clash). */
 export const HRMS_TOKEN_KEY = 'hrms_token';
 export const AUTH_EXPIRED_EVENT = 'hrms:auth-expired';
+
+function resolveHrmsApiBase(): string {
+  const env = (process.env.NEXT_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local');
+    if (!isLocal && (host.endsWith('.hryantra.com') || host.endsWith('.poyeso.com') || host.endsWith('.vercel.app'))) {
+      // Phase 2 Next proxy → /api/v1/hrms-proxy → HRMS /api/*
+      return `${window.location.origin}/api/proxy/hrms-proxy`;
+    }
+    if (isLocal) {
+      return env || 'http://127.0.0.1:5001/api/hrms';
+    }
+  }
+  return env || 'http://localhost:5000/api';
+}
 
 function clearClientAuth() {
   if (typeof window === 'undefined') return;
@@ -33,7 +49,8 @@ async function apiFetch(endpoint: string, options: RequestInit = {}, retried = f
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    const apiBase = resolveHrmsApiBase();
+    response = await fetch(`${apiBase}${endpoint}`, {
       ...options,
       headers,
       signal: options.signal || controller.signal,
@@ -45,7 +62,7 @@ async function apiFetch(endpoint: string, options: RequestInit = {}, retried = f
       await new Promise((r) => setTimeout(r, 600));
       return apiFetch(endpoint, options, true);
     }
-    throw new Error(`Unable to reach HRMS backend at ${API_BASE_URL}.`);
+    throw new Error(`Unable to reach HRMS backend at ${resolveHrmsApiBase()}.`);
   } finally {
     clearTimeout(timer);
   }
@@ -271,7 +288,7 @@ export const api = {
       form.append('file', file)
       if (opts?.region) form.append('region', opts.region)
       if (opts?.regulationIds?.length) form.append('regulationIds', JSON.stringify(opts.regulationIds))
-      const response = await fetch(`${API_BASE_URL}/policies/upload`, {
+      const response = await fetch(`${resolveHrmsApiBase()}/policies/upload`, {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: form,
@@ -1253,7 +1270,7 @@ export const api = {
       apiFetch(`/payroll/country-packs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     createCountryPackFromDocument: async (form: FormData) => {
       const token = readHrmsToken()
-      const base = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000/api'
+      const base = resolveHrmsApiBase()
       let response: Response
       try {
         response = await fetch(`${base}/payroll/country-packs/from-document`, {

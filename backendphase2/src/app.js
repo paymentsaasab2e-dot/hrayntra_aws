@@ -148,7 +148,10 @@ app.use(securityHeaders);
 // Razorpay webhooks need the raw body for HMAC verification — mount BEFORE express.json.
 app.use('/api/v1/payments/razorpay', razorpayWebhookRoutes);
 // HRMS (Phase 3) — proxy before body parsers so request streams forward intact.
+// `/api/hrms` for direct access; `/api/v1/hrms-proxy` for gateways that only expose `/api/v1`
+// (testing/prod employers front calls `/api/proxy/hrms-proxy/*`).
 app.use('/api/hrms', hrmsProxyMiddleware);
+app.use('/api/v1/hrms-proxy', hrmsProxyMiddleware);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: jsonBodyLimit }));
 app.use(compression());
