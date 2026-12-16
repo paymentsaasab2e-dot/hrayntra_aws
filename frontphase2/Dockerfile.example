@@ -4,9 +4,18 @@
 #
 # OOM during `next build` is common with SuperDoc — raise Node heap and set DOCKER=1.
 
+# Build from repo root so Phase 3 HRMS UI is in the same image:
+#   docker build -f frontphase2/Dockerfile.example -t frontphase2 .
+
 FROM node:20-bookworm-slim AS deps
-WORKDIR /app
-COPY package.json package-lock.json ./
+WORKDIR /app/frontphase2
+COPY frontphase2/package.json frontphase2/package-lock.json ./
+RUN npm ci
+
+FROM node:20-bookworm-slim AS hrms-deps
+WORKDIR /app/frontphase3/hrms-frontend
+COPY frontphase3/hrms-frontend/package.json frontphase3/hrms-frontend/package-lock.json ./
+COPY frontphase3/hrms-frontend/packages ./packages
 RUN npm ci
 
 FROM node:20-bookworm-slim AS builder
@@ -15,8 +24,19 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DOCKER=1
 ENV NODE_OPTIONS=--max-old-space-size=6144
-COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY --from=deps /app/frontphase2/node_modules ./frontphase2/node_modules
+COPY frontphase2 ./frontphase2
+WORKDIR /app/frontphase2
+RUN npm run build
+
+FROM node:20-bookworm-slim AS hrms-builder
+WORKDIR /app/frontphase3/hrms-frontend
+ENV NODE_ENV=production
+ENV NEXT_TELEMETRY_DISABLED=1
+ENV HRMS_BASE_PATH=/hrms-app
+ENV NODE_OPTIONS=--max-old-space-size=4096
+COPY --from=hrms-deps /app/frontphase3/hrms-frontend/node_modules ./node_modules
+COPY frontphase3/hrms-frontend ./
 RUN npm run build
 
 FROM node:20-bookworm-slim AS runner
@@ -25,6 +45,8 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
+ENV HRMS_FE_ORIGIN=http://127.0.0.1:3002
+ENV HRMS_BASE_PATH=/hrms-app
 ENV NODE_OPTIONS=--max-old-space-size=2048
 # Headless LibreOffice converts DOCX→PDF when Microsoft Word is unavailable.
 # Metric-compatible fonts (Carlito≈Calibri, Caladea≈Cambria, Liberation≈Arial/Times)
@@ -40,9 +62,13 @@ RUN apt-get update \
     fonts-crosextra-caladea \
   && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
-COPY --from=builder /app/package.json ./
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/frontphase2/package.json ./frontphase2/
+COPY --from=builder /app/frontphase2/public ./frontphase2/public
+COPY --from=builder /app/frontphase2/.next ./frontphase2/.next
+COPY --from=builder /app/frontphase2/node_modules ./frontphase2/node_modules
+COPY --from=builder /app/frontphase2/scripts ./frontphase2/scripts
+COPY --from=builder /app/frontphase2/next.config.js ./frontphase2/next.config.js
+COPY --from=hrms-builder /app/frontphase3/hrms-frontend ./frontphase3/hrms-frontend
+WORKDIR /app/frontphase2
 EXPOSE 3001
 CMD ["npm", "run", "start"]

@@ -56,13 +56,14 @@ async function startHrmsFe() {
     });
   }
   writeHrmsEnvLocal();
-  console.log('[dev] Starting HRMS UI on :3002 (embedded at /hrms-app) …');
+  console.log('[dev] Starting HRMS UI on :3002 with basePath /hrms-app …');
   const child = spawn(npm, ['run', 'dev', '--', '-p', '3002'], {
     cwd: hrmsFe,
     stdio: 'inherit',
     shell: isWin,
     env: {
       ...process.env,
+      HRMS_BASE_PATH: '/hrms-app',
       NEXT_PUBLIC_API_BASE_URL: 'http://127.0.0.1:5001/api/hrms',
     },
   });

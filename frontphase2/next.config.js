@@ -102,11 +102,13 @@ const nextConfig = {
       './node_modules/.pnpm/**/node_modules/@superdoc/docx-engine/dist/**/*',
     ],
   },
-  // Same-origin HRMS UI: /hrms-app/* → Phase 3 Next (:3002), started by `pnpm dev`.
-  // Allows Phase 2 sidenav /hrms embeds without a separate browser origin.
-  // Set HRMS_FE_ORIGIN on testing/prod to the deployed HRMS frontend origin.
+  // Same-origin HRMS UI: /hrms-app/* → Phase 3 Next (HRMS_FE_ORIGIN, default :3002).
+  // Production: `npm run start` launches HRMS UI with basePath /hrms-app in-process.
+  // Do not point this at a missing host — Next returns plain "Internal Server Error".
   async rewrites() {
     const hrmsOrigin = (process.env.HRMS_FE_ORIGIN || 'http://127.0.0.1:3002').replace(/\/$/, '');
+    // HRMS is built with HRMS_BASE_PATH=/hrms-app so assets resolve under /hrms-app/_next.
+    const hrmsPrefix = `${hrmsOrigin}/hrms-app`;
     const backendRoot = (
       process.env.BACKEND_INTERNAL_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
@@ -117,11 +119,11 @@ const nextConfig = {
     return [
       {
         source: '/hrms-app',
-        destination: `${hrmsOrigin}/`,
+        destination: `${hrmsPrefix}`,
       },
       {
         source: '/hrms-app/:path*',
-        destination: `${hrmsOrigin}/:path*`,
+        destination: `${hrmsPrefix}/:path*`,
       },
       {
         source: '/api/hrms',
