@@ -102,7 +102,9 @@ const phase2 = spawn(
     env: {
       ...process.env,
       PORT: String(PHASE2_PORT),
-      HRMS_FE_ORIGIN: process.env.HRMS_FE_ORIGIN || `http://127.0.0.1:${HRMS_PORT}`,
+      // Do NOT default HRMS_FE_ORIGIN to 127.0.0.1 — that breaks testing/prod
+      // when FE and HRMS UI are not in the same container. Route handler uses API /api/hrms-ui.
+      // Set HRMS_FE_FORCE_LOCAL=1 only for same-host local embeds.
       NEXT_PUBLIC_HRMS_ORIGIN: '',
     },
     shell: false,

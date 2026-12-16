@@ -153,8 +153,11 @@ app.use('/api/v1/payments/razorpay', razorpayWebhookRoutes);
 // (testing/prod employers front calls `/api/proxy/hrms-proxy/*`).
 app.use('/api/hrms', hrmsProxyMiddleware);
 app.use('/api/v1/hrms-proxy', hrmsProxyMiddleware);
-// HRMS UI for Phase 2 iframe (/hrms-app → this via frontend route handler).
+// HRMS UI for Phase 2 iframe (/hrms-app → frontend route → these paths).
+// Mount under /api* so Caddy/gateways that only forward /api still work.
 app.use('/hrms-ui', hrmsFeProxyMiddleware);
+app.use('/api/hrms-ui', hrmsFeProxyMiddleware);
+app.use('/api/v1/hrms-ui', hrmsFeProxyMiddleware);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: jsonBodyLimit }));
 app.use(compression());
