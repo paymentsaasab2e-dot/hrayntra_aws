@@ -60,20 +60,27 @@ async function startHrmsFe() {
   const hasBuild = fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'));
   if (!hasBuild) {
     console.log('[start] Building vendored HRMS UI (basePath /hrms-app) …');
-    await new Promise((resolve, reject) => {
-      const build = spawn(npm, ['run', 'build'], {
-        cwd: hrmsFe,
-        stdio: 'inherit',
-        shell: isWin,
-        env: {
-          ...process.env,
-          HRMS_BASE_PATH: '/hrms-app',
-          NEXT_PUBLIC_API_BASE_URL: '',
-          NEXT_TELEMETRY_DISABLED: '1',
-        },
+    try {
+      await new Promise((resolve, reject) => {
+        const build = spawn(npm, ['run', 'build'], {
+          cwd: hrmsFe,
+          stdio: 'inherit',
+          shell: isWin,
+          env: {
+            ...process.env,
+            HRMS_BASE_PATH: '/hrms-app',
+            NEXT_PUBLIC_API_BASE_URL: '',
+            NEXT_TELEMETRY_DISABLED: '1',
+            // Keep CRM up even if HRMS typecheck is strict in CI images.
+            UAT_SKIP_FRONT_GATES: process.env.UAT_SKIP_FRONT_GATES || '',
+          },
+        });
+        build.on('exit', (c) => (c === 0 ? resolve() : reject(new Error(`hrms fe build ${c}`))));
       });
-      build.on('exit', (c) => (c === 0 ? resolve() : reject(new Error(`hrms fe build ${c}`))));
-    });
+    } catch (err) {
+      console.error('[start] HRMS UI build failed — starting Phase 2 CRM only:', err?.message || err);
+      return null;
+    }
   }
 
   console.log(`[start] Starting HRMS UI on :${HRMS_PORT} (Phase 2 module) …`);

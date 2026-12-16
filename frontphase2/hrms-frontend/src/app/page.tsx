@@ -71,15 +71,18 @@ export default function HomePage() {
     }
   }, [])
 
+  const isPendingStatus = (status: string) =>
+    String(status || '').toLowerCase() === 'pending'
+
   const pendingApprovalsCount =
-    leaveRequests.filter((r) => r.status === 'Pending' || r.status === 'PENDING').length +
-    remoteRequests.filter((r) => r.status === 'Pending' || r.status === 'PENDING').length
+    leaveRequests.filter((r) => isPendingStatus(r.status)).length +
+    remoteRequests.filter((r) => isPendingStatus(r.status)).length
 
   const todayAttendance = attendanceRecords.filter((r) => r.date === today)
   const presentTodayIds = new Set(todayAttendance.filter((r) => r.checkIn).map((r) => r.employeeId))
   const presentCount = presentTodayIds.size
   const absentCount = Math.max(employees.length - presentCount, 0)
-  const pendingLeaveCount = leaveRequests.filter((r) => r.status === 'Pending' || r.status === 'PENDING').length
+  const pendingLeaveCount = leaveRequests.filter((r) => isPendingStatus(r.status)).length
   const attendanceRate = employees.length > 0 ? Math.round((presentCount / employees.length) * 100) : 0
 
   const myTasks = tasks.filter((t) => t.assignee?.id === activeEmployeeId)
@@ -152,7 +155,7 @@ export default function HomePage() {
     const overdue = tasks.filter((t) => !isTaskComplete(t.status) && !!t.dueDate && new Date(t.dueDate) < new Date())
     overdue.forEach((t) => items.push({ id: t.id, type: 'Task', title: `Overdue: ${t.title}`, severity: 'High', date: t.dueDate }))
     if (currentUserRole !== 'Employee') {
-      const pendingLeave = leaveRequests.filter((r) => r.status === 'Pending' || r.status === 'PENDING')
+      const pendingLeave = leaveRequests.filter((r) => isPendingStatus(r.status))
       pendingLeave.forEach((r) =>
         items.push({ id: r.id, type: 'Leave', title: `Pending Approval: ${r.type}`, severity: 'Medium', date: r.createdAt })
       )
