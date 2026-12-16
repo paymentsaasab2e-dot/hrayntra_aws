@@ -9,10 +9,13 @@ import { attachSessionSocket } from './socket/sessionSocket.js';
 import { sessionService } from './modules/session/session.service.js';
 import { startAlertScheduler } from './modules/setting/alert-scheduler.service.js';
 import { startHrmsChild } from './hrms/startHrmsChild.js';
+import { startHrmsFrontendChild } from './hrms/startHrmsFrontendChild.js';
 
 const PORT = env.PORT || 5001;
 /** @type {import('child_process').ChildProcess | null} */
 let hrmsChild = null;
+/** @type {import('child_process').ChildProcess | null} */
+let hrmsFeChild = null;
 
 // Safety net: a transient DB/network outage in a background job (session
 // cleanup, alert scheduler, etc.) should log — not crash the whole server.
@@ -78,13 +81,20 @@ function startServer() {
 
   startAlertScheduler();
 
-  // Phase 3 HRMS — same process tree + /api/hrms proxy (shared backendphase2/.env)
+  // Phase 3 HRMS API + UI — same process tree (shared backendphase2/.env)
   startHrmsChild()
     .then((child) => {
       hrmsChild = child;
     })
     .catch((err) => {
-      console.warn('[hrms] failed to start child:', err?.message || err);
+      console.warn('[hrms] failed to start API child:', err?.message || err);
+    });
+  startHrmsFrontendChild()
+    .then((child) => {
+      hrmsFeChild = child;
+    })
+    .catch((err) => {
+      console.warn('[hrms-fe] failed to start UI child:', err?.message || err);
     });
 
   let isShuttingDown = false;
@@ -98,6 +108,13 @@ function startServer() {
     if (hrmsChild && !hrmsChild.killed) {
       try {
         hrmsChild.kill();
+      } catch {
+        // ignore
+      }
+    }
+    if (hrmsFeChild && !hrmsFeChild.killed) {
+      try {
+        hrmsFeChild.kill();
       } catch {
         // ignore
       }
@@ -129,7 +146,8 @@ function startServer() {
       `[ai] OpenAI: ${env.OPENAI_CHAT_MODEL} (${env.OPENAI_API_KEY ? 'key set' : 'no key'}) · Mistral fallback: ${env.MISTRAL_CHAT_MODEL} (${env.MISTRAL_API_KEY ? 'key set' : 'no key'})`
     );
     console.log(`Health check: http://localhost:${PORT}/health`);
-    console.log(`HRMS proxy: http://localhost:${PORT}/api/hrms → :${process.env.HRMS_PORT || 5000}`);
+    console.log(`HRMS API proxy: http://localhost:${PORT}/api/hrms → :${process.env.HRMS_PORT || 5000}`);
+    console.log(`HRMS UI proxy: http://localhost:${PORT}/hrms-ui → :${process.env.HRMS_FE_PORT || 3002}`);
     console.log(`Invite/email login links use FRONTEND_URL: ${env.FRONTEND_URL}`);
     if (
       env.NODE_ENV === 'production' &&

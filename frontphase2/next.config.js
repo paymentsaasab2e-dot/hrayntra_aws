@@ -102,13 +102,10 @@ const nextConfig = {
       './node_modules/.pnpm/**/node_modules/@superdoc/docx-engine/dist/**/*',
     ],
   },
-  // Same-origin HRMS UI: /hrms-app/* → Phase 3 Next (HRMS_FE_ORIGIN, default :3002).
-  // Production: `npm run start` launches HRMS UI with basePath /hrms-app in-process.
-  // Do not point this at a missing host — Next returns plain "Internal Server Error".
+  // HRMS UI is served by src/app/hrms-app/[[...path]]/route.ts → API /hrms-ui
+  // (avoids Next external rewrite to dead 127.0.0.1:3002 → blank "Internal Server Error").
+  // Local optional: set HRMS_FE_ORIGIN=http://127.0.0.1:3002 to proxy straight to the FE.
   async rewrites() {
-    const hrmsOrigin = (process.env.HRMS_FE_ORIGIN || 'http://127.0.0.1:3002').replace(/\/$/, '');
-    // HRMS is built with HRMS_BASE_PATH=/hrms-app so assets resolve under /hrms-app/_next.
-    const hrmsPrefix = `${hrmsOrigin}/hrms-app`;
     const backendRoot = (
       process.env.BACKEND_INTERNAL_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
@@ -117,14 +114,6 @@ const nextConfig = {
       .replace(/\/$/, '')
       .replace(/\/api\/v1$/i, '');
     return [
-      {
-        source: '/hrms-app',
-        destination: `${hrmsPrefix}`,
-      },
-      {
-        source: '/hrms-app/:path*',
-        destination: `${hrmsPrefix}/:path*`,
-      },
       {
         source: '/api/hrms',
         destination: `${backendRoot}/api/hrms`,

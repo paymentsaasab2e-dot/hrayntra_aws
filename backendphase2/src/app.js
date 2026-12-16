@@ -94,6 +94,7 @@ import jobPostingPlanRoutes from './modules/job-posting-plan/jobPostingPlan.rout
 import razorpayWebhookRoutes from './modules/payment/razorpay.webhook.routes.js';
 import peoplecoreRoutes from './modules/peoplecore/peoplecore.routes.js';
 import { hrmsProxyMiddleware } from './hrms/hrmsProxy.middleware.js';
+import { hrmsFeProxyMiddleware } from './hrms/hrmsFeProxy.middleware.js';
 import hrmsSessionRoutes from './hrms/hrmsSession.routes.js';
 
 const app = express();
@@ -152,6 +153,8 @@ app.use('/api/v1/payments/razorpay', razorpayWebhookRoutes);
 // (testing/prod employers front calls `/api/proxy/hrms-proxy/*`).
 app.use('/api/hrms', hrmsProxyMiddleware);
 app.use('/api/v1/hrms-proxy', hrmsProxyMiddleware);
+// HRMS UI for Phase 2 iframe (/hrms-app → this via frontend route handler).
+app.use('/hrms-ui', hrmsFeProxyMiddleware);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({ extended: true, limit: jsonBodyLimit }));
 app.use(compression());

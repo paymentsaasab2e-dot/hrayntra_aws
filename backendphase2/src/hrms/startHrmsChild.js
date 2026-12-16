@@ -155,17 +155,36 @@ export async function startHrmsChild() {
     });
   }
 
-  const hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
+  let hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
+  if (isProd && !hasDist) {
+    console.log('[hrms] Building HRMS backend (dist missing) …');
+    try {
+      await new Promise((resolve, reject) => {
+        const build = spawn(npm, ['run', 'build'], {
+          cwd: hrmsRoot,
+          stdio: 'inherit',
+          shell: isWin,
+          env: childEnv,
+        });
+        build.on('exit', (code) =>
+          code === 0 ? resolve() : reject(new Error(`hrms be build exited ${code}`)),
+        );
+      });
+      hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
+    } catch (err) {
+      console.warn('[hrms] build failed, falling back to dev:server:', err?.message || err);
+    }
+  }
+
   const startArgs =
     isProd && hasDist
       ? ['run', 'start']
-      : isProd
-        ? ['run', 'dev:server']
-        : ['run', 'dev:server'];
+      : ['run', 'dev:server'];
 
   console.log(
     `[hrms] Starting HRMS backend on :${HRMS_PORT} (child of Phase 2, ${startArgs.join(' ')}) …`,
   );
+  console.log(`[hrms] HRMS root: ${hrmsRoot}`);
 
   const child = spawn(npm, startArgs, {
     cwd: hrmsRoot,
