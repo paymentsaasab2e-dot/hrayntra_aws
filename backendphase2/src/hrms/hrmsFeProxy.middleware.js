@@ -1,11 +1,19 @@
 /**
- * Proxies /hrms-ui/* → Phase 3 HRMS Next (basePath /hrms-app).
- * Phase 2 frontend rewrites browser /hrms-app → {API}/hrms-ui/hrms-app.
+ * Serves /hrms-ui/* → HRMS Next (basePath /hrms-app).
+ * Default: in-process (no :3002). Set HRMS_INLINE_FE=0 to proxy a FE child.
+ * Phase 2 frontend uses same-origin /hrms-app → API /hrms-ui/hrms-app.
  */
 import http from 'http';
 import { getHrmsFrontendProxyTarget } from './startHrmsFrontendChild.js';
+import { hrmsFeInlineMiddleware, isHrmsFeInlineEnabled } from './hrmsFeInline.js';
 
 export function hrmsFeProxyMiddleware(req, res) {
+  if (isHrmsFeInlineEnabled()) {
+    // Allow embedding inside Phase 2 iframe on employers.* hosts.
+    res.removeHeader?.('X-Frame-Options');
+    return hrmsFeInlineMiddleware(req, res);
+  }
+
   const targetBase = getHrmsFrontendProxyTarget();
   const remainder = req.url || '/';
   const targetPath = remainder.startsWith('/') ? remainder : `/${remainder}`;
@@ -25,7 +33,6 @@ export function hrmsFeProxyMiddleware(req, res) {
     },
     (proxyRes) => {
       const outHeaders = { ...proxyRes.headers };
-      // Allow embedding inside Phase 2 iframe on employers.* hosts.
       delete outHeaders['x-frame-options'];
       delete outHeaders['content-security-policy'];
       res.writeHead(proxyRes.statusCode || 502, outHeaders);
@@ -42,7 +49,7 @@ export function hrmsFeProxyMiddleware(req, res) {
   <h1 style="font-size:1.1rem">HRMS UI is starting</h1>
   <p style="opacity:.8">Phase 2 could not reach the HRMS frontend at <code>${targetBase}</code>.</p>
   <p style="opacity:.65;font-size:12px">${String(err.message || err)}</p>
-  <p style="opacity:.65;font-size:12px">Start Phase 2 frontend with <code>pnpm dev</code> so HRMS UI is on :3002 (<code>frontphase2/hrms-frontend</code>), then retry.</p>
+  <p style="opacity:.65;font-size:12px">Inline mode is default (HRMS_INLINE_FE=1). For child mode set HRMS_INLINE_FE=0 and ensure the FE child is up.</p>
 </body></html>`);
     }
   });

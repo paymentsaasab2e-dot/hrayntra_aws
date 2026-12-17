@@ -7,6 +7,7 @@
  */
 import http from 'http';
 import { ensureHrmsRunning, getHrmsProxyTarget } from './startHrmsChild.js';
+import { hrmsInlineMiddleware, isHrmsInlineEnabled } from './hrmsInline.js';
 
 const MAX_CONNECT_ATTEMPTS = 5;
 const RETRY_DELAY_MS = 400;
@@ -68,7 +69,11 @@ function proxyOnce(req, targetBase, bodyBuf) {
   });
 }
 
-export async function hrmsProxyMiddleware(req, res) {
+export async function hrmsProxyMiddleware(req, res, next) {
+  if (isHrmsInlineEnabled()) {
+    return hrmsInlineMiddleware(req, res, next || (() => {}));
+  }
+
   const targetBase = getHrmsProxyTarget();
   const usingLoopbackChild = /127\.0\.0\.1|localhost/i.test(targetBase);
 
@@ -125,9 +130,8 @@ export async function hrmsProxyMiddleware(req, res) {
       detail: lastErr?.message || String(lastErr),
       target: targetBase,
       hint:
-        'HRMS runs as a child of Phase 2 on HRMS_PORT (default 5002) inside the same host/container. ' +
-        'Unset HRMS_SKIP_CHILD. Ensure hrms-backend/dist exists in the image. ' +
-        'Set HRMS_INTERNAL_URL only if HRMS is external.',
+        'Default is in-process HRMS (HRMS_INLINE=1). For legacy child mode set HRMS_INLINE=0 and ensure ' +
+        'hrms-backend/dist exists; unset HRMS_SKIP_CHILD. Set HRMS_INTERNAL_URL only if HRMS is external.',
     });
   }
 }

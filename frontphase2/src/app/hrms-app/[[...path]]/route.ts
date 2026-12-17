@@ -35,35 +35,28 @@ function backendRoot(): string {
 
 /**
  * Upstream bases to try (first success wins).
- * Dev / start-with-hrms: prefer sibling HRMS UI on :3002.
- * Production FE containers: prefer API-hosted /hrms-ui (not dead loopback).
+ * Prefer Phase 2 API in-process /hrms-ui (no :3002). Explicit HRMS_FE_ORIGIN still wins when set.
  */
 function hrmsUiBases(): string[] {
   const bases: string[] = [];
   const explicit = String(process.env.HRMS_FE_ORIGIN || '').trim().replace(/\/$/, '');
   const forceLocal = isDevRuntime();
-  const localOrigin = `http://127.0.0.1:${process.env.HRMS_FE_PORT || 3002}`;
-
-  // Local / same-container: HRMS UI is a sibling on :3002.
-  if (forceLocal) {
-    bases.push(`${(explicit && isLoopbackUrl(explicit) ? explicit : localOrigin)}/hrms-app`);
-  }
-
-  if (explicit && !isLoopbackUrl(explicit)) {
-    if (explicit.includes('/hrms-ui')) {
-      bases.push(`${explicit.replace(/\/hrms-app$/, '')}/hrms-app`);
-      bases.push(`${explicit}/hrms-app`);
-    } else {
-      bases.push(`${explicit}/hrms-app`);
-    }
-  }
-
   const root = backendRoot();
-  // API-hosted UI (backend also vendors/starts HRMS FE when present).
+
+  // API-hosted UI first (in-process Next under Phase 2 Express).
   if (!isLoopbackUrl(root) || forceLocal) {
     bases.push(`${root}/api/hrms-ui/hrms-app`);
     bases.push(`${root}/api/v1/hrms-ui/hrms-app`);
     bases.push(`${root}/hrms-ui/hrms-app`);
+  }
+
+  if (explicit) {
+    if (explicit.includes('/hrms-ui')) {
+      bases.push(`${explicit.replace(/\/hrms-app$/, '')}/hrms-app`);
+      bases.push(`${explicit}/hrms-app`);
+    } else {
+      bases.push(`${explicit.replace(/\/$/, '')}/hrms-app`);
+    }
   }
 
   return [...new Set(bases.filter(Boolean))];

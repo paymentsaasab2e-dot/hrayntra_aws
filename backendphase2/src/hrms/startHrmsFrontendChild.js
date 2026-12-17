@@ -55,6 +55,18 @@ export function getHrmsFrontendProxyTarget() {
  * @returns {Promise<import('child_process').ChildProcess | null>}
  */
 export async function startHrmsFrontendChild() {
+  // Default: in-process Next under /hrms-ui (no :3002). Opt into child with HRMS_INLINE_FE=0.
+  try {
+    const { isHrmsFeInlineEnabled, prepareHrmsFrontendInline } = await import('./hrmsFeInline.js');
+    if (isHrmsFeInlineEnabled()) {
+      await prepareHrmsFrontendInline();
+      console.log('[hrms-fe] Inline UI enabled — skipping :3002 child');
+      return null;
+    }
+  } catch (err) {
+    console.warn('[hrms-fe] inline prepare failed, falling back to child:', err?.message || err);
+  }
+
   if (process.env.HRMS_SKIP_FE === '1') {
     console.log('[hrms-fe] HRMS_SKIP_FE=1 — not spawning HRMS UI');
     return null;

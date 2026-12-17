@@ -1,9 +1,9 @@
 /**
- * Production start: Phase 2 Next (:3001) + vendored HRMS UI (:3002).
- * HRMS lives under frontphase2/hrms-frontend (Phase 2 module, not a separate deploy).
+ * Production start: Phase 2 Next only (:3001).
+ * HRMS UI/API are served by Phase 2 backend in-process (/hrms-app → API /hrms-ui, /api/hrms).
+ * Set HRMS_INLINE_FE=0 to also spawn a legacy FE child on HRMS_FE_PORT.
  *
- * Marker: HRMS_START_FIX=2026-12-17 — if logs still show Pending/PENDING type errors
- * without this marker, the container image was not rebuilt from latest git.
+ * Marker: HRMS_START_FIX=2026-12-17-inline
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,8 +19,9 @@ const isWin = process.platform === 'win32';
 const npm = isWin ? 'npm.cmd' : 'npm';
 const HRMS_PORT = Number(process.env.HRMS_FE_PORT || 3002);
 const PHASE2_PORT = Number(process.env.PORT || 3001);
+const useLegacyFeChild = String(process.env.HRMS_INLINE_FE || '1').trim() === '0';
 
-console.log('[start] HRMS_START_FIX=2026-12-17');
+console.log('[start] HRMS_START_FIX=2026-12-17-inline');
 
 function checkPort(port) {
   return new Promise((resolve) => {
@@ -52,9 +53,9 @@ function runNpm(args, cwd, env = {}) {
   });
 }
 
-async function startHrmsFe() {
+async function startHrmsFeLegacyChild() {
   if (process.env.HRMS_SKIP_FE === '1') {
-    console.log('[start] HRMS_SKIP_FE=1 — not starting HRMS UI');
+    console.log('[start] HRMS_SKIP_FE=1 — not starting HRMS UI child');
     return null;
   }
   if (!fs.existsSync(path.join(hrmsFe, 'package.json'))) {
@@ -69,10 +70,7 @@ async function startHrmsFe() {
   if (!fs.existsSync(path.join(hrmsFe, 'node_modules'))) {
     console.log('[start] Installing vendored HRMS frontend deps …');
     const ok = await runNpm(['install'], hrmsFe);
-    if (!ok) {
-      console.error('[start] HRMS fe install failed — starting Phase 2 CRM only');
-      return null;
-    }
+    if (!ok) return null;
   }
 
   const hasBuild = fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'));
@@ -83,13 +81,10 @@ async function startHrmsFe() {
       NEXT_PUBLIC_API_BASE_URL: '',
       NEXT_TELEMETRY_DISABLED: '1',
     });
-    if (!ok || !fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'))) {
-      console.error('[start] HRMS UI build failed — starting Phase 2 CRM only');
-      return null;
-    }
+    if (!ok || !fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'))) return null;
   }
 
-  console.log(`[start] Starting HRMS UI on :${HRMS_PORT} (Phase 2 module) …`);
+  console.log(`[start] Starting legacy HRMS UI child on :${HRMS_PORT} …`);
   const child = spawn(npm, ['run', 'start', '--', '-H', '0.0.0.0', '-p', String(HRMS_PORT)], {
     cwd: hrmsFe,
     stdio: 'inherit',
@@ -103,40 +98,37 @@ async function startHrmsFe() {
     },
   });
   child.on('exit', (code) => console.warn(`[start] HRMS UI exited (${code})`));
-
-  for (let i = 0; i < 90; i++) {
-    if (await checkPort(HRMS_PORT)) {
-      console.log(`[start] HRMS UI ready on :${HRMS_PORT}`);
-      break;
-    }
-    await new Promise((r) => setTimeout(r, 500));
-  }
   return child;
 }
 
 let hrms = null;
-try {
-  hrms = await startHrmsFe();
-} catch (err) {
-  console.error('[start] HRMS start threw — continuing with Phase 2 CRM only:', err?.message || err);
-  hrms = null;
+if (useLegacyFeChild) {
+  try {
+    hrms = await startHrmsFeLegacyChild();
+  } catch (err) {
+    console.error('[start] HRMS child start threw — continuing with Phase 2 only:', err?.message || err);
+    hrms = null;
+  }
+} else {
+  console.log('[start] HRMS UI via Phase 2 API in-process (/hrms-app → /hrms-ui) — no :3002 child');
 }
 
 const nextBin = path.join(frontphase2, 'node_modules', 'next', 'dist', 'bin', 'next');
-console.log(`[start] Phase 2 on :${PHASE2_PORT} + HRMS module on :${HRMS_PORT}`);
+console.log(`[start] Phase 2 on :${PHASE2_PORT} (HRMS same-origin /hrms-app)`);
 const phase2 = spawn(
   process.execPath,
   [nextBin, 'start', '-H', '0.0.0.0', '-p', String(PHASE2_PORT)],
   {
     cwd: frontphase2,
     stdio: 'inherit',
-    // Same container: /hrms-app route may use loopback to the sibling HRMS UI.
     env: {
       ...process.env,
       PORT: String(PHASE2_PORT),
       HRMS_FE_FORCE_LOCAL: '1',
-      HRMS_FE_ORIGIN: `http://127.0.0.1:${HRMS_PORT}`,
       NEXT_PUBLIC_HRMS_ORIGIN: '',
+      ...(useLegacyFeChild
+        ? { HRMS_FE_ORIGIN: `http://127.0.0.1:${HRMS_PORT}` }
+        : { HRMS_FE_ORIGIN: '' }),
     },
     shell: false,
   },

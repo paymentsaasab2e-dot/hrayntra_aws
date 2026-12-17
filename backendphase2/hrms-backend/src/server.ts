@@ -43,90 +43,90 @@ import { tenantContextMiddleware } from './shared/middleware/tenant-context';
 
 dotenv.config();
 
-const app = express();
-const PORT = process.env.PORT || 5002;
+/** Build the HRMS Express app (no listen). Safe to mount inside Phase 2. */
+export function createHrmsApp() {
+  const app = express();
 
-app.use(cors());
-app.use(express.json());
-app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
-// CRM-like: honor x-tenant-db-name so HRMS data lands in the employer tenant DB.
-app.use(tenantContextMiddleware);
+  app.use(cors());
+  app.use(express.json());
+  // Prefer package-local uploads when mounted in-process (cwd may be backendphase2).
+  app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
+  app.use(tenantContextMiddleware);
 
-app.use((req: Request, res: Response, next) => {
-  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const start = Date.now();
-  const actorId = (req as any).user?.id;
+  app.use((req: Request, res: Response, next) => {
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const start = Date.now();
+    const actorId = (req as any).user?.id;
 
-  logger.info('http.request.started', {
-    requestId,
-    method: req.method,
-    path: req.originalUrl,
-    actorId,
-  });
-
-  res.on('finish', () => {
-    logger.info('http.request.completed', {
+    logger.info('http.request.started', {
       requestId,
       method: req.method,
       path: req.originalUrl,
-      statusCode: res.statusCode,
-      durationMs: Date.now() - start,
-      actorId: (req as any).user?.id,
+      actorId,
     });
+
+    res.on('finish', () => {
+      logger.info('http.request.completed', {
+        requestId,
+        method: req.method,
+        path: req.originalUrl,
+        statusCode: res.statusCode,
+        durationMs: Date.now() - start,
+        actorId: (req as any).user?.id,
+      });
+    });
+
+    next();
   });
 
-  next();
-});
-
-// Health check
-app.get('/health', (req: Request, res: Response) => {
-  res.status(200).json({ status: 'OK', message: 'HRMS Backend is running' });
-});
-
-// Modular Routes
-app.use('/api/auth', authRoutes);
-app.use('/api/employees', employeeRoutes);
-app.use('/api/attendance', attendanceRoutes);
-app.use('/api/leaves', leaveRoutes);
-app.use('/api/tasks', taskRoutes);
-app.use('/api/projects', projectRoutes);
-app.use('/api/holidays', holidayRoutes);
-app.use('/api/assets', assetRoutes);
-app.use('/api/documents', documentRoutes);
-app.use('/api/performance', performanceRoutes);
-app.use('/api/onboarding', onboardingRoutes);
-app.use('/api/users', userRoutes);
-app.use('/api/locations', locationRoutes);
-app.use('/api/org-units', orgUnitRoutes);
-app.use('/api/approvals', approvalRoutes);
-app.use('/api/platform', platformRoutes);
-app.use('/api/policies', policyRoutes);
-app.use('/api/separation', separationRoutes);
-app.use('/api/compensation', compensationRoutes);
-app.use('/api/field-visits', fieldVisitRoutes);
-app.use('/api/master-data', masterDataRoutes);
-app.use('/api/custom-fields', customFieldRoutes);
-app.use('/api/templates', templateRoutes);
-app.use('/api/compliance', complianceRoutes);
-app.use('/api/training', trainingRoutes);
-app.use('/api/compensation/planning', compensationPlanningRoutes);
-app.use('/api/performance/succession', talentSuccessionRoutes);
-app.use('/api/workforce', workforcePlanningRoutes);
-app.use('/api/feedback', feedbackRoutes);
-app.use('/api/timesheets', timesheetRoutes);
-app.use('/api/notifications', notificationRoutes);
-app.use('/api/letters', letterRoutes);
-app.use('/api/analytics', analyticsRoutes);
-app.use('/api/payroll', payrollRoutes);
-
-app.listen(PORT, () => {
-  logger.info('server.started', {
-    port: PORT,
-    env: process.env.NODE_ENV || 'development',
+  app.get('/health', (req: Request, res: Response) => {
+    res.status(200).json({ status: 'OK', message: 'HRMS Backend is running' });
   });
 
-  // Automated Attendance Daily Closure & Auto-Checkout Background Daemon
-  // Periodically scans every 15 minutes to auto-close dangling punches and mark auto-absents
+  app.use('/api/auth', authRoutes);
+  app.use('/api/employees', employeeRoutes);
+  app.use('/api/attendance', attendanceRoutes);
+  app.use('/api/leaves', leaveRoutes);
+  app.use('/api/tasks', taskRoutes);
+  app.use('/api/projects', projectRoutes);
+  app.use('/api/holidays', holidayRoutes);
+  app.use('/api/assets', assetRoutes);
+  app.use('/api/documents', documentRoutes);
+  app.use('/api/performance', performanceRoutes);
+  app.use('/api/onboarding', onboardingRoutes);
+  app.use('/api/users', userRoutes);
+  app.use('/api/locations', locationRoutes);
+  app.use('/api/org-units', orgUnitRoutes);
+  app.use('/api/approvals', approvalRoutes);
+  app.use('/api/platform', platformRoutes);
+  app.use('/api/policies', policyRoutes);
+  app.use('/api/separation', separationRoutes);
+  app.use('/api/compensation', compensationRoutes);
+  app.use('/api/field-visits', fieldVisitRoutes);
+  app.use('/api/master-data', masterDataRoutes);
+  app.use('/api/custom-fields', customFieldRoutes);
+  app.use('/api/templates', templateRoutes);
+  app.use('/api/compliance', complianceRoutes);
+  app.use('/api/training', trainingRoutes);
+  app.use('/api/compensation/planning', compensationPlanningRoutes);
+  app.use('/api/performance/succession', talentSuccessionRoutes);
+  app.use('/api/workforce', workforcePlanningRoutes);
+  app.use('/api/feedback', feedbackRoutes);
+  app.use('/api/timesheets', timesheetRoutes);
+  app.use('/api/notifications', notificationRoutes);
+  app.use('/api/letters', letterRoutes);
+  app.use('/api/analytics', analyticsRoutes);
+  app.use('/api/payroll', payrollRoutes);
+
+  return app;
+}
+
+let schedulerStarted = false;
+
+/** Daily attendance closure — start once (standalone or when Phase 2 mounts inline). */
+export function startAttendanceScheduler() {
+  if (schedulerStarted) return;
+  schedulerStarted = true;
   const CLOSURE_INTERVAL_MS = 15 * 60 * 1000;
   setInterval(async () => {
     try {
@@ -140,4 +140,19 @@ app.listen(PORT, () => {
       logger.error('scheduler.attendance_closure.fatal', { error: err?.message });
     }
   }, CLOSURE_INTERVAL_MS);
-});
+}
+
+const app = createHrmsApp();
+export default app;
+
+// Standalone process only (Phase 2 imports this module without listening).
+if (require.main === module) {
+  const PORT = process.env.PORT || 5002;
+  app.listen(PORT, () => {
+    logger.info('server.started', {
+      port: PORT,
+      env: process.env.NODE_ENV || 'development',
+    });
+    startAttendanceScheduler();
+  });
+}

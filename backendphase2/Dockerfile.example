@@ -46,9 +46,12 @@ RUN cd hrms-backend \
 
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1
-# HRMS child listens on HRMS_PORT inside this container (not published).
-# Proxy uses http://127.0.0.1:${HRMS_PORT} unless HRMS_INTERNAL_URL is set.
-# Do NOT set HRMS_SKIP_CHILD=1 on employers testing/prod — roster APIs need the child.
+# Default: HRMS API mounts in-process under /api/hrms (no :5002 child).
+ENV HRMS_INLINE=1
+# HRMS UI in-process under /hrms-ui needs frontphase2/hrms-frontend built into this image.
+# If the UI package is not present, set HRMS_INLINE_FE=0 and run the FE child, or serve UI from the FE container.
+ENV HRMS_INLINE_FE=1
+# Legacy child port (only used when HRMS_INLINE=0).
 ENV HRMS_PORT=5002
 EXPOSE 5001
 

@@ -159,6 +159,18 @@ function assertDistReady() {
  * @returns {Promise<import('child_process').ChildProcess | null>}
  */
 async function spawnHrmsBackend() {
+  // Default: in-process mount via hrmsInline (no :5002). Opt into child with HRMS_INLINE=0.
+  try {
+    const { isHrmsInlineEnabled, ensureHrmsInline } = await import('./hrmsInline.js');
+    if (isHrmsInlineEnabled()) {
+      await ensureHrmsInline();
+      console.log('[hrms] Inline API enabled — skipping :5002 child');
+      return null;
+    }
+  } catch (err) {
+    console.warn('[hrms] inline bootstrap failed, falling back to child:', err?.message || err);
+  }
+
   if (process.env.HRMS_SKIP_CHILD === '1') {
     console.log('[hrms] HRMS_SKIP_CHILD=1 — not spawning HRMS backend');
     return null;
@@ -325,6 +337,18 @@ export async function startHrmsChild() {
  * @returns {Promise<boolean>} true if port is accepting connections
  */
 export async function ensureHrmsRunning() {
+  try {
+    const { isHrmsInlineEnabled, ensureHrmsInline } = await import('./hrmsInline.js');
+    if (isHrmsInlineEnabled()) {
+      await ensureHrmsInline();
+      lastSuccessfulListenAt = Date.now();
+      return true;
+    }
+  } catch (err) {
+    console.warn('[hrms] ensureHrmsRunning inline failed:', err?.message || err);
+    return false;
+  }
+
   const port = getHrmsPort();
   if (await checkHrmsPort(port)) {
     lastSuccessfulListenAt = Date.now();
