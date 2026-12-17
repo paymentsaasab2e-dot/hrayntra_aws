@@ -180,6 +180,26 @@ export async function startHrmsChild() {
     console.warn('[hrms] prisma generate failed:', err?.message || err);
   }
 
+  // dist/ is gitignored — patch compiled import if it still points at CRM's @prisma/client.
+  try {
+    const distPrisma = path.join(hrmsRoot, 'dist', 'shared', 'prisma.js');
+    if (fs.existsSync(distPrisma)) {
+      const raw = fs.readFileSync(distPrisma, 'utf8');
+      if (raw.includes('require("@prisma/client")') || raw.includes("require('@prisma/client')")) {
+        fs.writeFileSync(
+          distPrisma,
+          raw
+            .replace('require("@prisma/client")', 'require(".prisma/hrms-client")')
+            .replace("require('@prisma/client')", "require('.prisma/hrms-client')"),
+          'utf8',
+        );
+        console.log('[hrms] Patched dist/shared/prisma.js → .prisma/hrms-client');
+      }
+    }
+  } catch (err) {
+    console.warn('[hrms] dist prisma patch skipped:', err?.message || err);
+  }
+
   let hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
   // Prefer compiled server when available (avoids Windows PATH issues with ts-node-dev).
   if (!hasDist) {
