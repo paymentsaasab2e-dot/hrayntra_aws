@@ -54,15 +54,14 @@ export function CtcSimulatorModal({ open, profile, onClose, onApply }: Props) {
     : [600000, 1200000, 2400000, 4000000]
 
   return (
-    <>
-      {/* Backdrop */}
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div
-        className="fixed inset-0 z-[200] bg-slate-950/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
-        onClick={onClose}
-      />
-
-      {/* Modal Dialog */}
-      <div className="fixed left-1/2 top-1/2 z-[210] w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border border-slate-200/90 overflow-hidden animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
+        className="relative w-full max-w-3xl rounded-2xl bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border border-slate-200/90 overflow-hidden animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/70 px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
@@ -168,6 +167,6 @@ export function CtcSimulatorModal({ open, profile, onClose, onApply }: Props) {
           </div>
         </div>
       </div>
-    </>
+    </div>
   )
 }

@@ -65,9 +65,14 @@ export function GraduationSuccessModal({ open, data, onClose, onViewEmployee, on
   }
 
   return (
-    <>
-      <div className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-xs transition-opacity" onClick={onClose} />
-      <div className="fixed left-1/2 top-1/2 z-[210] w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl p-6 md:p-8 animate-in fade-in zoom-in-95 duration-150">
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl p-6 md:p-8 animate-in zoom-in-95 duration-150"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
           onClick={onClose}
           className="absolute right-4 top-4 p-2 rounded-lg text-ds-neutral-400 hover:text-ds-neutral-700 hover:bg-ds-neutral-100 transition-colors"
@@ -223,6 +228,6 @@ export function GraduationSuccessModal({ open, data, onClose, onViewEmployee, on
           </Button>
         </div>
       </div>
-    </>
+    </div>
   )
 }
