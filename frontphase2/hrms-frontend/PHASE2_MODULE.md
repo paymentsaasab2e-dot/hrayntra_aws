@@ -1,8 +1,7 @@
-# HRMS UI — Phase 2 module
+# People / HRMS UI — Phase 2 module
 
-Vendored into `frontphase2/hrms-frontend`.
+Part of **frontphase2**. Served by `frontphase2/server.mjs` under `/hrms-app` on **:3001** (same process as CRM).
 
-Default: served **in-process** by Phase 2 API under `/hrms-ui/hrms-app` (`HRMS_INLINE_FE=1`).
-Employer shell uses same-origin `/hrms` → `/hrms-app` (no `:3002` sibling).
-
-SSO: Phase 2 writes `hrms_token` to `localStorage`; the embed reads it (no postMessage token / URL hash).
+- No `:3002`
+- Build: `frontphase2` `npm run build` (builds this module too)
+- APIs: same-origin `/api/hrms` → backendphase2

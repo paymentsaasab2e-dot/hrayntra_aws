@@ -18,6 +18,7 @@ export function LeaveApplicationDrawer({ open, onClose }: LeaveApplicationDrawer
   const [startDate, setStartDate] = React.useState('')
   const [endDate, setEndDate] = React.useState('')
   const [reason, setReason] = React.useState('')
+  const [formError, setFormError] = React.useState('')
   const [workWeekPattern, setWorkWeekPattern] = React.useState<string>('ALTERNATE_SAT_2ND_4TH')
   const [customOffDays, setCustomOffDays] = React.useState<number[]>([0, 6])
   const [rosterSummaryLabel, setRosterSummaryLabel] = React.useState<string>('Alternate Saturdays Off (2nd & 4th Sat)')
@@ -113,16 +114,28 @@ export function LeaveApplicationDrawer({ open, onClose }: LeaveApplicationDrawer
   }, [startDate, endDate, workWeekPattern, customOffDays])
 
   const handleSave = () => {
-    if (!type || !startDate || !endDate || !reason) return
+    setFormError('')
+    if (!type || !startDate || !endDate || !reason.trim()) {
+      setFormError('Leave type, start date, end date, and reason are required.')
+      return
+    }
+    if (new Date(endDate) < new Date(startDate)) {
+      setFormError('End date cannot be before start date.')
+      return
+    }
 
     const appliedDays = dateCalculation?.workingDays ?? 1
+    if (appliedDays < 1) {
+      setFormError('Selected range has no working days. Pick different dates.')
+      return
+    }
 
     applyForLeave({
       type: type as LeaveType,
       startDate,
       endDate,
       totalDays: appliedDays,
-      reason,
+      reason: reason.trim(),
     })
 
     // Reset and close
@@ -148,6 +161,11 @@ export function LeaveApplicationDrawer({ open, onClose }: LeaveApplicationDrawer
       }
     >
       <div className="flex flex-col gap-6">
+        {formError ? (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
+            {formError}
+          </div>
+        ) : null}
         <FormField label="Leave Type" required>
           <FormFieldInput>
             <Select value={type} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setType(e.target.value as LeaveType)}>

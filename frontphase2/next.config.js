@@ -122,10 +122,14 @@ const nextConfig = {
     ];
   },
   async rewrites() {
+    const defaultBackend =
+      process.env.NODE_ENV !== 'production'
+        ? 'http://127.0.0.1:5001/api/v1'
+        : 'https://api2.hryantra.com/api/v1';
     const backendRoot = (
       process.env.BACKEND_INTERNAL_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
-      'https://api2.hryantra.com/api/v1'
+      defaultBackend
     )
       .replace(/\/$/, '')
       .replace(/\/api\/v1$/i, '');
@@ -136,6 +140,15 @@ const nextConfig = {
       },
       {
         source: '/api/hrms/:path*',
+        destination: `${backendRoot}/api/hrms/:path*`,
+      },
+      // Alias used by older HRMS client builds
+      {
+        source: '/api/proxy/hrms-proxy',
+        destination: `${backendRoot}/api/hrms`,
+      },
+      {
+        source: '/api/proxy/hrms-proxy/:path*',
         destination: `${backendRoot}/api/hrms/:path*`,
       },
     ];

@@ -52,6 +52,37 @@ export class EmployeeService {
   static async create(scope: OrgScopeContext, data: any) {
     const tenantId = requireTenantId(scope);
 
+    const firstName = String(data.firstName || '').trim();
+    const lastName = String(data.lastName || '').trim();
+    const email = String(data.email || '').trim().toLowerCase();
+    const employeeId = String(data.employeeId || '').trim();
+    const designation = String(data.designation || '').trim();
+    const department = String(data.department || '').trim();
+    const joiningRaw = data.joiningDate;
+
+    if (!firstName || !lastName) throw new Error('First name and last name are required');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Valid email is required');
+    if (!employeeId) throw new Error('Employee ID is required');
+    if (!designation) throw new Error('Designation is required');
+    if (!department) throw new Error('Department is required');
+    if (!joiningRaw || Number.isNaN(new Date(joiningRaw).getTime())) {
+      throw new Error('Valid joining date is required');
+    }
+
+    const duplicate = await prisma.employee.findFirst({
+      where: {
+        tenantId,
+        OR: [{ email: { equals: email, mode: 'insensitive' } }, { employeeId }],
+      },
+      select: { id: true, email: true, employeeId: true },
+    });
+    if (duplicate) {
+      if (String(duplicate.email || '').toLowerCase() === email) {
+        throw new Error('An employee with this email already exists');
+      }
+      throw new Error('An employee with this employee ID already exists');
+    }
+
     if (data.orgUnitId) {
       const ou = await prisma.orgUnit.findFirst({
         where: { id: data.orgUnitId, tenantId },
@@ -61,14 +92,14 @@ export class EmployeeService {
 
     const employee = await prisma.employee.create({
       data: {
-        employeeId: data.employeeId,
-        firstName: data.firstName,
-        lastName: data.lastName,
-        email: data.email,
+        employeeId,
+        firstName,
+        lastName,
+        email,
         phone: data.phone,
-        designation: data.designation,
-        department: data.department,
-        joiningDate: new Date(data.joiningDate),
+        designation,
+        department,
+        joiningDate: new Date(joiningRaw),
         dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
         avatar: data.avatar || null,
         status: data.status || 'ACTIVE',

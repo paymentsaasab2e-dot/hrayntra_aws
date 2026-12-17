@@ -1,6 +1,6 @@
 /**
- * Mount vendored HRMS Express in-process under /api/hrms (no :5002 child).
- * Set HRMS_INLINE=0 to keep the legacy HTTP child/proxy path.
+ * People/HRMS API — always mounted in-process under /api/hrms (part of backendphase2).
+ * No env flag; no :5002 child.
  */
 import { createRequire } from 'module';
 import fs from 'fs';
@@ -31,8 +31,8 @@ let initPromise = null;
 let envApplied = false;
 
 export function isHrmsInlineEnabled() {
-  // Default ON — opt out with HRMS_INLINE=0 for legacy child on HRMS_PORT.
-  return String(process.env.HRMS_INLINE || '1').trim() !== '0';
+  // Hardcoded: People/HRMS API is always part of Phase 2 backend.
+  return true;
 }
 
 function applyHrmsEnvOnce() {

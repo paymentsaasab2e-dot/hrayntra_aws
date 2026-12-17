@@ -1,6 +1,6 @@
 /**
- * Serve vendored HRMS Next UI in-process under /hrms-ui (no :3002 child).
- * Set HRMS_INLINE_FE=0 to keep spawning the FE child on HRMS_FE_PORT.
+ * People/HRMS UI is owned by frontphase2 — API never hosts the Next UI.
+ * Kept as stubs so old /hrms-ui mounts do not crash.
  */
 import { createRequire } from 'module';
 import fs from 'fs';
@@ -18,7 +18,8 @@ let requestHandler = null;
 let preparePromise = null;
 
 export function isHrmsFeInlineEnabled() {
-  return String(process.env.HRMS_INLINE_FE || '1').trim() !== '0';
+  // Hardcoded off: UI lives in frontendphase2 (/hrms-app), not on the API.
+  return false;
 }
 
 function resolveHrmsFeRoot() {
@@ -40,6 +41,7 @@ function resolveHrmsFeRoot() {
  * Prepare Next for HRMS (basePath /hrms-app). Call once before listen.
  */
 export async function prepareHrmsFrontendInline() {
+  // UI is owned by frontendphase2 — never prepare Next on the API.
   if (!isHrmsFeInlineEnabled()) return null;
   if (requestHandler) return requestHandler;
   if (preparePromise) return preparePromise;

@@ -20,6 +20,21 @@ const nextConfig: NextConfig = {
     : {}),
   // Phase 2 same-origin rewrite (/hrms-app) + direct localhost embeds
   allowedDevOrigins: ['127.0.0.1', 'localhost', 'localhost:3001', '127.0.0.1:3001'],
+  // Standalone :3002 safety net — browser calls /api/hrms/* → Phase 2 API.
+  async rewrites() {
+    const backendRoot = (
+      process.env.BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      'http://127.0.0.1:5001'
+    )
+      .replace(/\/$/, '')
+      .replace(/\/api\/v1$/i, '')
+      .replace(/\/api$/i, '');
+    return [
+      { source: '/api/hrms', destination: `${backendRoot}/api/hrms` },
+      { source: '/api/hrms/:path*', destination: `${backendRoot}/api/hrms/:path*` },
+    ];
+  },
   // Friendly aliases so /hrms/holidays etc. do not 404 inside the embed.
   async redirects() {
     return [

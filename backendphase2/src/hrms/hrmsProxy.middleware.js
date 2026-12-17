@@ -130,8 +130,7 @@ export async function hrmsProxyMiddleware(req, res, next) {
       detail: lastErr?.message || String(lastErr),
       target: targetBase,
       hint:
-        'Default is in-process HRMS (HRMS_INLINE=1). For legacy child mode set HRMS_INLINE=0 and ensure ' +
-        'hrms-backend/dist exists; unset HRMS_SKIP_CHILD. Set HRMS_INTERNAL_URL only if HRMS is external.',
+        'People/HRMS API is in-process under /api/hrms. Ensure hrms-backend is built (dist/server.js) and Phase 2 restarted.',
     });
   }
 }

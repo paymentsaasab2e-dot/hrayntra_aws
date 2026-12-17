@@ -1,7 +1,7 @@
-# Matches testing's simple frontendphase2 Dockerfile shape.
-# One FE process on :3001 — HRMS UI is same-origin /hrms-app → API /hrms-ui (no :3002).
-#
+# Phase 2 frontend = employer CRM UI + People/HRMS UI module (one container).
 #   cp Dockerfile.example Dockerfile
+#
+# No separate HRMS product image. People UI builds from ./hrms-frontend inside this app.
 
 FROM node:20-bookworm-slim
 
@@ -13,11 +13,10 @@ ENV DOCKER=1
 ENV NODE_OPTIONS=--max-old-space-size=6144
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
-# Same-origin embed — do not point at a separate HRMS FE port.
 ENV NEXT_PUBLIC_HRMS_ORIGIN=
 ENV HRMS_FE_ORIGIN=
-ENV HRMS_INLINE_FE=1
 ENV HRMS_BASE_PATH=/hrms-app
+ENV NEXT_PUBLIC_API_BASE_URL=/api/hrms
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -34,10 +33,16 @@ RUN apt-get update \
 COPY package*.json ./
 RUN npm ci
 
+# People/HRMS UI module (part of frontphase2)
+COPY hrms-frontend/package*.json ./hrms-frontend/
+RUN cd hrms-frontend && npm ci
+
 COPY . .
 
-# Phase 2 employer UI only — HRMS pages are served by the API (/hrms-ui).
-RUN npm run build
+# Builds CRM Next + People/HRMS UI module
+RUN npm run build \
+  && test -f hrms-frontend/.next/BUILD_ID \
+  && echo "Phase 2 FE ready (CRM + People/HRMS)"
 
 EXPOSE 3001
 CMD ["npm", "run", "start"]

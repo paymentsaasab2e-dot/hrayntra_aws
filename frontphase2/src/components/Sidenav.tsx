@@ -918,7 +918,8 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             />
           )}
 
-          {mounted && canViewPeopleNav && (
+          {/* Legacy PeopleCore rail — hide when HRMS module is on (single People/HRMS surface). */}
+          {mounted && canViewPeopleNav && !isOrgModuleEnabled('hrms') && (
             <NavGroupFlyout
               icon={UsersRound}
               label="People"

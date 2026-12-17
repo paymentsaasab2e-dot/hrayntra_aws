@@ -1,6 +1,4 @@
-// When embedded in Phase 2, launcher sets NEXT_PUBLIC_API_BASE_URL to
-// http://127.0.0.1:5001/api/hrms (Phase 2 proxy → HRMS backend).
-// On employers.*.hryantra.com use same-origin /api/proxy/hrms-proxy (gateway exposes /api/v1).
+// People/HRMS API base — always Phase 2 `/api/hrms` (or prod same-origin proxy).
 const AUTH_STORAGE_KEY = 'hrms_auth_session';
 /** Dedicated key — never reuse Phase 2's `token` (same-origin embeds would clash). */
 export const HRMS_TOKEN_KEY = 'hrms_token';
@@ -10,16 +8,35 @@ function resolveHrmsApiBase(): string {
   const env = (process.env.NEXT_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
+    const port = window.location.port;
+    const path = window.location.pathname || '';
     const isLocal = host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local');
-    if (!isLocal && (host.endsWith('.hryantra.com') || host.endsWith('.poyeso.com') || host.endsWith('.vercel.app'))) {
-      // Phase 2 Next proxy → /api/v1/hrms-proxy → HRMS /api/*
-      return `${window.location.origin}/api/proxy/hrms-proxy`;
+    const onPhase2Embed =
+      path.startsWith('/hrms-app') || port === '3001' || host.startsWith('employers.');
+
+    // Embedded in Phase 2 (or employers host): same-origin rewrite/proxy — ignore absolute env.
+    if (onPhase2Embed && !isLocal) {
+      // Prefer dedicated /api/hrms rewrite when present; proxy path is fallback for older gateways.
+      return `${window.location.origin}/api/hrms`;
     }
-    if (isLocal) {
-      return env || 'http://127.0.0.1:5001/api/hrms';
+    if (onPhase2Embed && isLocal) {
+      return `${window.location.origin}/api/hrms`;
     }
+
+    // Standalone People UI on :3002 — hit Phase 2 API directly (module Next has no /api/hrms rewrite).
+    if (isLocal && (port === '3002' || port === '')) {
+      if (env && /^https?:\/\//i.test(env)) return env;
+      return 'http://127.0.0.1:5001/api/hrms';
+    }
+
+    if (!isLocal && (host.endsWith('.hryantra.com') || host.endsWith('.poyeso.com'))) {
+      return `${window.location.origin}/api/hrms`;
+    }
+
+    if (env) return env;
   }
-  return env || 'http://localhost:5002/api';
+  // SSR / unknown — prefer Phase 2 mount (not legacy :5002).
+  return env || 'http://127.0.0.1:5001/api/hrms';
 }
 
 function clearClientAuth() {
@@ -31,7 +48,8 @@ function clearClientAuth() {
 
 function readHrmsToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem(HRMS_TOKEN_KEY) || localStorage.getItem('token');
+  // Never fall back to Phase 2 `token` — wrong JWT → 401 / empty HRMS tabs on embed.
+  return localStorage.getItem(HRMS_TOKEN_KEY);
 }
 
 async function apiFetch(endpoint: string, options: RequestInit = {}, retried = false) {

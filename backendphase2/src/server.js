@@ -146,18 +146,8 @@ function startServer() {
       `[ai] OpenAI: ${env.OPENAI_CHAT_MODEL} (${env.OPENAI_API_KEY ? 'key set' : 'no key'}) · Mistral fallback: ${env.MISTRAL_CHAT_MODEL} (${env.MISTRAL_API_KEY ? 'key set' : 'no key'})`
     );
     console.log(`Health check: http://localhost:${PORT}/health`);
-    const hrmsInline = String(process.env.HRMS_INLINE || '1').trim() !== '0';
-    const hrmsFeInline = String(process.env.HRMS_INLINE_FE || '1').trim() !== '0';
-    console.log(
-      hrmsInline
-        ? `HRMS API: http://localhost:${PORT}/api/hrms (in-process, no :5002)`
-        : `HRMS API proxy: http://localhost:${PORT}/api/hrms → :${process.env.HRMS_PORT || 5002}`,
-    );
-    console.log(
-      hrmsFeInline
-        ? `HRMS UI: http://localhost:${PORT}/hrms-ui/hrms-app (in-process, no :3002)`
-        : `HRMS UI proxy: http://localhost:${PORT}/hrms-ui → :${process.env.HRMS_FE_PORT || 3002}`,
-    );
+    console.log(`People/HRMS API: http://localhost:${PORT}/api/hrms (in-process)`);
+    console.log('People/HRMS UI: frontendphase2 /hrms → /hrms-app (not on this API)');
     console.log(`Invite/email login links use FRONTEND_URL: ${env.FRONTEND_URL}`);
     if (
       env.NODE_ENV === 'production' &&
