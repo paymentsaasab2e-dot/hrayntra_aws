@@ -60,7 +60,8 @@ async function startHrmsFe() {
   }
   writeHrmsEnvLocal();
   console.log('[dev] Starting HRMS UI on :3002 with basePath /hrms-app …');
-  const child = spawn(npm, ['run', 'dev', '--', '-p', '3002'], {
+  // Next 16 defaults to Turbopack; native SWC is broken on this Windows host → use Webpack.
+  const child = spawn(npm, ['run', 'dev', '--', '--webpack', '-p', '3002'], {
     cwd: hrmsFe,
     stdio: 'inherit',
     shell: isWin,

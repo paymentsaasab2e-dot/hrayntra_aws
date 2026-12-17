@@ -12,9 +12,6 @@ const nextConfig: NextConfig = {
     // Vendored into Phase 2 — never block container start on UI type noise.
     ignoreBuildErrors: true,
   },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
   ...(embedBasePath
     ? {
         basePath: embedBasePath,

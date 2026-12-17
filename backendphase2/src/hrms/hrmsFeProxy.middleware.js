@@ -42,7 +42,7 @@ export function hrmsFeProxyMiddleware(req, res) {
   <h1 style="font-size:1.1rem">HRMS UI is starting</h1>
   <p style="opacity:.8">Phase 2 could not reach the HRMS frontend at <code>${targetBase}</code>.</p>
   <p style="opacity:.65;font-size:12px">${String(err.message || err)}</p>
-  <p style="opacity:.65;font-size:12px">Ensure frontphase3/hrms-frontend is on this API host and restart backendphase2.</p>
+  <p style="opacity:.65;font-size:12px">Start Phase 2 frontend with <code>pnpm dev</code> so HRMS UI is on :3002 (<code>frontphase2/hrms-frontend</code>), then retry.</p>
 </body></html>`);
     }
   });
