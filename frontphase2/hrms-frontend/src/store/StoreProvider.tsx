@@ -140,7 +140,8 @@ interface StoreContextValue {
   // Attendance Actions
   checkIn: (mode: 'office' | 'remote', location?: string, employeeId?: string, opts?: { skipGeofence?: boolean }) => Promise<void>
   checkOut: (employeeId?: string) => Promise<void>
-  updateAttendanceApproval: (id: string, status: AttendanceApprovalStatus, remark?: string) => void
+  updateAttendanceApproval: (id: string, status: AttendanceApprovalStatus, remark?: string) => Promise<void>
+  refreshAttendance: () => Promise<void>
   submitRemoteRequest: (request: any) => Promise<any> | void
   updateRequestStatus: (id: string, status: 'Approved' | 'Rejected', adminRemark?: string) => Promise<void> | void
   
@@ -436,6 +437,53 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return 'Present'
   }, [])
 
+  const mapAttendanceRecord = React.useCallback((r: any): AttendanceRecord => {
+    const reason = String(r.rejectionReason || '')
+    const lateApproved = reason.startsWith('LATE_APPROVED:')
+    const lateRejected = reason.startsWith('LATE_REJECTED:')
+    const status = normalizeAttendanceStatus(r.status)
+    let approvalStatus: AttendanceApprovalStatus | undefined
+    if (lateApproved) approvalStatus = 'Approved'
+    else if (lateRejected) approvalStatus = 'Rejected'
+    else if (status === 'Late') approvalStatus = 'Pending'
+
+    const cleanRemark = lateApproved || lateRejected
+      ? reason.replace(/^LATE_(APPROVED|REJECTED):/, '').trim() || undefined
+      : reason || undefined
+
+    return {
+      id: r.id,
+      employeeId: r.employee?.employeeId || r.employeeId,
+      date: new Date(r.date).toLocaleDateString('en-CA'),
+      checkIn: r.checkInTime,
+      checkOut: r.checkOutTime,
+      status: lateApproved ? 'Present' : status,
+      mode: r.punchMode === 'remote' ? 'remote' : 'office',
+      punchMode: r.punchMode || 'WEB',
+      location:
+        r.lat != null && r.lng != null
+          ? `${Number(r.lat).toFixed(5)}, ${Number(r.lng).toFixed(5)}`
+          : undefined,
+      hospitalName: r.employee?.location?.name,
+      lat: r.lat,
+      lng: r.lng,
+      distanceMeters: r.distanceMeters,
+      punchStatus: r.punchStatus === 'REJECTED' ? 'Rejected' : 'Accepted',
+      isActive: r.isActive === true,
+      punchInPhotoUrl: r.punchInPhotoUrl || null,
+      punchOutPhotoUrl: r.punchOutPhotoUrl || null,
+      approvalStatus,
+      approvalRemark: cleanRemark,
+      flags: status === 'Late' && !lateRejected && !lateApproved
+        ? ['late-mark', 'needs-approval']
+        : lateApproved
+          ? ['late-approved']
+          : lateRejected
+            ? ['late-rejected']
+            : undefined,
+    }
+  }, [normalizeAttendanceStatus])
+
   const mapEmployeeRecord = React.useCallback((employee: any): Employee => ({
     id: employee.employeeId,
     recordId: employee.id,
@@ -572,29 +620,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const attData = attResult.value
         setAttendanceRecords(
           Array.isArray(attData?.data)
-            ? attData.data.map((r: any) => ({
-                id: r.id,
-                employeeId: r.employee?.employeeId || r.employeeId,
-                date: new Date(r.date).toLocaleDateString('en-CA'),
-                checkIn: r.checkInTime,
-                checkOut: r.checkOutTime,
-                status: normalizeAttendanceStatus(r.status),
-                mode: r.punchMode === 'remote' ? 'remote' : 'office',
-                punchMode: r.punchMode || 'WEB',
-                location:
-                  r.lat != null && r.lng != null
-                    ? `${Number(r.lat).toFixed(5)}, ${Number(r.lng).toFixed(5)}`
-                    : undefined,
-                hospitalName: r.employee?.location?.name,
-                lat: r.lat,
-                lng: r.lng,
-                distanceMeters: r.distanceMeters,
-                punchStatus: r.punchStatus === 'REJECTED' ? 'Rejected' : 'Accepted',
-                isActive: r.isActive === true,
-                punchInPhotoUrl: r.punchInPhotoUrl || null,
-                punchOutPhotoUrl: r.punchOutPhotoUrl || null,
-                approvalRemark: r.rejectionReason || undefined,
-              }))
+            ? attData.data.map((r: any) => mapAttendanceRecord(r))
             : [],
         )
       } else {
@@ -727,7 +753,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => {
       mounted = false
     }
-  }, [isAuthenticated, sessionReady, logLoadError, mapEmployeeRecord, normalizeAttendanceStatus, normalizeLeaveStatus, normalizeLeaveType, normalizeTaskPriority, normalizeTaskStatus])
+  }, [isAuthenticated, sessionReady, logLoadError, mapAttendanceRecord, mapEmployeeRecord, normalizeLeaveStatus, normalizeLeaveType, normalizeTaskPriority, normalizeTaskStatus])
 
   // ── Persisted notifications (server) merged with session-only local toasts ──
   const refreshNotifications = React.useCallback(async () => {
@@ -1048,21 +1074,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     permissions.actions.attendance_punch_remote_self,
   ])
 
-  const updateAttendanceApproval = React.useCallback((id: string, status: AttendanceApprovalStatus, remark?: string) => {
+  const refreshAttendance = React.useCallback(async () => {
+    try {
+      const attData = await api.attendance.getHistory()
+      setAttendanceRecords(
+        Array.isArray(attData?.data) ? attData.data.map((r: any) => mapAttendanceRecord(r)) : [],
+      )
+    } catch (err) {
+      logLoadError('attendance', err)
+    }
+  }, [logLoadError, mapAttendanceRecord])
+
+  const updateAttendanceApproval = React.useCallback(async (id: string, status: AttendanceApprovalStatus, remark?: string) => {
     const existingRecord = attendanceRecords.find(record => record.id === id)
     const finalRemark = remark?.trim() || (status === 'Approved'
       ? 'Late attendance approved by HR.'
       : 'Late attendance rejected by HR.')
 
+    try {
+      await api.attendance.updateLateApproval(id, {
+        status: status === 'Approved' ? 'APPROVED' : 'REJECTED',
+        remark: finalRemark,
+      })
+    } catch (err) {
+      console.error(err)
+      throw err
+    }
+
     setAttendanceRecords(prev => prev.map(record => {
       if (record.id !== id) return record
       return {
         ...record,
+        status: status === 'Approved' ? 'Present' : record.status,
         approvalStatus: status,
         approvalRemark: finalRemark,
         approvalUpdatedAt: new Date().toISOString(),
         flags: [
-          ...(record.flags || []).filter(flag => flag !== 'needs-approval'),
+          ...(record.flags || []).filter(flag => flag !== 'needs-approval' && flag !== 'late-mark'),
           status === 'Approved' ? 'late-approved' : 'late-rejected',
         ],
       }
@@ -1076,6 +1124,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         '/attendance'
       )
     }
+    notifyDataChanged('attendance', { attendanceId: id, status })
   }, [addNotification, attendanceRecords])
 
   const applyForLeave = React.useCallback(async (requestData: any) => {
@@ -1767,12 +1816,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     void api.notifications.markAllRead().catch(() => {})
   }, [])
 
+  // Keep store attendance in sync when other surfaces (bulk import, live monitor, roster) mutate data.
+  useDataSync(['attendance', 'all'], () => {
+    if (!isAuthenticated || !sessionReady) return
+    void refreshAttendance()
+  })
+
   return (
     <StoreContext.Provider value={{ 
       employees, projects, tasks, attendanceRecords, remoteRequests, leaveRequests, performanceReviews,
       assets, assetAllocations, documents, holidays,
       addTask, updateTask, deleteTask, refreshProjects, addProject, updateProject, deleteProject,
-      checkIn, checkOut, updateAttendanceApproval, submitRemoteRequest, updateRequestStatus,
+      checkIn, checkOut, updateAttendanceApproval, refreshAttendance, submitRemoteRequest, updateRequestStatus,
       applyForLeave, updateLeaveStatus, addHoliday, deleteHoliday, refreshHolidays,
       submitSelfReview, submitManagerReview, submitReviewerReview, calibratePerformanceReview, acknowledgePerformanceReview,
       skipPerformanceStage, refreshPerformanceReviews,

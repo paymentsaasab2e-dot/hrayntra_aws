@@ -417,6 +417,8 @@ export const api = {
     },
     updateRequestStatus: (id: string, data: { status: 'APPROVED' | 'REJECTED'; adminRemark?: string }) =>
       apiFetch(`/attendance/requests/${id}/status`, { method: 'PATCH', body: JSON.stringify(data) }),
+    updateLateApproval: (id: string, data: { status: 'APPROVED' | 'REJECTED'; remark?: string }) =>
+      apiFetch(`/attendance/${id}/late-approval`, { method: 'PATCH', body: JSON.stringify(data) }),
     getMusterRoll: (params?: { year?: number; month?: number; department?: string; employeeId?: string }) => {
       const q = new URLSearchParams()
       if (params?.year) q.set('year', String(params.year))

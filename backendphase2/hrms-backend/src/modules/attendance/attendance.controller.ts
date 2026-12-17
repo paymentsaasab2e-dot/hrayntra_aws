@@ -343,5 +343,29 @@ export class AttendanceController {
       res.status(400).json({ success: false, message: error.message });
     }
   }
+
+  static async updateLateApproval(req: Request, res: Response) {
+    try {
+      if (!req.orgScope) {
+        return res.status(401).json({ success: false, message: 'Authentication required' });
+      }
+      const role = String((req as any).user?.role || '');
+      if (!['ADMIN', 'HR', 'MANAGER', 'Super Admin'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+      const { status, remark } = req.body || {};
+      const updated = await AttendanceService.updateLateApproval(req.orgScope, String(req.params.id), {
+        status,
+        remark,
+      });
+      res.status(200).json({
+        success: true,
+        message: `Late attendance ${String(status).toLowerCase()} successfully`,
+        data: updated,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
 }
 

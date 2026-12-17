@@ -1480,6 +1480,54 @@ export class AttendanceService {
     return req;
   }
 
+  /**
+   * Persist late-mark HR review. Approved → PRESENT; Rejected → keep LATE + remark.
+   * Remark is stored in rejectionReason with a LATE_* prefix so history reload stays consistent.
+   */
+  static async updateLateApproval(
+    scope: OrgScopeContext,
+    attendanceId: string,
+    input: { status: 'APPROVED' | 'REJECTED'; remark?: string },
+  ) {
+    if (!scope?.tenantId) throw new Error('Tenant scope required');
+    if (!attendanceId || !/^[0-9a-fA-F]{24}$/.test(attendanceId)) {
+      throw new Error('Invalid attendance record id');
+    }
+    if (!input?.status || !['APPROVED', 'REJECTED'].includes(input.status)) {
+      throw new Error('Valid status (APPROVED or REJECTED) is required');
+    }
+
+    const record = await prisma.attendance.findFirst({
+      where: {
+        id: attendanceId,
+        employee: employeeWhereFromScope(scope),
+      },
+    });
+    if (!record) throw new Error('Attendance record not found');
+    if (record.status !== 'LATE') {
+      throw new Error('Only LATE attendance records can be reviewed for late approval');
+    }
+
+    const remark = String(input.remark || '').trim();
+    if (input.status === 'APPROVED') {
+      return prisma.attendance.update({
+        where: { id: attendanceId },
+        data: {
+          status: 'PRESENT',
+          rejectionReason: `LATE_APPROVED:${remark || 'Late attendance approved by HR'}`,
+        },
+      });
+    }
+
+    return prisma.attendance.update({
+      where: { id: attendanceId },
+      data: {
+        status: 'LATE',
+        rejectionReason: `LATE_REJECTED:${remark || 'Late attendance rejected by HR'}`,
+      },
+    });
+  }
+
   static async creditCompOffForAttendance(tenantId: string, userId: string, attendanceId: string) {
     const record = await prisma.attendance.findUnique({
       where: { id: attendanceId },

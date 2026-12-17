@@ -30,13 +30,29 @@ import {
 import { useDataSync } from '@/shared/events'
 
 export function AttendancePage() {
-  const { attendanceRecords, remoteRequests, leaveRequests, employees, currentUserRole, activeEmployeeId, checkIn, checkOut, workLocation, permissions } = useStore()
+  const {
+    attendanceRecords,
+    remoteRequests,
+    leaveRequests,
+    employees,
+    currentUserRole,
+    activeEmployeeId,
+    checkIn,
+    checkOut,
+    workLocation,
+    permissions,
+    refreshAttendance,
+  } = useStore()
   const [geoWarning, setGeoWarning] = React.useState<string | null>(null)
   const [isRequestOpen, setIsRequestOpen] = React.useState(false)
-  const [selectedEmployeeId, setSelectedEmployeeId] = React.useState(CURRENT_USER_ID)
+  const [selectedEmployeeId, setSelectedEmployeeId] = React.useState(activeEmployeeId || CURRENT_USER_ID)
   const [isSelfPanelOpen, setIsSelfPanelOpen] = React.useState(currentUserRole === 'Employee')
   const [hrTab, setHrTab] = React.useState<'live-monitor' | 'logs'>('live-monitor')
   const [isBulkImportOpen, setIsBulkImportOpen] = React.useState(false)
+
+  useDataSync(['attendance', 'leave'], () => {
+    void refreshAttendance()
+  })
 
   const isHrUser = currentUserRole === 'HR' || currentUserRole === 'Superadmin' || currentUserRole === 'Manager'
   const canReviewApprovals = currentUserRole !== 'Employee'
@@ -449,7 +465,13 @@ export function AttendancePage() {
       )}
 
       <RemoteRequestForm open={isRequestOpen} onClose={() => setIsRequestOpen(false)} />
-      <BulkAttendanceImportModal open={isBulkImportOpen} onClose={() => setIsBulkImportOpen(false)} />
+      <BulkAttendanceImportModal
+        open={isBulkImportOpen}
+        onClose={() => setIsBulkImportOpen(false)}
+        onSuccess={() => {
+          void refreshAttendance()
+        }}
+      />
     </div>
   )
 }

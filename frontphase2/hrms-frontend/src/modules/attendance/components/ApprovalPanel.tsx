@@ -23,13 +23,17 @@ export function ApprovalPanel() {
     (record.approvalStatus === undefined || record.approvalStatus === 'Pending')
   )
 
-  const handleAttendanceAction = (recordId: string, status: 'Approved' | 'Rejected') => {
-    updateAttendanceApproval(recordId, status, remarks[recordId])
-    setRemarks(prev => {
-      const next = { ...prev }
-      delete next[recordId]
-      return next
-    })
+  const handleAttendanceAction = async (recordId: string, status: 'Approved' | 'Rejected') => {
+    try {
+      await updateAttendanceApproval(recordId, status, remarks[recordId])
+      setRemarks(prev => {
+        const next = { ...prev }
+        delete next[recordId]
+        return next
+      })
+    } catch (err) {
+      console.error(err)
+    }
   }
 
   const handleRequestAction = (reqId: string, status: 'Approved' | 'Rejected') => {

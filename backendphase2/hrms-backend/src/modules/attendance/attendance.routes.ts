@@ -31,6 +31,7 @@ router.get('/muster-roll', AttendanceController.getMusterRoll);
 router.post('/closure/run', AttendanceController.runDailyClosure);
 router.get('/reminders/today', AttendanceController.getTodayReminders);
 router.post('/compoff/credit', AttendanceController.creditCompOff);
+router.patch('/:id/late-approval', AttendanceController.updateLateApproval);
 router.get('/', AttendanceController.getHistory);
 
 export default router;

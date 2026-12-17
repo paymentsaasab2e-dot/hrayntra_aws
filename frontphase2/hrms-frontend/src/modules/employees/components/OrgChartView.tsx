@@ -188,7 +188,7 @@ function OrgChartNodeCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
-                  router.push(withEmbedQuery(`/employees/${node.id}`))
+                  router.push(withEmbedQuery(`/employees/${node.employeeId || node.id}`))
                 }}
                 title="View full employee profile"
                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors"
