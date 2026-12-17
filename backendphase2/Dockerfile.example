@@ -27,16 +27,20 @@ RUN npm install --legacy-peer-deps
 RUN npx prisma generate
 
 # Vendored HRMS API (same image as Phase 2)
+# Install with devDependencies so `tsc` is available for the image build step.
 COPY hrms-backend/package*.json ./hrms-backend/
 COPY hrms-backend/prisma ./hrms-backend/prisma
+COPY hrms-backend/tsconfig.json ./hrms-backend/tsconfig.json
 RUN cd hrms-backend \
   && npm install --legacy-peer-deps \
   && npx prisma generate
 
 COPY . .
 
-# Compile HRMS so the Phase 2 child can `node dist/server.js` without ts-node-dev.
-RUN cd hrms-backend && npm run build \
+# Compile HRMS once at image build — runtime only runs `node dist/server.js`.
+# tsconfig sets ignoreDeprecations=6.0 for TypeScript 6 + moduleResolution=node (TS5107).
+RUN cd hrms-backend \
+  && npm run build \
   && test -f dist/server.js \
   && echo "HRMS dist ready"
 

@@ -1,6 +1,9 @@
 /**
- * Auto-starts Phase 3 HRMS backend as a child of Phase 2.
+ * Auto-starts vendored HRMS backend as a child of Phase 2 on HRMS_PORT (default 5002).
  * Env + database always come from Phase 2 `.env` (see resolveHrmsEnv.js).
+ *
+ * Production / Docker: image build installs deps and compiles `hrms-backend/dist`.
+ * Runtime only spawns `node dist/server.js` — no npm install / tsc on container start.
  */
 import { spawn, execSync } from 'child_process';
 import fs from 'fs';
@@ -14,7 +17,6 @@ const phase2Root = path.resolve(__dirname, '../..');
 const repoRoot = path.resolve(phase2Root, '..');
 
 function resolveHrmsRoot() {
-  // Prefer vendored copy inside backendphase2 (normal Phase 2 deploy / Docker COPY . .)
   const candidates = [
     process.env.HRMS_BACKEND_PATH,
     path.join(phase2Root, 'hrms-backend'),
@@ -30,7 +32,6 @@ function resolveHrmsRoot() {
 }
 
 const hrmsRoot = resolveHrmsRoot();
-
 const HRMS_PORT = Number(process.env.HRMS_PORT || 5002);
 
 /** @type {import('child_process').ChildProcess | null} */
@@ -42,6 +43,14 @@ let lastSuccessfulListenAt = 0;
 
 function getHrmsPort() {
   return Number(process.env.HRMS_PORT || HRMS_PORT || 5002);
+}
+
+function isProdLike() {
+  return (
+    process.env.NODE_ENV === 'production' ||
+    process.env.RUNNING_IN_DOCKER === '1' ||
+    process.env.HRMS_REUSE_PORT === '1'
+  );
 }
 
 export function checkHrmsPort(port = getHrmsPort()) {
@@ -58,7 +67,6 @@ export function checkHrmsPort(port = getHrmsPort()) {
   });
 }
 
-/** Stop whatever is bound to HRMS_PORT so Phase 2 env is applied fresh. */
 function freeHrmsPort(port) {
   if (process.platform !== 'win32') {
     try {
@@ -91,7 +99,6 @@ function freeHrmsPort(port) {
 }
 
 function syncHrmsDotEnv(childEnv) {
-  // Keep backendphase3/.env aligned with Phase 2 so standalone scripts also match.
   const envPath = path.join(hrmsRoot, '.env');
   const lines = [
     '# Auto-synced from backendphase2/.env — do not edit by hand for local merge',
@@ -107,7 +114,7 @@ function syncHrmsDotEnv(childEnv) {
   try {
     fs.writeFileSync(envPath, lines.join('\n'), 'utf8');
   } catch (err) {
-    console.warn('[hrms] Could not sync backendphase3/.env:', err?.message || err);
+    console.warn('[hrms] Could not sync hrms-backend/.env:', err?.message || err);
   }
 }
 
@@ -131,37 +138,13 @@ function patchDistPrismaImport() {
   }
 }
 
-async function ensurePrismaClient(childEnv) {
-  try {
-    const brokenLocal = path.join(hrmsRoot, 'node_modules', '.prisma');
-    if (fs.existsSync(brokenLocal)) {
-      fs.rmSync(brokenLocal, { recursive: true, force: true });
-      console.log('[hrms] Cleared hrms-backend/node_modules/.prisma (was shadowing CRM/runtime)');
-    }
-  } catch (err) {
-    console.warn('[hrms] could not clear local .prisma:', err?.message || err);
-  }
-
-  try {
-    const phase2PrismaCli = path.join(phase2Root, 'node_modules', 'prisma', 'build', 'index.js');
-    const schemaPath = path.join(hrmsRoot, 'prisma', 'schema.prisma');
-    if (fs.existsSync(phase2PrismaCli) && fs.existsSync(schemaPath)) {
-      console.log('[hrms] Generating isolated Prisma client (.prisma/hrms-client) …');
-      await new Promise((resolve, reject) => {
-        const gen = spawn(process.execPath, [phase2PrismaCli, 'generate', `--schema=${schemaPath}`], {
-          cwd: phase2Root,
-          stdio: 'inherit',
-          shell: false,
-          env: childEnv,
-        });
-        gen.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`prisma generate exited ${code}`))));
-      });
-    }
-  } catch (err) {
-    console.warn('[hrms] prisma generate failed:', err?.message || err);
-  }
-
-  patchDistPrismaImport();
+function assertDistReady() {
+  const distServer = path.join(hrmsRoot, 'dist', 'server.js');
+  if (fs.existsSync(distServer)) return distServer;
+  throw new Error(
+    `[hrms] Missing ${distServer}. Build HRMS during image/CI (cd hrms-backend && npm run build). ` +
+      'Runtime no longer runs npm install / tsc on container start.',
+  );
 }
 
 /**
@@ -191,13 +174,8 @@ async function spawnHrmsBackend() {
   })();
   console.log(`[hrms] Using Phase 2 env — DB host ${dbHost}, port ${port}`);
 
-  const isProd =
-    process.env.NODE_ENV === 'production' ||
-    process.env.RUNNING_IN_DOCKER === '1' ||
-    process.env.HRMS_REUSE_PORT === '1';
-
   if (await checkHrmsPort(port)) {
-    if (isProd) {
+    if (isProdLike()) {
       console.log(`[hrms] HRMS already listening on :${port} — reusing`);
       lastSuccessfulListenAt = Date.now();
       return null;
@@ -207,89 +185,53 @@ async function spawnHrmsBackend() {
     await new Promise((r) => setTimeout(r, 800));
   }
 
-  const isWin = process.platform === 'win32';
-  const npm = isWin ? 'npm.cmd' : 'npm';
-  const tsNodeDevBin = path.join(hrmsRoot, 'node_modules', 'ts-node-dev', 'lib', 'bin.js');
-  let hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
-
-  // Only require ts-node-dev when we must run TypeScript directly.
-  // Production Docker images often omit devDependencies — do NOT block start on that.
-  const needsInstall =
-    !fs.existsSync(path.join(hrmsRoot, 'node_modules')) ||
-    (!hasDist && !fs.existsSync(tsNodeDevBin));
-
-  if (needsInstall) {
-    console.log('[hrms] Installing HRMS backend dependencies …');
+  // Local/dev only: optional one-shot build when dist is missing.
+  // Never install deps or compile in Docker/production — that belongs in the image build.
+  let distServer;
+  try {
+    distServer = assertDistReady();
+  } catch (err) {
+    if (isProdLike() || process.env.HRMS_ALLOW_RUNTIME_BUILD !== '1') {
+      console.error(String(err?.message || err));
+      throw err;
+    }
+    const isWin = process.platform === 'win32';
+    const npm = isWin ? 'npm.cmd' : 'npm';
+    console.warn('[hrms] dist missing — HRMS_ALLOW_RUNTIME_BUILD=1, running local npm run build once…');
     await new Promise((resolve, reject) => {
-      const install = spawn(npm, ['install', '--include=dev', '--legacy-peer-deps'], {
+      const build = spawn(npm, ['run', 'build'], {
         cwd: hrmsRoot,
         stdio: 'inherit',
         shell: isWin,
+        env: childEnv,
       });
-      install.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`npm install exited ${code}`))));
+      build.on('exit', (code) =>
+        code === 0 ? resolve() : reject(new Error(`hrms be build exited ${code}`)),
+      );
     });
+    distServer = assertDistReady();
   }
 
-  await ensurePrismaClient(childEnv);
-
-  hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
-  if (!hasDist) {
-    console.log('[hrms] Building HRMS backend (dist missing) …');
-    try {
-      await new Promise((resolve, reject) => {
-        const build = spawn(npm, ['run', 'build'], {
-          cwd: hrmsRoot,
-          stdio: 'inherit',
-          shell: isWin,
-          env: childEnv,
-        });
-        build.on('exit', (code) =>
-          code === 0 ? resolve() : reject(new Error(`hrms be build exited ${code}`)),
-        );
-      });
-      hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
-      patchDistPrismaImport();
-    } catch (err) {
-      console.warn('[hrms] build failed, falling back to dev:server:', err?.message || err);
-    }
-  }
-
-  if (!hasDist && !fs.existsSync(tsNodeDevBin)) {
-    throw new Error(
-      '[hrms] No dist/server.js and ts-node-dev missing — cannot start HRMS. Rebuild the image or run npm run build in hrms-backend.',
-    );
-  }
+  patchDistPrismaImport();
 
   const spawnEnv = {
     ...childEnv,
     PORT: String(port),
-    // Prefer Phase 2 node_modules for `.prisma/hrms-client` resolution.
     NODE_PATH: [path.join(phase2Root, 'node_modules'), childEnv.NODE_PATH || '']
       .filter(Boolean)
       .join(path.delimiter),
   };
 
-  // Prefer direct node for production dist — avoids npm wrapper / missing npm in PATH edge cases.
   const spawnHrms = () => {
-    if (hasDist) {
-      console.log(`[hrms] Starting HRMS backend on :${port} (node dist/server.js) …`);
-      return spawn(process.execPath, ['dist/server.js'], {
-        cwd: hrmsRoot,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        shell: false,
-        env: spawnEnv,
-      });
-    }
-    console.log(`[hrms] Starting HRMS backend on :${port} (npm run dev:server) …`);
-    return spawn(npm, ['run', 'dev:server'], {
+    console.log(`[hrms] Starting HRMS backend on :${port} (node dist/server.js) …`);
+    console.log(`[hrms] HRMS root: ${hrmsRoot}`);
+    return spawn(process.execPath, [path.relative(hrmsRoot, distServer) || 'dist/server.js'], {
       cwd: hrmsRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: isWin,
+      shell: false,
       env: spawnEnv,
     });
   };
-
-  console.log(`[hrms] HRMS root: ${hrmsRoot}`);
 
   const prefix = (buf) =>
     String(buf)
@@ -305,7 +247,6 @@ async function spawnHrmsBackend() {
       if (managedChild === proc) managedChild = null;
       console.warn(`[hrms] HRMS backend exited with code ${code}${signal ? ` signal ${signal}` : ''}`);
 
-      // Refresh budget after a healthy stretch so transient crashes can recover.
       if (lastSuccessfulListenAt && Date.now() - lastSuccessfulListenAt > 60_000) {
         respawnBudget = 0;
       }
@@ -317,6 +258,12 @@ async function spawnHrmsBackend() {
       console.log(`[hrms] Restarting HRMS backend (attempt ${respawnBudget}/8) …`);
       setTimeout(() => {
         if (managedChild && !managedChild.killed) return;
+        try {
+          assertDistReady();
+        } catch (e) {
+          console.error('[hrms] cannot restart —', e?.message || e);
+          return;
+        }
         const next = spawnHrms();
         attach(next);
       }, 1500);
@@ -333,10 +280,19 @@ async function spawnHrmsBackend() {
       console.log(`[hrms] HRMS backend ready on :${port}`);
       return child;
     }
+    // Surface early crash instead of waiting the full timeout blindly.
+    if (!managedChild || managedChild.exitCode != null) {
+      console.error(
+        `[hrms] HRMS process exited before listen (code=${managedChild?.exitCode ?? 'n/a'}). Check [hrms-be] logs above.`,
+      );
+      break;
+    }
     await new Promise((r) => setTimeout(r, 500));
   }
 
-  console.error(`[hrms] HRMS did not become ready on :${port} within timeout`);
+  if (!(await checkHrmsPort(port))) {
+    console.error(`[hrms] HRMS did not become ready on :${port} within timeout`);
+  }
   return child;
 }
 
@@ -347,7 +303,7 @@ export async function startHrmsChild() {
   if (startInFlight) return startInFlight;
   startInFlight = spawnHrmsBackend()
     .catch((err) => {
-      console.warn('[hrms] failed to start API child:', err?.message || err);
+      console.error('[hrms] failed to start API child:', err?.message || err);
       return null;
     })
     .finally(() => {
@@ -372,7 +328,6 @@ export async function ensureHrmsRunning() {
     return false;
   }
 
-  // Allow recovery even after the respawn budget was exhausted.
   respawnBudget = 0;
   console.warn(`[hrms] ensureHrmsRunning: nothing on :${port} — starting child`);
   await startHrmsChild();
@@ -388,15 +343,12 @@ export async function ensureHrmsRunning() {
 }
 
 export function getHrmsProxyTarget() {
-  // Prefer explicit upstream (separate host/container). Otherwise same-host child.
   const configured = String(
     process.env.HRMS_INTERNAL_URL || process.env.HRMS_PROXY_TARGET || '',
   )
     .trim()
     .replace(/\/$/, '');
   if (configured) return configured;
-  // Re-read port at call time so runtime env / .env overrides apply.
   const port = getHrmsPort();
-  // Same Node process tree / Docker container as Phase 2 — loopback is correct.
   return `http://127.0.0.1:${port}`;
 }

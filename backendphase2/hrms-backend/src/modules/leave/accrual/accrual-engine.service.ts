@@ -753,7 +753,6 @@ export class AccrualEngineService {
           update: planData,
           create: {
             tenantId,
-            code,
             ...planData,
           },
         });
@@ -764,7 +763,6 @@ export class AccrualEngineService {
         update: planData,
         create: {
           tenantId,
-          code,
           ...planData,
         },
       });

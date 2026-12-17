@@ -22,7 +22,8 @@ export class AccrualController {
 
   static async deletePlan(req: Request, res: Response) {
     try {
-      const result = await AccrualEngineService.deletePlan(req.orgScope!, req.params.id);
+      const planId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const result = await AccrualEngineService.deletePlan(req.orgScope!, String(planId));
       res.json(result);
     } catch (error: any) {
       res.status(400).json({ success: false, message: error.message });
