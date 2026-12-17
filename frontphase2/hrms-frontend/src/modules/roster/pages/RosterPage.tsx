@@ -1,11 +1,9 @@
 "use client"
 
 import * as React from 'react'
-import { PageHeroBanner } from '@hryantra/ui'
 import { RosterGridPlanner } from '@/modules/leave/components/RosterGridPlanner'
 import { WorkWeekRosterPanel } from '@/modules/leave/components/WorkWeekRosterPanel'
 import { ShiftManagementPanel } from '../components/ShiftManagementPanel'
-import { useStore } from '@/store/StoreProvider'
 import {
   Grid,
   Clock,
@@ -13,21 +11,7 @@ import {
 } from 'lucide-react'
 
 export function RosterPage() {
-  const { employees, activeEmployeeId } = useStore()
   const [activeTab, setActiveTab] = React.useState<'grid' | 'shifts' | 'policy'>('grid')
-
-  const currentUser = employees.find((e) => e.id === activeEmployeeId)
-  const firstName = currentUser?.name?.split(' ')[0] || 'Team'
-
-  const dateEyebrow = React.useMemo(
-    () =>
-      new Date().toLocaleDateString('en-US', {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-      }).toUpperCase(),
-    []
-  )
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-6 py-6">

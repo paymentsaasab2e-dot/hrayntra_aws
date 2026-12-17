@@ -547,7 +547,7 @@ export function TemplatesHub() {
 
       {/* Inspect / Payload Preview Modal */}
       {inspectedTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
           <div className="flex flex-col w-full max-w-2xl max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
               <div>
@@ -605,7 +605,7 @@ export function TemplatesHub() {
 
       {/* Duplicate Modal */}
       {duplicatingTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl p-6">
             <h3 className="text-base font-bold text-ds-brand-navy mb-1">
               Duplicate Blueprint
@@ -664,7 +664,7 @@ export function TemplatesHub() {
 
       {/* Apply to Employees Modal */}
       {applyingTemplate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
           <div className="flex flex-col w-full max-w-lg max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
               <div className="flex items-center gap-2.5">
@@ -790,7 +790,7 @@ export function TemplatesHub() {
 
       {/* Create Blueprint Modal */}
       {isCreateOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
           <div className="flex flex-col w-full max-w-xl max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
             <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
               <div className="flex items-center gap-2.5">

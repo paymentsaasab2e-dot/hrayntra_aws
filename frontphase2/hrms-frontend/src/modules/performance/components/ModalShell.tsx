@@ -17,7 +17,7 @@ export function ModalShell({
 }) {
   return (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm"
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm"
       onClick={onClose}
     >
       <div

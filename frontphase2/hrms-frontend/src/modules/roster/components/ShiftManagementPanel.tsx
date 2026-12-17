@@ -378,7 +378,7 @@ export function ShiftManagementPanel() {
 
       {/* ── Create / Edit Shift Modal ── */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="relative flex flex-col w-full max-w-md max-h-[90vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
             <div className="flex shrink-0 items-center justify-between border-b border-ds-neutral-100 px-5 py-4 bg-white">
               <div>

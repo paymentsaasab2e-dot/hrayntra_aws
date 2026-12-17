@@ -100,7 +100,19 @@ export default function HrmsEmbedPage() {
   const embedRef = useRef(resolveHrmsEmbed());
 
   const pathOnly = useMemo(() => {
-    return slug.length ? `/${slug.map(encodeURIComponent).join('/')}` : '/';
+    const raw = slug.length ? `/${slug.map(encodeURIComponent).join('/')}` : '/';
+    const aliases: Record<string, string> = {
+      '/holidays': '/time-off',
+      '/holiday': '/time-off',
+      '/shifts': '/roster',
+      '/shift': '/roster',
+      '/employee': '/employees',
+      '/org': '/org-structure',
+      '/orgchart': '/org-chart',
+      '/exit': '/my-exit',
+      '/separation': '/separations',
+    };
+    return aliases[raw] || raw;
   }, [slug]);
 
   // Build iframe URL once after bridge is ready (first path becomes the boot route).
@@ -208,6 +220,25 @@ export default function HrmsEmbedPage() {
         postSession();
         // Re-sync route after iframe boots / hot reloads.
         if (pathOnly) postNavigate(pathOnly);
+        return;
+      }
+      // Iframe internal navigation (e.g. /employees/xyz) → keep employer URL on /hrms/...
+      if (event.data?.type === 'hrms:path-changed' && typeof event.data.path === 'string') {
+        let nextPath = event.data.path.startsWith('/') ? event.data.path : `/${event.data.path}`;
+        // Alias map (must match HRMS AppShell)
+        const aliases: Record<string, string> = {
+          '/holidays': '/time-off',
+          '/holiday': '/time-off',
+          '/shifts': '/roster',
+          '/shift': '/roster',
+          '/employee': '/employees',
+        };
+        if (aliases[nextPath]) nextPath = aliases[nextPath];
+        const nextUrl = nextPath === '/' ? '/hrms' : `/hrms${nextPath}`;
+        lastNavPathRef.current = nextPath;
+        if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
+          window.history.replaceState(null, '', nextUrl);
+        }
       }
     }
     window.addEventListener('message', onMessage);
@@ -232,12 +263,14 @@ export default function HrmsEmbedPage() {
   }
 
   return (
-    <div className="relative flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] min-h-0 w-full flex-col overflow-hidden bg-white">
+    // overflow-auto (not hidden) so HRMS modals/drawers with position:fixed are not clipped
+    // if the iframe document paints outside its box during transitions.
+    <div className="relative flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] min-h-0 w-full flex-col overflow-auto bg-white">
       <iframe
         ref={iframeRef}
         title="HRMS"
         src={stableSrc}
-        className="h-full w-full flex-1 border-0 bg-white"
+        className="h-full min-h-0 w-full flex-1 border-0 bg-white"
         allow="geolocation; clipboard-read; clipboard-write"
         onLoad={() => {
           setIframeReady(true);

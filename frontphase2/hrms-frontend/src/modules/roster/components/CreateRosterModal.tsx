@@ -261,6 +261,120 @@ export function CreateRosterModal({
     }
   }, [open, employeeList, initialSelectedEmployeeIds])
 
+  // Hooks must run every render — never after `if (!open) return null`
+  const activePresetId = React.useMemo(() => {
+    const isMonFri = [1, 2, 3, 4, 5].every((d) => workingDays.includes(d)) && !workingDays.includes(0)
+    const hasSat = workingDays.includes(6)
+
+    if (isMonFri && hasSat && workingDays.length === 6) {
+      if (saturdayRule === 'ALL_WORKING') return '6_DAY'
+      if (saturdayRule === '2ND_4TH_OFF') return 'ALT_2ND_4TH'
+      if (saturdayRule === '1ST_3RD_OFF') return 'ALT_1ST_3RD'
+    }
+    if (isMonFri && !hasSat && workingDays.length === 5 && saturdayRule === 'ALL_OFF') {
+      return '5_DAY'
+    }
+    return 'CUSTOM'
+  }, [workingDays, saturdayRule])
+
+  const dynamicPolicy = React.useMemo(() => {
+    const shiftCode = selectedShiftCode || 'GS'
+    if (activePresetId === '6_DAY') {
+      return {
+        badge: '6-Day Work Week Active',
+        badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+        title: '6-Day Work Week (Mon–Sat Active Working)',
+        description: `Monday to Saturday are active working days (assigned shift ${shiftCode}). All Saturdays are working days. Only Sundays are scheduled Weekly Offs (WO).`,
+      }
+    }
+    if (activePresetId === '5_DAY') {
+      return {
+        badge: '5-Day Work Week Active',
+        badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
+        title: '5-Day Work Week (Mon–Fri Active Working)',
+        description: `Monday to Friday are active working days (assigned shift ${shiftCode}). Both Saturdays and Sundays are complete Weekly Offs (WO).`,
+      }
+    }
+    if (activePresetId === 'ALT_2ND_4TH') {
+      return {
+        badge: 'Alternate 2nd & 4th Sat Off Active',
+        badgeClass: 'bg-purple-100 text-purple-800 border-purple-300',
+        title: 'Alternate Saturdays: 2nd & 4th Saturday Off',
+        description: `Monday to Friday and 1st, 3rd & 5th Saturdays are active working shifts (${shiftCode}). 2nd & 4th Saturdays and all Sundays are scheduled Weekly Offs (WO).`,
+      }
+    }
+    if (activePresetId === 'ALT_1ST_3RD') {
+      return {
+        badge: 'Alternate 1st & 3rd Sat Off Active',
+        badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-300',
+        title: 'Alternate Saturdays: 1st & 3rd Saturday Off',
+        description: `Monday to Friday and 2nd, 4th & 5th Saturdays are active working shifts (${shiftCode}). 1st & 3rd Saturdays and all Sundays are scheduled Weekly Offs (WO).`,
+      }
+    }
+    return {
+      badge: `${workingDays.length}-Day Custom Schedule`,
+      badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
+      title: `${workingDays.length}-Day Custom Active Schedule`,
+      description: `Active days: ${workingDays.map((d) => DAYS_OF_WEEK.find((w) => w.day === d)?.label).join(', ')}. Saturday rule: ${SATURDAY_RULES.find((r) => r.key === saturdayRule)?.label}. All other unselected days will be assigned Weekly Off (WO).`,
+    }
+  }, [activePresetId, workingDays, saturdayRule, selectedShiftCode])
+
+  const dateBreakdown = React.useMemo(() => {
+    if (!startDate || !endDate) return null
+    const [sY, sM, sD] = startDate.split('-').map(Number)
+    const [eY, eM, eD] = endDate.split('-').map(Number)
+    const cur = new Date(Date.UTC(sY, sM - 1, sD))
+    const end = new Date(Date.UTC(eY, eM - 1, eD))
+    if (cur > end) return null
+
+    let totalCalendarDays = 0
+    let workingShifts = 0
+    let weeklyOffs = 0
+    let saturdaysWorking = 0
+    let saturdaysOff = 0
+
+    while (cur <= end) {
+      totalCalendarDays++
+      const dayOfWeek = cur.getUTCDay()
+      const dayOfMonth = cur.getUTCDate()
+
+      let isWork = false
+      if (dayOfWeek === 0) {
+        isWork = workingDays.includes(0)
+      } else if (dayOfWeek === 6) {
+        const satWorking = workingDays.includes(6)
+        if (!satWorking || saturdayRule === 'ALL_OFF') {
+          isWork = false
+          saturdaysOff++
+        } else if (saturdayRule === 'ALL_WORKING') {
+          isWork = true
+          saturdaysWorking++
+        } else if (saturdayRule === '2ND_4TH_OFF') {
+          const occ = Math.ceil(dayOfMonth / 7)
+          const isOff = occ === 2 || occ === 4
+          isWork = !isOff
+          if (isWork) saturdaysWorking++
+          else saturdaysOff++
+        } else if (saturdayRule === '1ST_3RD_OFF') {
+          const occ = Math.ceil(dayOfMonth / 7)
+          const isOff = occ === 1 || occ === 3
+          isWork = !isOff
+          if (isWork) saturdaysWorking++
+          else saturdaysOff++
+        }
+      } else {
+        isWork = workingDays.includes(dayOfWeek)
+      }
+
+      if (isWork) workingShifts++
+      else weeklyOffs++
+
+      cur.setUTCDate(cur.getUTCDate() + 1)
+    }
+
+    return { totalCalendarDays, workingShifts, weeklyOffs, saturdaysWorking, saturdaysOff }
+  }, [startDate, endDate, workingDays, saturdayRule])
+
   if (!open) return null
 
   // Filtered employees for checklist
@@ -496,121 +610,9 @@ export function CreateRosterModal({
       : scope === 'DEPARTMENT'
       ? employeeList.filter((e) => selectedDept === 'ALL' || e.department === selectedDept).length
       : selectedEmployeeIds.length
-  const activePresetId = React.useMemo(() => {
-    const isMonFri = [1, 2, 3, 4, 5].every((d) => workingDays.includes(d)) && !workingDays.includes(0)
-    const hasSat = workingDays.includes(6)
-
-    if (isMonFri && hasSat && workingDays.length === 6) {
-      if (saturdayRule === 'ALL_WORKING') return '6_DAY'
-      if (saturdayRule === '2ND_4TH_OFF') return 'ALT_2ND_4TH'
-      if (saturdayRule === '1ST_3RD_OFF') return 'ALT_1ST_3RD'
-    }
-    if (isMonFri && !hasSat && workingDays.length === 5 && saturdayRule === 'ALL_OFF') {
-      return '5_DAY'
-    }
-    return 'CUSTOM'
-  }, [workingDays, saturdayRule])
-
-  const dynamicPolicy = React.useMemo(() => {
-    const shiftCode = selectedShiftCode || 'GS'
-    if (activePresetId === '6_DAY') {
-      return {
-        badge: '6-Day Work Week Active',
-        badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-        title: '6-Day Work Week (Mon–Sat Active Working)',
-        description: `Monday to Saturday are active working days (assigned shift ${shiftCode}). All Saturdays are working days. Only Sundays are scheduled Weekly Offs (WO).`,
-      }
-    }
-    if (activePresetId === '5_DAY') {
-      return {
-        badge: '5-Day Work Week Active',
-        badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
-        title: '5-Day Work Week (Mon–Fri Active Working)',
-        description: `Monday to Friday are active working days (assigned shift ${shiftCode}). Both Saturdays and Sundays are complete Weekly Offs (WO).`,
-      }
-    }
-    if (activePresetId === 'ALT_2ND_4TH') {
-      return {
-        badge: 'Alternate 2nd & 4th Sat Off Active',
-        badgeClass: 'bg-purple-100 text-purple-800 border-purple-300',
-        title: 'Alternate Saturdays: 2nd & 4th Saturday Off',
-        description: `Monday to Friday and 1st, 3rd & 5th Saturdays are active working shifts (${shiftCode}). 2nd & 4th Saturdays and all Sundays are scheduled Weekly Offs (WO).`,
-      }
-    }
-    if (activePresetId === 'ALT_1ST_3RD') {
-      return {
-        badge: 'Alternate 1st & 3rd Sat Off Active',
-        badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-300',
-        title: 'Alternate Saturdays: 1st & 3rd Saturday Off',
-        description: `Monday to Friday and 2nd, 4th & 5th Saturdays are active working shifts (${shiftCode}). 1st & 3rd Saturdays and all Sundays are scheduled Weekly Offs (WO).`,
-      }
-    }
-    return {
-      badge: `${workingDays.length}-Day Custom Schedule`,
-      badgeClass: 'bg-amber-100 text-amber-800 border-amber-300',
-      title: `${workingDays.length}-Day Custom Active Schedule`,
-      description: `Active days: ${workingDays.map((d) => DAYS_OF_WEEK.find((w) => w.day === d)?.label).join(', ')}. Saturday rule: ${SATURDAY_RULES.find((r) => r.key === saturdayRule)?.label}. All other unselected days will be assigned Weekly Off (WO).`,
-    }
-  }, [activePresetId, workingDays, saturdayRule, selectedShiftCode])
-
-  const dateBreakdown = React.useMemo(() => {
-    if (!startDate || !endDate) return null
-    const [sY, sM, sD] = startDate.split('-').map(Number)
-    const [eY, eM, eD] = endDate.split('-').map(Number)
-    const cur = new Date(Date.UTC(sY, sM - 1, sD))
-    const end = new Date(Date.UTC(eY, eM - 1, eD))
-    if (cur > end) return null
-
-    let totalCalendarDays = 0
-    let workingShifts = 0
-    let weeklyOffs = 0
-    let saturdaysWorking = 0
-    let saturdaysOff = 0
-
-    while (cur <= end) {
-      totalCalendarDays++
-      const dayOfWeek = cur.getUTCDay()
-      const dayOfMonth = cur.getUTCDate()
-
-      let isWork = false
-      if (dayOfWeek === 0) {
-        isWork = workingDays.includes(0)
-      } else if (dayOfWeek === 6) {
-        const satWorking = workingDays.includes(6)
-        if (!satWorking || saturdayRule === 'ALL_OFF') {
-          isWork = false
-          saturdaysOff++
-        } else if (saturdayRule === 'ALL_WORKING') {
-          isWork = true
-          saturdaysWorking++
-        } else if (saturdayRule === '2ND_4TH_OFF') {
-          const occ = Math.ceil(dayOfMonth / 7)
-          const isOff = occ === 2 || occ === 4
-          isWork = !isOff
-          if (isWork) saturdaysWorking++
-          else saturdaysOff++
-        } else if (saturdayRule === '1ST_3RD_OFF') {
-          const occ = Math.ceil(dayOfMonth / 7)
-          const isOff = occ === 1 || occ === 3
-          isWork = !isOff
-          if (isWork) saturdaysWorking++
-          else saturdaysOff++
-        }
-      } else {
-        isWork = workingDays.includes(dayOfWeek)
-      }
-
-      if (isWork) workingShifts++
-      else weeklyOffs++
-
-      cur.setUTCDate(cur.getUTCDate() + 1)
-    }
-
-    return { totalCalendarDays, workingShifts, weeklyOffs, saturdaysWorking, saturdaysOff }
-  }, [startDate, endDate, workingDays, saturdayRule])
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5 animate-in fade-in">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-5 animate-in fade-in">
       {/* ── Fixed Max-Height Modal Box (Header + Scrollable Body + Footer) ── */}
       <div className="relative flex flex-col w-full max-w-3xl max-h-[92vh] rounded-2xl sm:rounded-3xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
         

@@ -108,6 +108,19 @@ const nextConfig = {
   // HRMS UI is served by src/app/hrms-app/[[...path]]/route.ts → API /hrms-ui
   // (avoids Next external rewrite to dead 127.0.0.1:3002 → blank "Internal Server Error").
   // Local optional: set HRMS_FE_ORIGIN=http://127.0.0.1:3002 to proxy straight to the FE.
+  async redirects() {
+    return [
+      { source: '/hrms/holidays', destination: '/hrms/time-off', permanent: false },
+      { source: '/hrms/holiday', destination: '/hrms/time-off', permanent: false },
+      { source: '/hrms/shifts', destination: '/hrms/roster', permanent: false },
+      { source: '/hrms/shift', destination: '/hrms/roster', permanent: false },
+      { source: '/hrms/employee', destination: '/hrms/employees', permanent: false },
+      { source: '/hrms/org', destination: '/hrms/org-structure', permanent: false },
+      { source: '/hrms/orgchart', destination: '/hrms/org-chart', permanent: false },
+      { source: '/hrms/exit', destination: '/hrms/my-exit', permanent: false },
+      { source: '/hrms/separation', destination: '/hrms/separations', permanent: false },
+    ];
+  },
   async rewrites() {
     const backendRoot = (
       process.env.BACKEND_INTERNAL_URL ||

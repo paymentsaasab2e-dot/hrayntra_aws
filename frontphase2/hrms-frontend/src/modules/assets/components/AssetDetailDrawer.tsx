@@ -66,7 +66,7 @@ export function AssetDetailDrawer({ asset, allocations, onClose, onAssign }: Pro
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-ds-brand-navy/30 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-[200] flex justify-end bg-ds-brand-navy/30 backdrop-blur-sm" onClick={onClose}>
       <div
         className="w-full max-w-xl bg-white h-full shadow-2xl flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}

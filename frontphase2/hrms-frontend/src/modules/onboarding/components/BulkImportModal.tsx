@@ -68,7 +68,7 @@ John Smith,john@example.com,Accountant,Finance,USA,New York,2026-07-15`
 
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200" onClick={onClose} />
+      <div className="fixed inset-0 z-[200] bg-slate-950/40 backdrop-blur-xs transition-opacity animate-in fade-in duration-200" onClick={onClose} />
       <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border border-slate-200/90 p-6 animate-in fade-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2.5">

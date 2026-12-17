@@ -170,7 +170,7 @@ export function CopyHolidayCalendarModal({
   const existingCount = previewList.filter((i) => i.alreadyExistsInTarget).length
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
       <div className="flex flex-col w-full max-w-4xl max-h-[90vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">

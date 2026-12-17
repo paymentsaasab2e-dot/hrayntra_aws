@@ -942,7 +942,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 1. Emergency Contact Modal ── */}
       {isEmergencyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl overflow-hidden flex flex-col">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1066,7 +1066,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 2. Dependent Modal ── */}
       {isDependentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
           <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl overflow-hidden flex flex-col">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1212,7 +1212,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 3. Statutory Nominee Modal ── */}
       {isNomineeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
           <div className="w-full max-w-xl rounded-2xl bg-white shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
               <div>
@@ -1460,7 +1460,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 4. Printable Statutory Compliance Summary Sheet Modal ── */}
       {isAuditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4 animate-in fade-in">
           <div className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50">
               <div>

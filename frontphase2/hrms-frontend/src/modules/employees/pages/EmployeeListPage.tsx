@@ -555,7 +555,7 @@ export function EmployeeListPage() {
       )}
 
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/85 backdrop-blur-sm transition-all duration-200">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-background/85 backdrop-blur-sm transition-all duration-200">
           <div className="w-full max-w-lg bg-card border border-border rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-border flex justify-between items-center bg-muted/40">
               <h2 className="text-ds-title-sm font-semibold text-foreground">Add Employee</h2>

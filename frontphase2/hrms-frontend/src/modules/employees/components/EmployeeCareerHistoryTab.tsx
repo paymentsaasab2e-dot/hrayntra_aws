@@ -459,7 +459,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
 
       {/* Manual Milestone Creation Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
             <div className="flex items-center justify-between p-5 border-b border-slate-200 bg-slate-50/50">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">

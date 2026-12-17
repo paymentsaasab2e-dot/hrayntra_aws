@@ -727,7 +727,7 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
 
       {/* ── Quick Cell Shift Override Modal / Popover ── */}
       {activeCellEdit && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="w-full max-w-sm max-h-[90vh] flex flex-col rounded-2xl border border-ds-neutral-200 bg-white p-5 shadow-2xl overflow-hidden space-y-4">
             <div className="flex shrink-0 items-center justify-between border-b border-ds-neutral-100 pb-2.5">
               <div>

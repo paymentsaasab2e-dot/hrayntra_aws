@@ -165,7 +165,7 @@ export function EmployeeChangeRequestDrawer({
   const currentCustoms = (employee.customFields as Record<string, any>) || {}
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
         {/* Drawer Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-200 bg-slate-50/50">

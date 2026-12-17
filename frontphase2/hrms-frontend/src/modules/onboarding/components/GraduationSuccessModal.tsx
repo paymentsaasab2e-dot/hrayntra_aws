@@ -66,7 +66,7 @@ export function GraduationSuccessModal({ open, data, onClose, onViewEmployee, on
 
   return (
     <>
-      <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs transition-opacity" onClick={onClose} />
+      <div className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-xs transition-opacity" onClick={onClose} />
       <div className="fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl p-6 md:p-8 animate-in fade-in zoom-in-95 duration-150">
         <button
           onClick={onClose}

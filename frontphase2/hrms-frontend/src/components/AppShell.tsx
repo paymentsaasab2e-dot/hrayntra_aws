@@ -229,6 +229,45 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     }
   }, [pathname])
 
+  /** Normalize paths for basePath `/hrms-app` (window.pathname includes it; usePathname does not). */
+  const normalizeAppPath = React.useCallback((raw: string) => {
+    let path = (raw || '/').trim() || '/'
+    if (!path.startsWith('/')) path = `/${path}`
+    if (path === '/hrms-app' || path.startsWith('/hrms-app/')) {
+      path = path.slice('/hrms-app'.length) || '/'
+    }
+    // Common aliases → real App Router pages
+    const aliases: Record<string, string> = {
+      '/holidays': '/time-off',
+      '/holiday': '/time-off',
+      '/shifts': '/roster',
+      '/shift': '/roster',
+      '/employee': '/employees',
+      '/org': '/org-structure',
+      '/orgchart': '/org-chart',
+      '/exit': '/my-exit',
+      '/separation': '/separations',
+    }
+    if (aliases[path]) return aliases[path]
+    for (const [from, to] of Object.entries(aliases)) {
+      if (path.startsWith(`${from}/`)) return `${to}${path.slice(from.length)}`
+    }
+    return path
+  }, [])
+
+  // Keep Phase 2 URL in sync when user navigates inside the iframe (employee profile, etc.).
+  React.useEffect(() => {
+    if (!embedded) return
+    try {
+      window.parent.postMessage(
+        { type: 'hrms:path-changed', path: normalizeAppPath(pathname || '/') },
+        '*',
+      )
+    } catch {
+      /* ignore */
+    }
+  }, [pathname, embedded, normalizeAppPath])
+
   // Phase 2 keeps one iframe alive and posts route changes — client navigate here.
   React.useEffect(() => {
     function onParentNav(event: MessageEvent) {
@@ -237,11 +276,15 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         typeof event.origin === 'string' &&
         (event.origin.includes('localhost:3001') ||
           event.origin.includes('127.0.0.1:3001') ||
-          event.origin.includes('hryantra.com'))
+          event.origin.includes('hryantra.com') ||
+          event.origin.includes('poyeso.com'))
       if (!okOrigin) return
-      const rawPath = typeof event.data.path === 'string' ? event.data.path : '/'
-      const path = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
-      if (window.location.pathname === path) return
+      const path = normalizeAppPath(
+        typeof event.data.path === 'string' ? event.data.path : '/',
+      )
+      // usePathname() is basePath-stripped; window.location.pathname is not — never compare raw.
+      const current = normalizeAppPath(pathname || '/')
+      if (current === path) return
       const params = new URLSearchParams(window.location.search)
       params.set('embed', '1')
       params.set('sso', '1')
@@ -249,7 +292,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener('message', onParentNav)
     return () => window.removeEventListener('message', onParentNav)
-  }, [router])
+  }, [router, pathname, normalizeAppPath])
 
   const [now, setNow] = React.useState(() => new Date())
 
