@@ -144,10 +144,14 @@ export async function startHrmsChild() {
   const isWin = process.platform === 'win32';
   const npm = isWin ? 'npm.cmd' : 'npm';
 
-  if (!fs.existsSync(path.join(hrmsRoot, 'node_modules'))) {
-    console.log('[hrms] Installing HRMS backend dependencies (first run) …');
+  const tsNodeDevBin = path.join(hrmsRoot, 'node_modules', 'ts-node-dev', 'lib', 'bin.js');
+  const needsInstall =
+    !fs.existsSync(path.join(hrmsRoot, 'node_modules')) ||
+    !fs.existsSync(tsNodeDevBin);
+  if (needsInstall) {
+    console.log('[hrms] Installing HRMS backend dependencies (incl. ts-node-dev) …');
     await new Promise((resolve, reject) => {
-      const install = spawn(npm, ['install'], {
+      const install = spawn(npm, ['install', '--include=dev'], {
         cwd: hrmsRoot,
         stdio: 'inherit',
         shell: isWin,
@@ -157,7 +161,8 @@ export async function startHrmsChild() {
   }
 
   let hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
-  if (isProd && !hasDist) {
+  // Prefer compiled server when available (avoids Windows PATH issues with ts-node-dev).
+  if (!hasDist) {
     console.log('[hrms] Building HRMS backend (dist missing) …');
     try {
       await new Promise((resolve, reject) => {
@@ -177,10 +182,7 @@ export async function startHrmsChild() {
     }
   }
 
-  const startArgs =
-    isProd && hasDist
-      ? ['run', 'start']
-      : ['run', 'dev:server'];
+  const startArgs = hasDist ? ['run', 'start'] : ['run', 'dev:server'];
 
   console.log(
     `[hrms] Starting HRMS backend on :${HRMS_PORT} (child of Phase 2, ${startArgs.join(' ')}) …`,

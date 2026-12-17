@@ -276,9 +276,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
     async function restoreSession() {
       const rawSession = localStorage.getItem(AUTH_STORAGE_KEY)
+      // Always unblock the shell — never leave "Loading workspace session..." forever
+      // when HRMS API is down or Strict Mode remounts mid-await.
       const failSafe = window.setTimeout(() => {
         if (!cancelled) setSessionReady(true)
-      }, 4_000)
+      }, 2_500)
 
       try {
         // SSO from Phase 2 parent: token in URL hash (preferred) or postMessage
@@ -300,7 +302,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const params = new URLSearchParams(window.location.search)
         const waitForSso = params.get('sso') === '1' || params.get('embed') === '1'
         if (waitForSso && !localStorage.getItem(HRMS_TOKEN_KEY)) {
-          // Event-driven wait for Phase 2 postMessage (was a fixed 1.5s stall).
+          // Parent posts session on iframe load; allow enough time after compile/reload.
           await new Promise<void>((resolve) => {
             const started = Date.now()
             const tick = () => {
@@ -308,7 +310,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 resolve()
                 return
               }
-              if (Date.now() - started >= 600) {
+              if (Date.now() - started >= 2_500) {
                 resolve()
                 return
               }
@@ -320,6 +322,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
 
         const latestToken = localStorage.getItem(HRMS_TOKEN_KEY)
+        // Unblock UI before profile fetch — HRMS API may be down (ECONNREFUSED :5002).
+        if (!cancelled) setSessionReady(true)
+
         if (latestToken) {
           try {
             const profile = await api.auth.me()
@@ -342,8 +347,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 // fall through
               }
             }
-            localStorage.removeItem(HRMS_TOKEN_KEY)
-            localStorage.removeItem(AUTH_STORAGE_KEY)
+            // Keep bridged token when API is briefly unavailable; only clear on hard 401 via apiFetch.
           }
         }
 
@@ -359,7 +363,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
       } finally {
         window.clearTimeout(failSafe)
-        if (!cancelled && !bridgeHandled) setSessionReady(true)
+        if (!cancelled) setSessionReady(true)
       }
     }
 

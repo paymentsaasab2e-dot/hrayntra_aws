@@ -4,7 +4,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "node scripts/dev-with-db.mjs",
-    "dev:server": "ts-node-dev --respawn --transpile-only src/server.ts",
+    "dev:server": "node ./node_modules/ts-node-dev/lib/bin.js --respawn --transpile-only src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "setup": "prisma generate && prisma db push && node prisma/seed.js",
