@@ -18,8 +18,15 @@ export class EmployeeService {
 
   static async getById(id: string, scope?: OrgScopeContext) {
     if (!scope?.tenantId) return null;
+    const scopeWhere = employeeWhereFromScope(scope);
+    // UI routes use human employeeId (e.g. P2-…) while some callers pass Mongo _id.
     const employee = await prisma.employee.findFirst({
-      where: { id, ...employeeWhereFromScope(scope) },
+      where: {
+        AND: [
+          scopeWhere,
+          { OR: [{ id }, { employeeId: id }] },
+        ],
+      },
       include: {
         user: { select: { email: true, role: true } },
         location: true,

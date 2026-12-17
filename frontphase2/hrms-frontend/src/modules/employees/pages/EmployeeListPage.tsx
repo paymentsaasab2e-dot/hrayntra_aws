@@ -22,6 +22,7 @@ import { useRouter } from 'next/navigation'
 
 import { useStore } from '@/store/StoreProvider'
 import { api } from '@/shared/api'
+import { withEmbedQuery } from '@/shared/embedNav'
 
 export function EmployeeListPage() {
   const router = useRouter()
@@ -316,7 +317,7 @@ export function EmployeeListPage() {
           <Button
             variant="ghost"
             size="xs"
-            onClick={() => router.push(`/employees/${row.id}`)}
+            onClick={() => router.push(withEmbedQuery(`/employees/${row.id}`))}
             className="h-7 px-2 text-[11px] font-semibold text-[#3867ff] hover:bg-[#eef2ff] hover:text-[#7864ff]"
           >
             View <ChevronRight className="ml-0.5 size-3" />
@@ -541,7 +542,7 @@ export function EmployeeListPage() {
             sortColumn={sortColumn}
             sortDirection={sortDirection}
             onSort={handleSort}
-            onRowClick={(row) => router.push(`/employees/${row.id}`)}
+            onRowClick={(row) => router.push(withEmbedQuery(`/employees/${row.id}`))}
             pagination={{
               page,
               perPage,

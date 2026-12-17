@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { Button, Avatar, StatusBadge } from '@hryantra/ui'
 import { api } from '@/shared/api'
+import { withEmbedQuery } from '@/shared/embedNav'
 import { OrgChartNode, OrgChartResponse } from '../types'
 
 // Color map for departments to make cards visually distinguishable
@@ -187,7 +188,7 @@ function OrgChartNodeCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
-                  router.push(`/employees/${node.id}`)
+                  router.push(withEmbedQuery(`/employees/${node.id}`))
                 }}
                 title="View full employee profile"
                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors"

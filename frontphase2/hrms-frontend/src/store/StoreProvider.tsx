@@ -489,32 +489,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let mounted = true
 
     async function loadData() {
-      // Fetch domain lists in parallel — sequential awaits were stacking ~11 round-trips.
-      const [
-        empResult,
-        leaveResult,
-        holidayResult,
-        projectResult,
-        taskResult,
-        remoteReqResult,
-        attResult,
-        assetResult,
-        allocationResult,
-        docResult,
-        perfResult,
-      ] = await Promise.allSettled([
-        api.employees.getAll(),
-        api.leaves.getAll(),
-        api.holidays.getAll(),
-        api.projects.getAll(),
-        api.tasks.getAll(),
-        api.attendance.getRequests(),
-        api.attendance.getHistory(),
-        api.assets.getAll(),
-        api.assets.getAllocations(),
-        api.documents.getAll(),
-        api.performance.getAll(),
-      ])
+      // Wave 1 — shell-critical only so pages paint fast (employees/leave/holidays/attendance).
+      // Wave 2 — heavier modules load after first paint (projects/tasks/assets/docs/performance).
+      const [empResult, leaveResult, holidayResult, remoteReqResult, attResult] =
+        await Promise.allSettled([
+          api.employees.getAll(),
+          api.leaves.getAll(),
+          api.holidays.getAll(),
+          api.attendance.getRequests(),
+          api.attendance.getHistory(),
+        ])
 
       if (!mounted) return
 
@@ -555,26 +539,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setHolidays(Array.isArray(holidayData?.data) ? holidayData.data : [])
       } else {
         logLoadError('holidays', holidayResult.reason)
-      }
-
-      if (projectResult.status === 'fulfilled') {
-        const projectData = projectResult.value
-        setProjects(
-          Array.isArray(projectData)
-            ? projectData.map((p: any) => mapProjectFromApi(p, mappedEmployees))
-            : [],
-        )
-      } else {
-        logLoadError('projects', projectResult.reason)
-      }
-
-      if (taskResult.status === 'fulfilled') {
-        const taskData = taskResult.value
-        setTasks(
-          Array.isArray(taskData) ? taskData.map((t: any) => mapTaskFromApi(t, mappedEmployees)) : [],
-        )
-      } else {
-        logLoadError('tasks', taskResult.reason)
       }
 
       if (remoteReqResult.status === 'fulfilled') {
@@ -635,6 +599,45 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         )
       } else {
         logLoadError('attendance', attResult.reason)
+      }
+
+      // Defer non-critical modules so first HRMS screen is not blocked on 11 APIs.
+      const [
+        projectResult,
+        taskResult,
+        assetResult,
+        allocationResult,
+        docResult,
+        perfResult,
+      ] = await Promise.allSettled([
+        api.projects.getAll(),
+        api.tasks.getAll(),
+        api.assets.getAll(),
+        api.assets.getAllocations(),
+        api.documents.getAll(),
+        api.performance.getAll(),
+      ])
+
+      if (!mounted) return
+
+      if (projectResult.status === 'fulfilled') {
+        const projectData = projectResult.value
+        setProjects(
+          Array.isArray(projectData)
+            ? projectData.map((p: any) => mapProjectFromApi(p, mappedEmployees))
+            : [],
+        )
+      } else {
+        logLoadError('projects', projectResult.reason)
+      }
+
+      if (taskResult.status === 'fulfilled') {
+        const taskData = taskResult.value
+        setTasks(
+          Array.isArray(taskData) ? taskData.map((t: any) => mapTaskFromApi(t, mappedEmployees)) : [],
+        )
+      } else {
+        logLoadError('tasks', taskResult.reason)
       }
 
       if (assetResult.status === 'fulfilled') {

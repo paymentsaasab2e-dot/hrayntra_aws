@@ -44,6 +44,8 @@ import { TaskFormDrawer } from '../../tasks/components/TaskFormDrawer'
 import { useStore } from '@/store/StoreProvider'
 import { api } from '@/shared/api'
 import { notifyDataChanged, useDataSync } from '@/shared/events'
+import { withEmbedQuery } from '@/shared/embedNav'
+import type { Employee } from '../types'
 
 type TabType = 'overview' | 'history' | 'compensation' | 'beneficiaries' | 'tasks' | 'attendance' | 'assets' | 'documents' | 'performance'
 
@@ -71,7 +73,7 @@ export function EmployeeProfilePage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const id = params.id as string
-  const { employees, currentUserRole, updateEmployee, hasAction } = useStore()
+  const { employees, currentUserRole, updateEmployee, hasAction, sessionReady } = useStore()
   const canEditCompensation = currentUserRole === 'HR' || currentUserRole === 'Superadmin'
   const canEdit = hasAction('employees_edit') || canEditCompensation
 
@@ -80,6 +82,8 @@ export function EmployeeProfilePage() {
   const [isEditOpen, setIsEditOpen] = React.useState(false)
   const [isChangeRequestOpen, setIsChangeRequestOpen] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
+  const [profileLoading, setProfileLoading] = React.useState(true)
+  const [fetchedEmployee, setFetchedEmployee] = React.useState<Employee | null>(null)
   const [workLocations, setWorkLocations] = React.useState<{ id: string; name: string }[]>([])
   const [customFieldDefs, setCustomFieldDefs] = React.useState<CustomFieldDefinitionItem[]>([])
   const [customFieldValues, setCustomFieldValues] = React.useState<Record<string, any>>({})
@@ -95,7 +99,79 @@ export function EmployeeProfilePage() {
     allowWebPunch: true,
   })
 
-  const employee = employees.find((emp) => emp.id === id)
+  const employeeFromStore = React.useMemo(
+    () =>
+      employees.find(
+        (emp) => emp.id === id || emp.recordId === id || (emp as any).employeeId === id,
+      ) || null,
+    [employees, id],
+  )
+
+  const employee = employeeFromStore || fetchedEmployee
+
+  React.useEffect(() => {
+    let cancelled = false
+    async function loadProfile() {
+      if (!id) {
+        setProfileLoading(false)
+        return
+      }
+      if (employeeFromStore) {
+        setFetchedEmployee(null)
+        setProfileLoading(false)
+        return
+      }
+      // Wait for SSO before Not Found / API (avoid flash while store hydrates).
+      if (!sessionReady) {
+        setProfileLoading(true)
+        return
+      }
+      setProfileLoading(true)
+      try {
+        const res = await api.employees.getById(id)
+        const raw = res?.data || res
+        if (cancelled || !raw || (!raw.id && !raw.employeeId)) {
+          setFetchedEmployee(null)
+          return
+        }
+        setFetchedEmployee({
+          id: raw.employeeId || raw.id,
+          recordId: raw.id,
+          name:
+            `${raw.firstName || ''} ${raw.lastName || ''}`.trim() ||
+            raw.name ||
+            'Unnamed',
+          firstName: raw.firstName || '',
+          lastName: raw.lastName || '',
+          email: raw.email,
+          designation: raw.designation,
+          department: raw.department,
+          status:
+            raw.status === 'ACTIVE'
+              ? 'Active'
+              : raw.status === 'ON_LEAVE'
+                ? 'On Leave'
+                : 'Inactive',
+          manager: raw.manager || 'Unassigned',
+          hasLogin: Boolean(raw.user?.email || raw.userId),
+          locationId: raw.locationId || raw.location?.id || null,
+          locationName: raw.location?.name || null,
+          orgUnitId: raw.orgUnitId || raw.orgUnit?.id || null,
+          orgUnitName: raw.orgUnit?.name || null,
+          customFields: raw.customFields || {},
+        })
+      } catch {
+        if (!cancelled) setFetchedEmployee(null)
+      } finally {
+        if (!cancelled) setProfileLoading(false)
+      }
+    }
+    void loadProfile()
+    return () => {
+      cancelled = true
+    }
+  }, [id, employeeFromStore, sessionReady, employees.length])
+
   const initials = employee?.name
     ? employee.name
         .split(' ')
@@ -242,8 +318,18 @@ export function EmployeeProfilePage() {
 
   const handleTabChange = (tab: TabType) => {
     setActiveTab(tab)
-    const url = tab === 'overview' ? `/employees/${id}` : `/employees/${id}?tab=${tab}`
-    router.replace(url, { scroll: false })
+    const url =
+      tab === 'overview' ? `/employees/${id}` : `/employees/${id}?tab=${encodeURIComponent(tab)}`
+    router.replace(withEmbedQuery(url), { scroll: false })
+  }
+
+  if (profileLoading || !sessionReady) {
+    return (
+      <div className="mx-auto flex w-full max-w-[1400px] flex-col items-center justify-center gap-3 px-4 py-16 text-sm text-slate-600">
+        <div className="size-5 animate-spin rounded-full border-2 border-[#3867ff] border-t-transparent" />
+        <span>Loading employee profile…</span>
+      </div>
+    )
   }
 
   if (!employee) {
@@ -252,7 +338,12 @@ export function EmployeeProfilePage() {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs text-center">
           <h2 className="text-base font-bold text-slate-900">Employee Not Found</h2>
           <p className="text-xs text-slate-500 mt-1">This employee record could not be loaded or may have been removed.</p>
-          <Button variant="outline" size="sm" onClick={() => router.push('/employees')} className="mt-4">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => router.push(withEmbedQuery('/employees'))}
+            className="mt-4"
+          >
             <ArrowLeft className="size-3.5 mr-1.5" /> Back to Employees
           </Button>
         </div>
@@ -268,7 +359,7 @@ export function EmployeeProfilePage() {
       {/* ── Breadcrumb Navigation ── */}
       <button
         type="button"
-        onClick={() => router.push('/employees')}
+        onClick={() => router.push(withEmbedQuery('/employees'))}
         className="inline-flex w-fit items-center gap-1.5 text-xs font-semibold text-slate-500 transition-colors hover:text-indigo-600 cursor-pointer"
       >
         <ArrowLeft className="size-3.5" />
