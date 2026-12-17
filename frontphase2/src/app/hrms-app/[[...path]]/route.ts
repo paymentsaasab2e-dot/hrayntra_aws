@@ -13,6 +13,10 @@ function isLoopbackUrl(value: string): boolean {
   }
 }
 
+function isDevRuntime(): boolean {
+  return process.env.NODE_ENV !== 'production' || process.env.HRMS_FE_FORCE_LOCAL === '1';
+}
+
 function backendRoot(): string {
   const raw = (
     process.env.BACKEND_INTERNAL_URL ||
@@ -20,8 +24,9 @@ function backendRoot(): string {
     'https://api2.hryantra.com/api/v1'
   ).replace(/\/$/, '');
 
-  // Prefer a reachable API host — never proxy HRMS UI to loopback from the FE container.
-  if (isLoopbackUrl(raw) && process.env.HRMS_FE_FORCE_LOCAL !== '1') {
+  // In Docker/testing without a sibling HRMS UI, avoid dead 127.0.0.1 proxies.
+  // Local `pnpm dev` MUST keep loopback — rewriting to api2 caused iframe 401 NO_TOKEN.
+  if (isLoopbackUrl(raw) && !isDevRuntime()) {
     return 'https://api2.hryantra.com';
   }
 
@@ -30,16 +35,16 @@ function backendRoot(): string {
 
 /**
  * Upstream bases to try (first success wins).
- * Loopback HRMS_FE_ORIGIN is ignored in production — that caused the
- * "Could not reach http://127.0.0.1:3002/hrms-app/..." error on testing.
+ * Dev / start-with-hrms: prefer sibling HRMS UI on :3002.
+ * Production FE containers: prefer API-hosted /hrms-ui (not dead loopback).
  */
 function hrmsUiBases(): string[] {
   const bases: string[] = [];
   const explicit = String(process.env.HRMS_FE_ORIGIN || '').trim().replace(/\/$/, '');
-  const forceLocal = process.env.HRMS_FE_FORCE_LOCAL === '1';
+  const forceLocal = isDevRuntime();
   const localOrigin = `http://127.0.0.1:${process.env.HRMS_FE_PORT || 3002}`;
 
-  // Same-container Phase 2 deploy (start-with-hrms): HRMS UI is a sibling on :3002.
+  // Local / same-container: HRMS UI is a sibling on :3002.
   if (forceLocal) {
     bases.push(`${(explicit && isLoopbackUrl(explicit) ? explicit : localOrigin)}/hrms-app`);
   }
@@ -55,9 +60,11 @@ function hrmsUiBases(): string[] {
 
   const root = backendRoot();
   // API-hosted UI (backend also vendors/starts HRMS FE when present).
-  bases.push(`${root}/api/hrms-ui/hrms-app`);
-  bases.push(`${root}/api/v1/hrms-ui/hrms-app`);
-  bases.push(`${root}/hrms-ui/hrms-app`);
+  if (!isLoopbackUrl(root) || forceLocal) {
+    bases.push(`${root}/api/hrms-ui/hrms-app`);
+    bases.push(`${root}/api/v1/hrms-ui/hrms-app`);
+    bases.push(`${root}/hrms-ui/hrms-app`);
+  }
 
   return [...new Set(bases.filter(Boolean))];
 }
@@ -104,13 +111,18 @@ async function proxy(req: NextRequest, pathParts: string[]) {
         redirect: 'manual',
       });
 
-      // API JSON 404 = route not mounted yet — try next candidate.
+      // API JSON errors are not the HRMS UI — try the next candidate
+      // (api2 without Phase 2 cookie used to surface as iframe "NO_TOKEN").
       const contentType = String(upstream.headers.get('content-type') || '');
       if (
-        upstream.status === 404 &&
-        contentType.includes('application/json')
+        contentType.includes('application/json') &&
+        (upstream.status === 401 ||
+          upstream.status === 403 ||
+          upstream.status === 404 ||
+          upstream.status === 502 ||
+          upstream.status === 503)
       ) {
-        lastDetail = `Upstream 404 JSON at ${target}`;
+        lastDetail = `Upstream ${upstream.status} JSON at ${target}`;
         continue;
       }
 

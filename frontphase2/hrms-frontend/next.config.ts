@@ -5,6 +5,8 @@ const embedBasePath = String(process.env.HRMS_BASE_PATH || '').trim().replace(/\
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@hryantra/ui'],
+  // Keep this app's tracing root local — parent pnpm-lock was poisoning Next resolution.
+  outputFileTracingRoot: process.cwd(),
   devIndicators: false,
   typescript: {
     // Vendored into Phase 2 — never block container start on UI type noise.
