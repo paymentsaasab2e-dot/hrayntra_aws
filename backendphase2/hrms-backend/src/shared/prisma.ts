@@ -5,7 +5,9 @@
  * on the shared cluster (physical tenant isolation). Otherwise uses DATABASE_URL.
  */
 import { AsyncLocalStorage } from 'async_hooks';
-import { PrismaClient } from '@prisma/client';
+// Isolated client (prisma/schema.prisma → node_modules/.prisma/hrms-client).
+// Do NOT import from '@prisma/client' here — that resolves to Phase 2 CRM's generated client.
+import { PrismaClient } from '.prisma/hrms-client';
 
 type TenantStore = { tenantDbName: string };
 

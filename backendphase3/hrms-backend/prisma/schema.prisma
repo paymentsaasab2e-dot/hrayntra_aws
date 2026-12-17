@@ -3,6 +3,8 @@
 
 generator client {
   provider = "prisma-client-js"
+  // Keep HRMS client separate from any parent CRM @prisma/client
+  output   = "../../node_modules/.prisma/hrms-client"
 }
 
 datasource db {

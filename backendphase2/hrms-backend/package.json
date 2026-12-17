@@ -11,7 +11,7 @@
     "seed:performance-demo": "ts-node-dev --transpile-only --exit-child src/scripts/seed-performance-demo.ts",
     "clean:cache": "npm cache clean --force",
     "prisma:generate": "prisma generate",
-    "postinstall": "prisma generate"
+    "postinstall": "node ../node_modules/prisma/build/index.js generate --schema=./prisma/schema.prisma || prisma generate"
   },
   "prisma": {
     "seed": "node prisma/seed.js"

@@ -3,6 +3,9 @@
 
 generator client {
   provider = "prisma-client-js"
+  // Dedicated folder next to Phase 2 CRM client — default output was overwriting
+  // backendphase2/node_modules/.prisma/client (CRM schema → prisma.employee undefined).
+  output   = "../../node_modules/.prisma/hrms-client"
 }
 
 datasource db {

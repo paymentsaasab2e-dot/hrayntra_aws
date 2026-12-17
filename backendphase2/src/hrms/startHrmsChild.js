@@ -160,6 +160,26 @@ export async function startHrmsChild() {
     });
   }
 
+  // Always generate the isolated HRMS Prisma client (must not share Phase 2 CRM's .prisma/client).
+  try {
+    const phase2PrismaCli = path.join(phase2Root, 'node_modules', 'prisma', 'build', 'index.js');
+    const schemaPath = path.join(hrmsRoot, 'prisma', 'schema.prisma');
+    if (fs.existsSync(phase2PrismaCli) && fs.existsSync(schemaPath)) {
+      console.log('[hrms] Generating isolated Prisma client (.prisma/hrms-client) …');
+      await new Promise((resolve, reject) => {
+        const gen = spawn(process.execPath, [phase2PrismaCli, 'generate', `--schema=${schemaPath}`], {
+          cwd: phase2Root,
+          stdio: 'inherit',
+          shell: false,
+          env: childEnv,
+        });
+        gen.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`prisma generate exited ${code}`))));
+      });
+    }
+  } catch (err) {
+    console.warn('[hrms] prisma generate failed:', err?.message || err);
+  }
+
   let hasDist = fs.existsSync(path.join(hrmsRoot, 'dist', 'server.js'));
   // Prefer compiled server when available (avoids Windows PATH issues with ts-node-dev).
   if (!hasDist) {
