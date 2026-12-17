@@ -38,10 +38,12 @@ COPY . .
 # Phase 2 only — hrms-frontend is excluded from this tsconfig/next build
 RUN npm run build
 
-# Pre-build vendored HRMS UI so first container start is fast
+# Pre-build vendored HRMS UI so first container start is fast.
+# Non-fatal: start-with-hrms.mjs will retry / fall back to CRM-only.
 RUN cd hrms-frontend \
   && npm ci \
-  && HRMS_BASE_PATH=/hrms-app NEXT_TELEMETRY_DISABLED=1 npm run build
+  && HRMS_BASE_PATH=/hrms-app NEXT_TELEMETRY_DISABLED=1 npm run build \
+  || echo "[docker] HRMS UI prebuild skipped — will retry at container start"
 
 EXPOSE 3001
 CMD ["npm", "run", "start"]

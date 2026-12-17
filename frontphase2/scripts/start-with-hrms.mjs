@@ -1,6 +1,9 @@
 /**
  * Production start: Phase 2 Next (:3001) + vendored HRMS UI (:3002).
  * HRMS lives under frontphase2/hrms-frontend (Phase 2 module, not a separate deploy).
+ *
+ * Marker: HRMS_START_FIX=2026-12-17 — if logs still show Pending/PENDING type errors
+ * without this marker, the container image was not rebuilt from latest git.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +20,8 @@ const npm = isWin ? 'npm.cmd' : 'npm';
 const HRMS_PORT = Number(process.env.HRMS_FE_PORT || 3002);
 const PHASE2_PORT = Number(process.env.PORT || 3001);
 
+console.log('[start] HRMS_START_FIX=2026-12-17');
+
 function checkPort(port) {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host: '127.0.0.1', port }, () => {
@@ -26,6 +31,22 @@ function checkPort(port) {
     socket.on('error', () => resolve(false));
     socket.setTimeout(600, () => {
       socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+function runNpm(args, cwd, env = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(npm, args, {
+      cwd,
+      stdio: 'inherit',
+      shell: isWin,
+      env: { ...process.env, ...env },
+    });
+    child.on('exit', (code) => resolve(code === 0));
+    child.on('error', (err) => {
+      console.error('[start] spawn failed:', err?.message || err);
       resolve(false);
     });
   });
@@ -47,38 +68,23 @@ async function startHrmsFe() {
 
   if (!fs.existsSync(path.join(hrmsFe, 'node_modules'))) {
     console.log('[start] Installing vendored HRMS frontend deps …');
-    await new Promise((resolve, reject) => {
-      const install = spawn(npm, ['install'], {
-        cwd: hrmsFe,
-        stdio: 'inherit',
-        shell: isWin,
-      });
-      install.on('exit', (c) => (c === 0 ? resolve() : reject(new Error(`hrms fe install ${c}`))));
-    });
+    const ok = await runNpm(['install'], hrmsFe);
+    if (!ok) {
+      console.error('[start] HRMS fe install failed — starting Phase 2 CRM only');
+      return null;
+    }
   }
 
   const hasBuild = fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'));
   if (!hasBuild) {
     console.log('[start] Building vendored HRMS UI (basePath /hrms-app) …');
-    try {
-      await new Promise((resolve, reject) => {
-        const build = spawn(npm, ['run', 'build'], {
-          cwd: hrmsFe,
-          stdio: 'inherit',
-          shell: isWin,
-          env: {
-            ...process.env,
-            HRMS_BASE_PATH: '/hrms-app',
-            NEXT_PUBLIC_API_BASE_URL: '',
-            NEXT_TELEMETRY_DISABLED: '1',
-            // Keep CRM up even if HRMS typecheck is strict in CI images.
-            UAT_SKIP_FRONT_GATES: process.env.UAT_SKIP_FRONT_GATES || '',
-          },
-        });
-        build.on('exit', (c) => (c === 0 ? resolve() : reject(new Error(`hrms fe build ${c}`))));
-      });
-    } catch (err) {
-      console.error('[start] HRMS UI build failed — starting Phase 2 CRM only:', err?.message || err);
+    const ok = await runNpm(['run', 'build'], hrmsFe, {
+      HRMS_BASE_PATH: '/hrms-app',
+      NEXT_PUBLIC_API_BASE_URL: '',
+      NEXT_TELEMETRY_DISABLED: '1',
+    });
+    if (!ok || !fs.existsSync(path.join(hrmsFe, '.next', 'BUILD_ID'))) {
+      console.error('[start] HRMS UI build failed — starting Phase 2 CRM only');
       return null;
     }
   }
@@ -108,7 +114,13 @@ async function startHrmsFe() {
   return child;
 }
 
-const hrms = await startHrmsFe();
+let hrms = null;
+try {
+  hrms = await startHrmsFe();
+} catch (err) {
+  console.error('[start] HRMS start threw — continuing with Phase 2 CRM only:', err?.message || err);
+  hrms = null;
+}
 
 const nextBin = path.join(frontphase2, 'node_modules', 'next', 'dist', 'bin', 'next');
 console.log(`[start] Phase 2 on :${PHASE2_PORT} + HRMS module on :${HRMS_PORT}`);
