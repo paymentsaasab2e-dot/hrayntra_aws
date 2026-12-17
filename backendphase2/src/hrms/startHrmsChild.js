@@ -85,7 +85,15 @@ function freeHrmsPort(port) {
       const pid = parts[parts.length - 1];
       if (pid && /^\d+$/.test(pid) && pid !== '0') pids.add(pid);
     }
+    const selfPid = String(process.pid);
     for (const pid of pids) {
+      // Never kill Phase 2 itself (e.g. when PORT was wrongly set to HRMS_PORT).
+      if (pid === selfPid) {
+        console.warn(
+          `[hrms] Refusing to free :${port} — that listener is this process (PID ${pid}). Check PORT vs HRMS_PORT.`,
+        );
+        continue;
+      }
       try {
         execSync(`taskkill /PID ${pid} /F`, { stdio: 'ignore' });
         console.log(`[hrms] Stopped PID ${pid} on :${port}`);

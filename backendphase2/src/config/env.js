@@ -237,9 +237,27 @@ export function resolveOauthCallbackOnThisApi(configured, callbackPath) {
   return configuredUrl;
 }
 
+/** Prefer .env PORT when the shell already has PORT=HRMS_PORT (dotenv won't override). */
+function resolvePhase2Port() {
+  const hrmsPort = String(process.env.HRMS_PORT || '5002').trim();
+  let port = String(process.env.PORT || '').trim();
+  if (!port || port === hrmsPort) {
+    try {
+      const file = fs.readFileSync(envFilePath, 'utf8');
+      const match = file.match(/^PORT\s*=\s*["']?(\d+)/m);
+      if (match?.[1] && match[1] !== hrmsPort) port = match[1];
+    } catch {
+      /* .env may be absent when the host injects vars */
+    }
+  }
+  if (!port || port === hrmsPort) port = '5001';
+  process.env.PORT = port;
+  return parseInt(port, 10);
+}
+
 export const env = {
   NODE_ENV: process.env.NODE_ENV || 'development',
-  PORT: parseInt(process.env.PORT || '5001', 10),
+  PORT: resolvePhase2Port(),
   DATABASE_URL: process.env.DATABASE_URL,
   HEADQUARTERS_DATABASE_URL: process.env.HEADQUARTERS_DATABASE_URL,
   /** Global Candidate Index list path for /hq/candidates. Default off — legacy merge serves until Phase 4. */
