@@ -73,12 +73,16 @@ export class LeaveController {
 
   static async cancel(req: Request, res: Response) {
     try {
-      const employeeId = (req as any).user.employeeId;
-      await LeaveService.cancel(String(req.params.id), employeeId);
+      const user = (req as any).user || {};
+      const role = String(user.role || '');
+      const asAdmin = role === 'ADMIN' || role === 'HR' || role === 'Super Admin';
+      const employeeId = user.employeeId || user.id;
+      await LeaveService.cancel(String(req.params.id), employeeId, { asAdmin });
       logger.info('leave.cancel.success', {
         leaveId: req.params.id,
         employeeId,
-        actorId: (req as any).user?.id
+        asAdmin,
+        actorId: user?.id
       });
       res.json({ success: true, message: "Leave cancelled successfully" });
     } catch (error: any) {

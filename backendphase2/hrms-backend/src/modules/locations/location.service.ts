@@ -46,8 +46,8 @@ export class LocationService {
 
   static async create(scope: OrgScopeContext, data: any) {
     const tenantId = requireTenantId(scope);
-    const lat = Number(data.lat);
-    const lng = Number(data.lng);
+    const lat = Number(data.lat ?? data.latitude);
+    const lng = Number(data.lng ?? data.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       throw new Error('Valid latitude and longitude are required');
     }

@@ -448,14 +448,17 @@ export class LeaveService {
     }));
   }
 
-  static async cancel(id: string, employeeId: string) {
+  static async cancel(
+    id: string,
+    employeeId: string,
+    options: { asAdmin?: boolean } = {},
+  ) {
     if (!id || !String(id).match(/^[0-9a-fA-F]{24}$/)) {
       if (id && String(id).startsWith('req_')) {
         return { id, cancelled: true };
       }
       throw new Error(`Invalid Leave record ID: ${id}`);
     }
-    const empId = await this.resolveEmployeeId(employeeId);
     const leave = await prisma.leave.findUnique({
       where: { id },
       include: {
@@ -469,8 +472,14 @@ export class LeaveService {
         },
       },
     });
-    if (!leave || leave.employeeId !== empId) {
+    if (!leave) {
       throw new Error("Leave not found or unauthorized");
+    }
+    if (!options.asAdmin) {
+      const empId = await this.resolveEmployeeId(employeeId);
+      if (leave.employeeId !== empId) {
+        throw new Error("Leave not found or unauthorized");
+      }
     }
     if (leave.status !== 'PENDING' && leave.status !== 'APPROVED') {
       throw new Error("Only pending or approved leaves can be cancelled");

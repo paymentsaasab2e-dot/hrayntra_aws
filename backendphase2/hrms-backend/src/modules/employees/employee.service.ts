@@ -3,6 +3,22 @@ import { provisionOnboardingForEmployeeOnly } from '../../shared/provisioning/me
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId } from '../../shared/tenant/tenant-scope';
 
+const MONGO_OBJECT_ID = /^[0-9a-fA-F]{24}$/;
+
+function isMongoObjectId(value: string) {
+  return MONGO_OBJECT_ID.test(String(value || '').trim());
+}
+
+/** Prisma Mongo rejects non-ObjectId values on `@db.ObjectId` fields. */
+function employeeLookupWhere(idOrCode: string) {
+  const key = String(idOrCode || '').trim();
+  if (!key) return { id: { in: [] as string[] } };
+  if (isMongoObjectId(key)) {
+    return { OR: [{ id: key }, { employeeId: key }] };
+  }
+  return { employeeId: key };
+}
+
 export class EmployeeService {
   static async getAll(scope?: OrgScopeContext) {
     if (!scope?.tenantId) return [];
@@ -19,13 +35,10 @@ export class EmployeeService {
   static async getById(id: string, scope?: OrgScopeContext) {
     if (!scope?.tenantId) return null;
     const scopeWhere = employeeWhereFromScope(scope);
-    // UI routes use human employeeId (e.g. P2-…) while some callers pass Mongo _id.
+    // UI routes use human employeeId (e.g. EMP-001 / P2-…) while some callers pass Mongo _id.
     const employee = await prisma.employee.findFirst({
       where: {
-        AND: [
-          scopeWhere,
-          { OR: [{ id }, { employeeId: id }] },
-        ],
+        AND: [scopeWhere, employeeLookupWhere(id)],
       },
       include: {
         user: { select: { email: true, role: true } },
@@ -81,7 +94,9 @@ export class EmployeeService {
 
   static async update(scope: OrgScopeContext, id: string, data: any) {
     const existing = await prisma.employee.findFirst({
-      where: { id, ...employeeWhereFromScope(scope) },
+      where: {
+        AND: [employeeWhereFromScope(scope), employeeLookupWhere(id)],
+      },
     });
     if (!existing) throw new Error('Employee not found');
 
@@ -95,7 +110,7 @@ export class EmployeeService {
 
     const { tenantId: _ignore, ...safe } = data;
     return prisma.employee.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         ...safe,
         joiningDate: data.joiningDate ? new Date(data.joiningDate) : undefined,
@@ -111,7 +126,9 @@ export class EmployeeService {
 
   static async delete(scope: OrgScopeContext, id: string) {
     const employee = await prisma.employee.findFirst({
-      where: { id, ...employeeWhereFromScope(scope) },
+      where: {
+        AND: [employeeWhereFromScope(scope), employeeLookupWhere(id)],
+      },
       select: { id: true, userId: true },
     });
 
@@ -119,19 +136,20 @@ export class EmployeeService {
       throw new Error('Employee not found');
     }
 
+    const mongoId = employee.id;
     await prisma.$transaction([
-      prisma.attendance.deleteMany({ where: { employeeId: id } }),
-      prisma.leave.deleteMany({ where: { employeeId: id } }),
-      prisma.task.deleteMany({ where: { assignedTo: id } }),
-      prisma.assetAllocation.deleteMany({ where: { employeeId: id } }),
-      prisma.document.deleteMany({ where: { employeeId: id } }),
-      prisma.performanceReview.deleteMany({ where: { employeeId: id } }),
-      prisma.employeeEmergencyContact.deleteMany({ where: { employeeId: id } }),
-      prisma.employeeDependent.deleteMany({ where: { employeeId: id } }),
-      prisma.employeeNominee.deleteMany({ where: { employeeId: id } }),
-      prisma.employmentHistory.deleteMany({ where: { employeeId: id } }),
-      prisma.employeeChangeRequest.deleteMany({ where: { employeeId: id } }),
-      prisma.employee.delete({ where: { id } }),
+      prisma.attendance.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.leave.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.task.deleteMany({ where: { assignedTo: mongoId } }),
+      prisma.assetAllocation.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.document.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.performanceReview.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employeeEmergencyContact.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employeeDependent.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employeeNominee.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employmentHistory.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employeeChangeRequest.deleteMany({ where: { employeeId: mongoId } }),
+      prisma.employee.delete({ where: { id: mongoId } }),
     ]);
 
     return { success: true };

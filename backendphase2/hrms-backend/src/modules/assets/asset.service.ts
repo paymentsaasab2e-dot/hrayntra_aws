@@ -26,18 +26,22 @@ export class AssetService {
 
   static async create(scope: OrgScopeContext, data: any) {
     const tenantId = requireTenantId(scope);
+    const name = String(data.name || '').trim();
+    const serialNumber = String(data.serialNumber || data.serial || '').trim();
+    if (!name) throw new Error('Asset name is required');
+    if (!serialNumber) throw new Error('Serial number is required');
     return prisma.asset.create({
       data: {
-        name: data.name,
-        type: data.type,
-        serialNumber: data.serialNumber,
-        brand: data.brand,
-        model: data.model,
-        status: data.status || 'Available',
+        name,
+        type: String(data.type || 'Other').trim() || 'Other',
+        serialNumber,
+        brand: String(data.brand || 'Generic').trim() || 'Generic',
+        model: String(data.model || name).trim() || name,
+        status: data.status === 'AVAILABLE' ? 'Available' : (data.status || 'Available'),
         condition: data.condition || 'New',
-        purchasedOn: data.purchasedOn,
-        warrantyUntil: data.warrantyUntil,
-        notes: data.notes,
+        purchasedOn: data.purchasedOn || new Date().toISOString().slice(0, 10),
+        warrantyUntil: data.warrantyUntil || null,
+        notes: data.notes || null,
         tenantId,
       },
     });
