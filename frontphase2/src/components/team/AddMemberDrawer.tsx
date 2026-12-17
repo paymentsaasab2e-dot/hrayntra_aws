@@ -1,19 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { createPortal } from 'react-dom';
-import { X, Check, Minus, KeyRound, Shield, User } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { Check, Minus, KeyRound, Shield, User } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   DrawerFieldLabel,
   DrawerSectionCard,
   DrawerSelectDropdown,
-  DRAWER_FORM_FOOTER_CLASS,
-  DRAWER_FORM_HEADER_CLASS,
   DRAWER_FORM_INPUT,
-  DRAWER_FORM_SCROLL_BG,
 } from '../drawers/drawerFormUi';
+import { DrawerFormShell, DrawerFormCancelButton } from '../drawers/DrawerFormShell';
 import {
   createTeamMember,
   getRoles,
@@ -21,7 +17,7 @@ import {
   getDepartmentReportingManagers,
   getAllTeamMembersForDirectory,
 } from '../../lib/api/teamApi';
-import type { Role, Department, CreateMemberPayload, TeamMember } from '../../types/team';
+import type { Role, CreateMemberPayload, TeamMember } from '../../types/team';
 import {
   filterReportingManagers,
   getRoleRankInDepartment,
@@ -33,7 +29,6 @@ import {
   type DepartmentWithRoles,
 } from '../../lib/teamReporting';
 import { startAsyncLoad } from '../../lib/asyncLoadGuard';
-import { useDrawerUnsavedGuard } from '../../hooks/useDrawerUnsavedGuard';
 import { formatModuleLabel } from './permissionCatalog';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -128,11 +123,6 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [createdMember, setCreatedMember] = useState<TeamMember | null>(null);
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   // Reset form when opening; parent may close without calling handleClose (e.g. onSuccess).
   useEffect(() => {
@@ -317,8 +307,8 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!validate()) return;
 
     setIsSubmitting(true);
@@ -341,7 +331,6 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
           : 'Team member created successfully'
       );
       onSuccess(member);
-      markClean();
     } catch (error: any) {
       const errorMessage = error?.message || 'Failed to create team member';
       if (errorMessage.toLowerCase().includes('email')) {
@@ -362,64 +351,52 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
     onClose();
   };
 
-  const { panelRef, requestClose, markClean } = useDrawerUnsavedGuard<HTMLDivElement>({
-    isOpen,
-    onClose: handleClose,
-  });
-
-  // Portal to document.body — Team page lives inside motion.main (margin animation /
-  // overflow), which otherwise traps position:fixed and hides this drawer.
-  const drawerTree = (
-    <AnimatePresence>
-      {isOpen && (
+  return (
+    <DrawerFormShell
+      isOpen={isOpen}
+      onClose={handleClose}
+      title="Add Team Member"
+      subtitle="Invite someone and set their role and access"
+      headerIcon={User}
+      guardUnsaved={!createdMember}
+      zBackdrop={200}
+      zPanel={210}
+      footer={
         <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => void requestClose()}
-            className="fixed inset-0 z-[200] bg-slate-900/40 backdrop-blur-[2px]"
-            data-drawer-skip-dirty="true"
-          />
-
-          {/* Drawer */}
-          <motion.div
-            ref={panelRef}
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed right-0 top-0 z-[210] flex h-full w-3/4 max-w-6xl flex-col bg-white shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Add Team Member"
-          >
-            {/* Header */}
-            <div className={DRAWER_FORM_HEADER_CLASS}>
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-500/25">
-                  <User size={20} />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold tracking-tight text-slate-900">Add Team Member</h2>
-                  <p className="mt-0.5 text-xs text-slate-500">Invite someone and set their role and access</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void requestClose()}
-                className="rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                aria-label="Close"
-                data-drawer-skip-dirty="true"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {/* Content */}
-            <form onSubmit={handleSubmit} className={`flex-1 overflow-y-auto ${DRAWER_FORM_SCROLL_BG} p-6 space-y-5`}>
+          <DrawerFormCancelButton>
+            {createdMember?.credentialData ? 'Close' : 'Cancel'}
+          </DrawerFormCancelButton>
+          {createdMember?.credentialData ? (
+            <DrawerFormCancelButton className="rounded-xl bg-green-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-green-700">
+              Done
+            </DrawerFormCancelButton>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={
+                isSubmitting ||
+                !formData.firstName.trim() ||
+                !formData.lastName.trim() ||
+                !formData.email.trim() ||
+                !validateEmail(formData.email).valid ||
+                !formData.roleId
+              }
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <>
+                  <div className="size-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                  Creating...
+                </>
+              ) : (
+                'Create Member'
+              )}
+            </button>
+          )}
+        </>
+      }
+    >
               <DrawerSectionCard title="Basic Information" subtitle="Name and contact details" icon={User} accent="blue">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
@@ -686,67 +663,10 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                       >
                         Copy Credentials
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => void requestClose()}
-                        className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors"
-                      >
-                        Done
-                      </button>
                     </div>
                   </div>
                 </DrawerSectionCard>
               ) : null}
-            </form>
-
-            {/* Footer */}
-            <div className={DRAWER_FORM_FOOTER_CLASS}>
-              <button
-                type="button"
-                onClick={() => void requestClose()}
-                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                {createdMember?.credentialData ? 'Close' : 'Cancel'}
-              </button>
-                  {createdMember?.credentialData ? (
-                    <button
-                      type="button"
-                      onClick={() => void requestClose()}
-                      className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg transition-colors"
-                >
-                  Done
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  onClick={handleSubmit}
-                  disabled={
-                    isSubmitting ||
-                    !formData.firstName.trim() ||
-                    !formData.lastName.trim() ||
-                    !formData.email.trim() ||
-                    !validateEmail(formData.email).valid ||
-                    !formData.roleId
-                  }
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <div className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    'Create Member'
-                  )}
-                </button>
-              )}
-            </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+    </DrawerFormShell>
   );
-
-  if (!mounted || typeof document === 'undefined') return null;
-  return createPortal(drawerTree, document.body);
 };

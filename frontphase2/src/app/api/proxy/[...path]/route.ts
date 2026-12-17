@@ -17,6 +17,9 @@ const buildTargetUrl = (req: NextRequest, pathParts: string[]) => {
   return `${normalizedBase}/${pathname}${query}`;
 };
 
+/** Status codes that must not carry a response body (Fetch / undici Reject). */
+const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
+
 /** HTTP header values / statusText must be ByteString (code points ≤ 255). */
 function toByteString(value: string, fallback = ''): string {
   let out = '';
@@ -74,6 +77,26 @@ async function proxyRequest(req: NextRequest, pathParts: string[]) {
     });
 
     const respHeaders = sanitizeOutgoingHeaders(response.headers);
+    const statusText = toByteString(response.statusText || '', 'OK');
+
+    // 204/205/304 (and 101) cannot include a body — NextResponse throws
+    // "Invalid response status code 204" if given even an empty ArrayBuffer.
+    if (NULL_BODY_STATUSES.has(response.status)) {
+      respHeaders.delete('content-length');
+      respHeaders.delete('content-encoding');
+      respHeaders.delete('transfer-encoding');
+      // Drain upstream so the socket can be reused; discard bytes.
+      try {
+        await response.arrayBuffer();
+      } catch {
+        /* ignore */
+      }
+      return new NextResponse(null, {
+        status: response.status,
+        statusText,
+        headers: respHeaders,
+      });
+    }
 
     // Buffer upstream body so we never hand a locked/disturbed ReadableStream to NextResponse.
     const responseBody = await response.arrayBuffer();
@@ -91,21 +114,27 @@ async function proxyRequest(req: NextRequest, pathParts: string[]) {
     return new NextResponse(responseBody, {
       status: response.status,
       // Never forward emoji / non-Latin-1 statusText (throws ByteString TypeError).
-      statusText: toByteString(response.statusText || '', 'OK'),
+      statusText,
       headers: respHeaders,
     });
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
     console.error('[api/proxy] Upstream request failed', {
       backendBase,
       method: req.method,
       path: pathParts.join('/'),
-      error: error instanceof Error ? error.message : String(error),
+      error: message,
     });
+
+    const looksLikeNetwork =
+      /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|fetch failed|network/i.test(message);
 
     return NextResponse.json(
       {
         success: false,
-        message: 'Backend is unreachable from Vercel proxy. Check BACKEND_INTERNAL_URL and backend CORS/network.',
+        message: looksLikeNetwork
+          ? 'Backend is unreachable from the API proxy. Check BACKEND_INTERNAL_URL and that Phase 2 API is running.'
+          : `API proxy failed while contacting the backend: ${message}`,
       },
       { status: 502 }
     );

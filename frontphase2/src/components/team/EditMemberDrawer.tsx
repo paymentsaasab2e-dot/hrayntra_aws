@@ -1,18 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { X, Trash2, User, Shield } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { Trash2, User, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import useSWR from 'swr';
 import {
   DrawerFieldLabel,
   DrawerSectionCard,
-  DRAWER_FORM_FOOTER_CLASS,
-  DRAWER_FORM_HEADER_CLASS,
   DRAWER_FORM_INPUT,
-  DRAWER_FORM_SCROLL_BG,
 } from '../drawers/drawerFormUi';
+import { DrawerFormShell, DrawerFormCancelButton } from '../drawers/DrawerFormShell';
 import {
   updateTeamMember,
   getRoles,
@@ -47,7 +44,6 @@ import {
   type DepartmentWithRoles,
 } from '../../lib/teamReporting';
 import { startAsyncLoad } from '../../lib/asyncLoadGuard';
-import { useDrawerUnsavedGuard } from '../../hooks/useDrawerUnsavedGuard';
 import { PermissionPicker, selectedSetHasSwitchCompanies, companyAccessHasPicks } from './PermissionPicker';
 import {
   buildFallbackPermissionsMap,
@@ -515,8 +511,8 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!validate()) return;
 
     setIsSubmitting(true);
@@ -553,7 +549,6 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
       console.log('✅ Update result:', result);
       toast.success('Team member updated successfully');
       onSuccess((result as any)?.data || member);
-      markClean();
       handleClose();
     } catch (error: any) {
       const errorMessage = error?.message || 'Failed to update team member';
@@ -573,11 +568,6 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
     onClose();
   };
 
-  const { panelRef, requestClose, markClean } = useDrawerUnsavedGuard<HTMLDivElement>({
-    isOpen,
-    onClose: handleClose,
-  });
-
   const handleDelete = async () => {
     if (!(await requestConfirm(`Are you sure you want to permanently delete ${member.firstName} ${member.lastName}? This action cannot be undone and will remove all associated data.`))) {
       return;
@@ -587,7 +577,6 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
       await deleteTeamMember(member.id);
       toast.success('Team member deleted successfully');
       onSuccess();
-      markClean();
       handleClose();
     } catch (error: any) {
       toast.error(error.message || 'Failed to delete team member');
@@ -597,51 +586,46 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => void requestClose()}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[60]"
-            data-drawer-skip-dirty="true"
-          />
-
-          <motion.div
-            ref={panelRef}
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed right-0 top-0 h-full w-3/4 max-w-6xl bg-white shadow-2xl z-[70] flex flex-col"
+    <DrawerFormShell
+      isOpen={isOpen}
+      onClose={handleClose}
+      title="Edit Team Member"
+      subtitle={`${member.firstName} ${member.lastName}`}
+      headerIcon={User}
+      zBackdrop={200}
+      zPanel={210}
+      footer={
+        <div className="flex w-full items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => void handleDelete()}
+            disabled={isSubmitting}
+            className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <div className={DRAWER_FORM_HEADER_CLASS}>
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-500/25">
-                  <User size={20} />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold tracking-tight text-slate-900">Edit Team Member</h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {member.firstName} {member.lastName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void requestClose()}
-                className="rounded-full p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-                aria-label="Close"
-                data-drawer-skip-dirty="true"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className={`flex-1 overflow-y-auto ${DRAWER_FORM_SCROLL_BG} p-6 space-y-5`}>
+            <Trash2 size={16} />
+            Delete Member
+          </button>
+          <div className="flex items-center gap-3">
+            <DrawerFormCancelButton />
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={isSubmitting}
+              className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isSubmitting ? (
+                <>
+                  <div className="size-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                  Saving...
+                </>
+              ) : (
+                'Save Changes'
+              )}
+            </button>
+          </div>
+        </div>
+      }
+    >
               <DrawerSectionCard title="Basic Information" subtitle="Name and contact details" icon={User} accent="blue">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
@@ -880,47 +864,6 @@ export const EditMemberDrawer: React.FC<EditMemberDrawerProps> = ({ isOpen, memb
                   </div>
                 )}
               </DrawerSectionCard>
-            </form>
-
-            <div className={`${DRAWER_FORM_FOOTER_CLASS} justify-between`}>
-              <button
-                type="button"
-                onClick={handleDelete}
-                disabled={isSubmitting}
-                className="px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                <Trash2 size={16} />
-                Delete Member
-              </button>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void requestClose()}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-                  data-drawer-skip-dirty="true"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  onClick={handleSubmit}
-                  disabled={isSubmitting}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <div className="size-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Saving...
-                    </>
-                  ) : (
-                    'Save Changes'
-                  )}
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+    </DrawerFormShell>
   );
 };

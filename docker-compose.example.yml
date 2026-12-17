@@ -1,5 +1,10 @@
 # Copy to docker-compose.yml on your AWS server (not tracked by git).
 #   cp docker-compose.example.yml docker-compose.yml
+#
+# HRMS API is NOT a separate Compose service. Phase 2 spawns it as a child
+# process inside backendphase2 on HRMS_PORT (default 5002). The in-container
+# proxy target is http://127.0.0.1:${HRMS_PORT}. Only expose 5001 publicly.
+# Override with HRMS_INTERNAL_URL only if HRMS runs in another container/host.
 
 services:
   backendphase2:

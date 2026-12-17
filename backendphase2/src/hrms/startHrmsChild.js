@@ -296,11 +296,15 @@ export async function startHrmsChild() {
 }
 
 export function getHrmsProxyTarget() {
+  // Prefer explicit upstream (separate host/container). Otherwise same-host child.
   const configured = String(
     process.env.HRMS_INTERNAL_URL || process.env.HRMS_PROXY_TARGET || '',
   )
     .trim()
     .replace(/\/$/, '');
   if (configured) return configured;
-  return `http://127.0.0.1:${HRMS_PORT}`;
+  // Re-read port at call time so runtime env / .env overrides apply.
+  const port = Number(process.env.HRMS_PORT || HRMS_PORT || 5002);
+  // Same Node process tree / Docker container as Phase 2 — loopback is correct.
+  return `http://127.0.0.1:${port}`;
 }
