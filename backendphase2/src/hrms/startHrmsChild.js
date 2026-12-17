@@ -31,7 +31,7 @@ function resolveHrmsRoot() {
 
 const hrmsRoot = resolveHrmsRoot();
 
-const HRMS_PORT = Number(process.env.HRMS_PORT || 5000);
+const HRMS_PORT = Number(process.env.HRMS_PORT || 5002);
 
 function checkPort(port) {
   return new Promise((resolve) => {

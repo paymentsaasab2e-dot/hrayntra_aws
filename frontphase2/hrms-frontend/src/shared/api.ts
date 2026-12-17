@@ -19,7 +19,7 @@ function resolveHrmsApiBase(): string {
       return env || 'http://127.0.0.1:5001/api/hrms';
     }
   }
-  return env || 'http://localhost:5000/api';
+  return env || 'http://localhost:5002/api';
 }
 
 function clearClientAuth() {

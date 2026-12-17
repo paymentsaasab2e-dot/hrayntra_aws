@@ -146,7 +146,7 @@ function startServer() {
       `[ai] OpenAI: ${env.OPENAI_CHAT_MODEL} (${env.OPENAI_API_KEY ? 'key set' : 'no key'}) · Mistral fallback: ${env.MISTRAL_CHAT_MODEL} (${env.MISTRAL_API_KEY ? 'key set' : 'no key'})`
     );
     console.log(`Health check: http://localhost:${PORT}/health`);
-    console.log(`HRMS API proxy: http://localhost:${PORT}/api/hrms → :${process.env.HRMS_PORT || 5000}`);
+    console.log(`HRMS API proxy: http://localhost:${PORT}/api/hrms → :${process.env.HRMS_PORT || 5002}`);
     console.log(`HRMS UI proxy: http://localhost:${PORT}/hrms-ui → :${process.env.HRMS_FE_PORT || 3002}`);
     console.log(`Invite/email login links use FRONTEND_URL: ${env.FRONTEND_URL}`);
     if (

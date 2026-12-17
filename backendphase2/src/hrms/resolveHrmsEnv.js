@@ -63,7 +63,7 @@ export function resolveHrmsChildEnv(baseEnv = process.env) {
     baseEnv.HRMS_JWT_SECRET ||
     jwtSecret;
 
-  const port = String(baseEnv.HRMS_PORT || 5000);
+  const port = String(baseEnv.HRMS_PORT || 5002);
 
   return {
     ...baseEnv,
