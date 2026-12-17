@@ -160,6 +160,17 @@ export async function startHrmsChild() {
     });
   }
 
+  // Remove broken local copy that shadows the good client under backendphase2/node_modules.
+  try {
+    const brokenLocal = path.join(hrmsRoot, 'node_modules', '.prisma');
+    if (fs.existsSync(brokenLocal)) {
+      fs.rmSync(brokenLocal, { recursive: true, force: true });
+      console.log('[hrms] Cleared hrms-backend/node_modules/.prisma (was shadowing CRM/runtime)');
+    }
+  } catch (err) {
+    console.warn('[hrms] could not clear local .prisma:', err?.message || err);
+  }
+
   // Always generate the isolated HRMS Prisma client (must not share Phase 2 CRM's .prisma/client).
   try {
     const phase2PrismaCli = path.join(phase2Root, 'node_modules', 'prisma', 'build', 'index.js');
@@ -229,12 +240,24 @@ export async function startHrmsChild() {
   );
   console.log(`[hrms] HRMS root: ${hrmsRoot}`);
 
-  const child = spawn(npm, startArgs, {
-    cwd: hrmsRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    shell: isWin,
-    env: childEnv,
-  });
+  const spawnEnv = {
+    ...childEnv,
+    // Prefer Phase 2 node_modules for `.prisma/hrms-client` resolution.
+    NODE_PATH: [path.join(phase2Root, 'node_modules'), childEnv.NODE_PATH || '']
+      .filter(Boolean)
+      .join(path.delimiter),
+  };
+
+  const spawnHrms = () =>
+    spawn(npm, startArgs, {
+      cwd: hrmsRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: isWin,
+      env: spawnEnv,
+    });
+
+  let child = spawnHrms();
+  let respawns = 0;
 
   const prefix = (buf) =>
     String(buf)
@@ -242,11 +265,24 @@ export async function startHrmsChild() {
       .filter(Boolean)
       .forEach((line) => console.log(`[hrms-be] ${line}`));
 
-  child.stdout?.on('data', prefix);
-  child.stderr?.on('data', prefix);
-  child.on('exit', (code) => {
-    console.warn(`[hrms] HRMS backend exited with code ${code}`);
-  });
+  const attach = (proc) => {
+    proc.stdout?.on('data', prefix);
+    proc.stderr?.on('data', prefix);
+    proc.on('exit', (code) => {
+      console.warn(`[hrms] HRMS backend exited with code ${code}`);
+      if (respawns >= 5) {
+        console.error('[hrms] Too many HRMS restarts — giving up');
+        return;
+      }
+      respawns += 1;
+      console.log(`[hrms] Restarting HRMS backend (attempt ${respawns}/5) …`);
+      setTimeout(() => {
+        child = spawnHrms();
+        attach(child);
+      }, 1500);
+    });
+  };
+  attach(child);
 
   for (let i = 0; i < 50; i++) {
     if (await checkPort(HRMS_PORT)) {

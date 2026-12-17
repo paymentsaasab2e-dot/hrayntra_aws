@@ -96,8 +96,18 @@ function idStr(value) {
 
 function mapPhase2RoleToHrms(role, roleName) {
   const raw = `${roleName || ''} ${role || ''}`.toLowerCase();
-  if (raw.includes('super admin') || raw.includes('platform')) return 'PLATFORM_OWNER';
-  if (raw.includes('admin')) return 'ADMIN';
+  // Only true platform operators — tenant "Super Admin" must stay on tenant HRMS pages.
+  if (
+    raw.includes('platform_owner') ||
+    raw.includes('platform-owner') ||
+    raw.includes('platform owner') ||
+    /\bplatform\b/.test(raw)
+  ) {
+    return 'PLATFORM_OWNER';
+  }
+  if (raw.includes('super admin') || raw.includes('superadmin') || raw.includes('admin')) {
+    return 'ADMIN';
+  }
   if (raw.includes('hr')) return 'HR';
   if (raw.includes('manager')) return 'MANAGER';
   return 'EMPLOYEE';
