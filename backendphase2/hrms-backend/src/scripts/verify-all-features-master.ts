@@ -2,7 +2,7 @@ import prisma from '../shared/prisma';
 import jwt from 'jsonwebtoken';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'secret';
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = process.env.HRMS_SMOKE_BASE || `http://127.0.0.1:${process.env.PORT || 5002}/api`;
 
 interface TestContext {
   token: string;
