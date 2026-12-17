@@ -6,8 +6,11 @@ import { getAccessToken, getTenantDbName, resolveApiBase } from '@/lib/api/core'
 
 /**
  * HRMS module in Phase 2 (same product line as CRM / Recruitment).
- * Phase 2 login only (SSO). Iframe loads same-origin `/hrms-app/*`
- * (vendored HRMS UI started by `npm start` / start-with-hrms).
+ * Phase 2 login only (SSO).
+ *
+ * Local: iframe → :3002 directly so Next HMR WebSocket works
+ * (proxying via :3001/hrms-app cannot upgrade ws://…/webpack-hmr).
+ * Deployed: same-origin `/hrms-app` rewrite.
  */
 function resolveHrmsEmbed() {
   const configured = (
@@ -17,10 +20,23 @@ function resolveHrmsEmbed() {
     .replace(/\/$/, '');
 
   if (configured) {
-    return { origin: configured, basePath: '' as string };
+    if (configured.endsWith('/hrms-app')) {
+      return {
+        origin: configured.slice(0, -'/hrms-app'.length) || configured,
+        basePath: '/hrms-app',
+      };
+    }
+    // Bare host (e.g. http://127.0.0.1:3002) — HRMS always uses basePath /hrms-app in Phase 2.
+    return { origin: configured, basePath: '/hrms-app' };
   }
 
   if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    const isLocal = host === 'localhost' || host === '127.0.0.1';
+    if (isLocal) {
+      const port = String(process.env.NEXT_PUBLIC_HRMS_FE_PORT || '3002').replace(/\D/g, '') || '3002';
+      return { origin: `http://127.0.0.1:${port}`, basePath: '/hrms-app' };
+    }
     return { origin: window.location.origin, basePath: '/hrms-app' };
   }
 

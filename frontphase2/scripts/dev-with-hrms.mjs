@@ -87,7 +87,9 @@ const phase2 = spawn(
     stdio: 'inherit',
     env: {
       ...process.env,
-      NEXT_PUBLIC_HRMS_ORIGIN: '', // use same-origin /hrms-app rewrite
+      // Direct :3002 embed — avoids broken ws://3001/hrms-app/_next/webpack-hmr
+      NEXT_PUBLIC_HRMS_ORIGIN: 'http://127.0.0.1:3002',
+      NEXT_PUBLIC_HRMS_FE_PORT: '3002',
       HRMS_FE_FORCE_LOCAL: '1',
       HRMS_FE_ORIGIN: 'http://127.0.0.1:3002',
       HRMS_FE_PORT: '3002',
