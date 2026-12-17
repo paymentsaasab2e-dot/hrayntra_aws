@@ -6,10 +6,10 @@
  * Override with HRMS_INTERNAL_URL / HRMS_PROXY_TARGET when HRMS runs elsewhere.
  */
 import http from 'http';
-import { getHrmsProxyTarget } from './startHrmsChild.js';
+import { ensureHrmsRunning, getHrmsProxyTarget } from './startHrmsChild.js';
 
-const MAX_CONNECT_ATTEMPTS = 4;
-const RETRY_DELAY_MS = 350;
+const MAX_CONNECT_ATTEMPTS = 5;
+const RETRY_DELAY_MS = 400;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,6 +70,7 @@ function proxyOnce(req, targetBase, bodyBuf) {
 
 export async function hrmsProxyMiddleware(req, res) {
   const targetBase = getHrmsProxyTarget();
+  const usingLoopbackChild = /127\.0\.0\.1|localhost/i.test(targetBase);
 
   let bodyBuf;
   try {
@@ -86,6 +87,8 @@ export async function hrmsProxyMiddleware(req, res) {
   }
 
   let lastErr = null;
+  let triedEnsure = false;
+
   for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt += 1) {
     try {
       const proxyRes = await proxyOnce(req, targetBase, bodyBuf);
@@ -95,9 +98,22 @@ export async function hrmsProxyMiddleware(req, res) {
     } catch (err) {
       lastErr = err;
       if (!isRetryableConnectError(err) || attempt >= MAX_CONNECT_ATTEMPTS) break;
+
       console.warn(
         `[hrms-proxy] ${err.message} → ${targetBase} (attempt ${attempt}/${MAX_CONNECT_ATTEMPTS}, retrying)`,
       );
+
+      // First refused connect on loopback: start/restart the Phase 2 HRMS child.
+      if (usingLoopbackChild && !triedEnsure) {
+        triedEnsure = true;
+        try {
+          const ok = await ensureHrmsRunning();
+          console.warn(`[hrms-proxy] ensureHrmsRunning → ${ok ? 'up' : 'still down'}`);
+        } catch (ensureErr) {
+          console.warn('[hrms-proxy] ensureHrmsRunning failed:', ensureErr?.message || ensureErr);
+        }
+      }
+
       await sleep(RETRY_DELAY_MS * attempt);
     }
   }
@@ -110,7 +126,8 @@ export async function hrmsProxyMiddleware(req, res) {
       target: targetBase,
       hint:
         'HRMS runs as a child of Phase 2 on HRMS_PORT (default 5002) inside the same host/container. ' +
-        'Set HRMS_INTERNAL_URL if HRMS is external. Ensure the HRMS child started (check logs for [hrms]).',
+        'Unset HRMS_SKIP_CHILD. Ensure hrms-backend/dist exists in the image. ' +
+        'Set HRMS_INTERNAL_URL only if HRMS is external.',
     });
   }
 }

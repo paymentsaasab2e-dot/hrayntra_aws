@@ -35,12 +35,16 @@ RUN cd hrms-backend \
 
 COPY . .
 
-RUN cd hrms-backend && npm run build
+# Compile HRMS so the Phase 2 child can `node dist/server.js` without ts-node-dev.
+RUN cd hrms-backend && npm run build \
+  && test -f dist/server.js \
+  && echo "HRMS dist ready"
 
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1
 # HRMS child listens on HRMS_PORT inside this container (not published).
 # Proxy uses http://127.0.0.1:${HRMS_PORT} unless HRMS_INTERNAL_URL is set.
+# Do NOT set HRMS_SKIP_CHILD=1 on employers testing/prod — roster APIs need the child.
 ENV HRMS_PORT=5002
 EXPOSE 5001
 
