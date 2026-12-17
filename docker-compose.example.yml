@@ -1,24 +1,45 @@
 # Copy to docker-compose.yml on your AWS server (not tracked by git).
 #   cp docker-compose.example.yml docker-compose.yml
 #
-# HRMS API is NOT a separate Compose service. Phase 2 spawns it as a child
-# process inside backendphase2 on HRMS_PORT (default 5002). The in-container
-# proxy target is http://127.0.0.1:${HRMS_PORT}. Only expose 5001 publicly.
-# Override with HRMS_INTERNAL_URL only if HRMS runs in another container/host.
+# Phase 2 = two containers only:
+#   - backendphase2 on :5001 — CRM + HRMS API/UI in-process (/api/hrms, /hrms-ui)
+#   - frontendphase2 on :3001 — employer UI; /hrms-app proxies to the API
+# No separate :5002 / :3002 child processes.
 
 services:
   backendphase2:
     build:
-      context: ./backendphase2
-      dockerfile: Dockerfile
+      # Monorepo context so the API image can include vendored HRMS UI for /hrms-ui.
+      context: .
+      dockerfile: backendphase2/Dockerfile
     container_name: hrayntra-backendphase2
     restart: unless-stopped
     env_file:
       - ./backendphase2/.env
+    environment:
+      - HRMS_INLINE=1
+      - HRMS_INLINE_FE=1
+      - RUNNING_IN_DOCKER=1
     ports:
       - "5001:5001"
     volumes:
       - backendphase2_uploads:/app/uploads
+
+  frontendphase2:
+    build:
+      context: ./frontphase2
+      dockerfile: Dockerfile
+    container_name: hrayntra-frontendphase2
+    restart: unless-stopped
+    environment:
+      - PORT=3001
+      - HRMS_INLINE_FE=1
+      - NEXT_PUBLIC_HRMS_ORIGIN=
+      - HRMS_FE_ORIGIN=
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backendphase2
 
   backend1:
     build:

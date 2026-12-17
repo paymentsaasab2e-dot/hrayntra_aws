@@ -5,11 +5,9 @@ import { useParams, useRouter } from 'next/navigation';
 import { getAccessToken, getTenantDbName, resolveApiBase } from '@/lib/api/core';
 
 /**
- * HRMS module in Phase 2 (same product line as CRM / Recruitment).
- * Phase 2 login only (SSO).
- *
- * Same-origin `/hrms-app` only — Phase 2 API serves HRMS UI in-process (no :3002).
- * Optional NEXT_PUBLIC_HRMS_ORIGIN still overrides for legacy child/debug setups.
+ * HRMS module in Phase 2 — same-origin SSO (no postMessage token / URL hash).
+ * Parent mints HRMS JWT via /hrms/session, writes localStorage; iframe reads it.
+ * Path sync with the iframe still uses postMessage (URL prefixes differ).
  */
 function resolveHrmsEmbed() {
   const configured = (
@@ -32,13 +30,14 @@ function resolveHrmsEmbed() {
     return { origin: window.location.origin, basePath: '/hrms-app' };
   }
 
-  // SSR placeholder — real values set on client before iframe mounts.
   return { origin: '', basePath: '/hrms-app' };
 }
 
-const BRIDGE_MSG = 'hrms:phase2-session';
 const NAV_MSG = 'hrms:navigate';
 const BRIDGE_CACHE_KEY = 'hrms:bridge-cache';
+/** Same key as hrms-frontend/src/shared/api.ts — same-origin shared storage. */
+const HRMS_TOKEN_KEY = 'hrms_token';
+const HRMS_USER_KEY = 'hrms_bridge_user';
 
 type BridgePayload = { token: string; user: unknown; cachedAt: number };
 
@@ -48,7 +47,6 @@ function readCachedBridge(): { token: string; user: unknown } | null {
     const raw = sessionStorage.getItem(BRIDGE_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BridgePayload;
-    // Reuse for 10 minutes to avoid re-bridging on soft remounts.
     if (!parsed?.token || Date.now() - (parsed.cachedAt || 0) > 10 * 60_000) return null;
     return { token: parsed.token, user: parsed.user };
   } catch {
@@ -67,10 +65,21 @@ function writeCachedBridge(token: string, user: unknown) {
   }
 }
 
+/** Same-origin handoff — iframe StoreProvider reads these keys directly. */
+function writeSharedHrmsSession(token: string, user: unknown) {
+  try {
+    localStorage.setItem(HRMS_TOKEN_KEY, token);
+    if (user != null) {
+      localStorage.setItem(HRMS_USER_KEY, JSON.stringify(user));
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 function isAllowedHrmsMessageOrigin(origin: string, embedOrigin: string) {
   if (!origin) return false;
   if (origin === embedOrigin) return true;
-  if (origin === 'http://localhost:3002' || origin === 'http://127.0.0.1:3002') return true;
   try {
     const host = new URL(origin).hostname.toLowerCase();
     return host.endsWith('.hryantra.com') || host.endsWith('.poyeso.com');
@@ -87,10 +96,8 @@ export default function HrmsEmbedPage() {
   const [bridge, setBridge] = useState<{ token: string; user: unknown } | null>(() => readCachedBridge());
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [iframeReady, setIframeReady] = useState(false);
-  /** Locked once — changing this remounts HRMS and re-hydrates the whole store. */
   const [stableSrc, setStableSrc] = useState<string | null>(null);
   const lastNavPathRef = useRef<string | null>(null);
-  /** True while parent URL is catching up to an iframe-driven navigation (avoid bounce-back). */
   const syncingFromIframeRef = useRef(false);
   const embedRef = useRef(resolveHrmsEmbed());
 
@@ -110,18 +117,19 @@ export default function HrmsEmbedPage() {
     return aliases[raw] || raw;
   }, [slug]);
 
-  // Build iframe URL once after bridge is ready (first path becomes the boot route).
+  // Boot iframe after shared localStorage session is written (no hash token).
   useEffect(() => {
     if (!bridge?.token || stableSrc) return;
     const embed = resolveHrmsEmbed();
     embedRef.current = embed;
     if (!embed.origin) return;
 
+    writeSharedHrmsSession(bridge.token, bridge.user);
+
     const root = `${embed.origin}${embed.basePath}`.replace(/\/$/, '');
     const url = new URL(`${root}${pathOnly === '/' ? '/' : pathOnly}`);
     url.searchParams.set('embed', '1');
     url.searchParams.set('sso', '1');
-    url.hash = `hrms_token=${encodeURIComponent(bridge.token)}`;
     setStableSrc(url.toString());
     lastNavPathRef.current = pathOnly;
   }, [bridge, pathOnly, stableSrc]);
@@ -135,10 +143,8 @@ export default function HrmsEmbedPage() {
         setBridgeError('Phase 2 session missing — log in to the employer workspace first.');
         return;
       }
-      // Warm cache is fine for UI; still refresh token in background.
       try {
         const tenantDbName = getTenantDbName() || '';
-        // Must use resolveApiBase() — LOCAL_API_BASE (127.0.0.1) fails on testing/prod.
         const apiBase = resolveApiBase();
         const res = await fetch(`${apiBase}/hrms/session`, {
           headers: {
@@ -160,6 +166,7 @@ export default function HrmsEmbedPage() {
         }
         if (!cancelled) {
           const next = { token: data.token as string, user: data.user };
+          writeSharedHrmsSession(next.token, next.user);
           setBridge(next);
           writeCachedBridge(next.token, next.user);
         }
@@ -176,14 +183,6 @@ export default function HrmsEmbedPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh once on mount; cache seeds state
   }, []);
 
-  const postSession = useCallback(() => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win || !bridge?.token) return;
-    const { origin } = embedRef.current;
-    if (!origin) return;
-    win.postMessage({ type: BRIDGE_MSG, token: bridge.token, user: bridge.user }, origin);
-  }, [bridge]);
-
   const postNavigate = useCallback(
     (path: string) => {
       const win = iframeRef.current?.contentWindow;
@@ -197,18 +196,11 @@ export default function HrmsEmbedPage() {
   );
 
   useEffect(() => {
-    if (iframeReady && bridge) postSession();
-  }, [iframeReady, bridge, postSession]);
-
-  // Client-side route inside the iframe instead of rewriting iframe.src.
-  useEffect(() => {
     if (!iframeReady || !stableSrc) return;
     if (lastNavPathRef.current === pathOnly) {
       syncingFromIframeRef.current = false;
       return;
     }
-    // Iframe already moved deeper (e.g. /employees → /employees/EMP-001). Parent React
-    // slug is still catching up via router.replace — do not yank the iframe back.
     if (syncingFromIframeRef.current) return;
     if (
       lastNavPathRef.current &&
@@ -222,19 +214,13 @@ export default function HrmsEmbedPage() {
 
   useEffect(() => {
     function onMessage(event: MessageEvent) {
-      const embedOrigin = embedRef.current.origin || (typeof window !== 'undefined' ? window.location.origin : '');
+      const embedOrigin =
+        embedRef.current.origin || (typeof window !== 'undefined' ? window.location.origin : '');
       if (!isAllowedHrmsMessageOrigin(event.origin, embedOrigin)) return;
-      if (event.data?.type === 'hrms:ready' || event.data?.type === 'hrms:need-session') {
-        postSession();
-        // Re-sync route after iframe boots / hot reloads (prefer last iframe path if ahead).
-        const syncPath = lastNavPathRef.current || pathOnly;
-        if (syncPath) postNavigate(syncPath);
-        return;
-      }
-      // Iframe internal navigation (e.g. /employees/xyz) → keep employer URL on /hrms/...
+
+      // Path sync only — session is same-origin localStorage (no token postMessage).
       if (event.data?.type === 'hrms:path-changed' && typeof event.data.path === 'string') {
         let nextPath = event.data.path.startsWith('/') ? event.data.path : `/${event.data.path}`;
-        // Alias map (must match HRMS AppShell) — exact keys only
         const aliases: Record<string, string> = {
           '/holidays': '/time-off',
           '/holiday': '/time-off',
@@ -246,8 +232,6 @@ export default function HrmsEmbedPage() {
         const nextUrl = nextPath === '/' ? '/hrms' : `/hrms${nextPath}`;
         lastNavPathRef.current = nextPath;
         if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
-          // Use Next router so useParams/pathOnly stay in sync. history.replaceState alone
-          // left pathOnly stale and the navigate effect bounced the iframe back to the list.
           syncingFromIframeRef.current = true;
           router.replace(nextUrl);
         }
@@ -255,7 +239,7 @@ export default function HrmsEmbedPage() {
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postSession, postNavigate, pathOnly, router]);
+  }, [pathOnly, router]);
 
   if (bridgeError) {
     return (
@@ -275,8 +259,6 @@ export default function HrmsEmbedPage() {
   }
 
   return (
-    // overflow-auto (not hidden) so HRMS modals/drawers with position:fixed are not clipped
-    // if the iframe document paints outside its box during transitions.
     <div className="relative flex h-[calc(100vh-3.5rem-var(--ph2-impersonation-banner-h,0px))] min-h-0 w-full flex-col overflow-auto bg-white">
       <iframe
         ref={iframeRef}
@@ -286,7 +268,6 @@ export default function HrmsEmbedPage() {
         allow="geolocation; clipboard-read; clipboard-write"
         onLoad={() => {
           setIframeReady(true);
-          postSession();
           postNavigate(pathOnly);
         }}
       />

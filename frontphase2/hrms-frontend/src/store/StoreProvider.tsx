@@ -224,7 +224,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (typeof window === 'undefined') return
 
-    const BRIDGE_MSG = 'hrms:phase2-session'
+    const HRMS_USER_KEY = 'hrms_bridge_user'
     let cancelled = false
     let bridgeHandled = false
 
@@ -253,28 +253,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         })
     }
 
-    function onBridgeMessage(event: MessageEvent) {
-      // Parent is Phase 2 (localhost:3001)
-      const okOrigin =
-        event.origin.includes('localhost:3001') ||
-        event.origin.includes('127.0.0.1:3001') ||
-        event.origin.includes('hryantra.com')
-      if (!okOrigin) return
-      if (event.data?.type !== BRIDGE_MSG || !event.data?.token) return
-      applyBridgePayload(event.data.token, event.data.user)
-    }
-
-    window.addEventListener('message', onBridgeMessage)
-    // Ask parent for session when embedded
-    try {
-      if (window.self !== window.top) {
-        window.parent.postMessage({ type: 'hrms:ready' }, '*')
-        window.parent.postMessage({ type: 'hrms:need-session' }, '*')
-      }
-    } catch {
-      /* ignore */
-    }
-
     async function restoreSession() {
       const rawSession = localStorage.getItem(AUTH_STORAGE_KEY)
       // Always unblock the shell — never leave "Loading workspace session..." forever
@@ -284,13 +262,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }, 2_500)
 
       try {
-        // SSO from Phase 2 parent: token in URL hash (preferred) or postMessage
+        // Same-origin SSO: Phase 2 parent writes hrms_token (+ optional user) to localStorage.
+        const sharedToken = localStorage.getItem(HRMS_TOKEN_KEY)
+        if (sharedToken) {
+          let sharedUser: any = null
+          try {
+            const rawUser = localStorage.getItem(HRMS_USER_KEY)
+            if (rawUser) sharedUser = JSON.parse(rawUser)
+          } catch {
+            /* ignore */
+          }
+          applyBridgePayload(sharedToken, sharedUser)
+          return
+        }
+
+        // Legacy fallback: token in URL hash (older embeds)
         const hash = typeof window !== 'undefined' ? window.location.hash || '' : ''
         const hashMatch = hash.match(/hrms_token=([^&]+)/)
         if (hashMatch?.[1]) {
           const bridged = decodeURIComponent(hashMatch[1])
           applyBridgePayload(bridged)
-          // Clean hash so token is not left in the address bar inside the iframe
           try {
             const clean = window.location.pathname + window.location.search
             window.history.replaceState(null, '', clean)
@@ -300,30 +291,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return
         }
 
-        const params = new URLSearchParams(window.location.search)
-        const waitForSso = params.get('sso') === '1' || params.get('embed') === '1'
-        if (waitForSso && !localStorage.getItem(HRMS_TOKEN_KEY)) {
-          // Parent posts session on iframe load; allow enough time after compile/reload.
-          await new Promise<void>((resolve) => {
-            const started = Date.now()
-            const tick = () => {
-              if (cancelled || bridgeHandled || localStorage.getItem(HRMS_TOKEN_KEY)) {
-                resolve()
-                return
-              }
-              if (Date.now() - started >= 2_500) {
-                resolve()
-                return
-              }
-              window.setTimeout(tick, 40)
-            }
-            tick()
-          })
-          if (bridgeHandled || cancelled) return
-        }
-
         const latestToken = localStorage.getItem(HRMS_TOKEN_KEY)
-        // Unblock UI before profile fetch — HRMS API may be down (ECONNREFUSED :5002).
+        // Unblock UI before profile fetch.
         if (!cancelled) setSessionReady(true)
 
         if (latestToken) {
@@ -371,7 +340,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     void restoreSession()
     return () => {
       cancelled = true
-      window.removeEventListener('message', onBridgeMessage)
     }
   }, [applyAuthSession])
 

@@ -1,9 +1,11 @@
-# Copy to backendphase2/Dockerfile on AWS (not tracked by git).
+# Preferred: build from repo root (see docker-compose.example.yml):
+#   docker compose build backendphase2
+#   # dockerfile: backendphase2/Dockerfile  context: .
 #
-# HRMS is vendored at ./hrms-backend (Phase 2 module). Normal compose build of
-# backendphase2 starts CRM + HRMS API in one container — no separate Phase 3 service.
+# Or copy to backendphase2/Dockerfile and keep context=./backendphase2
+# (then HRMS UI inline needs hrms-frontend copied into the image another way).
 #
-#   cp Dockerfile.example Dockerfile
+# One process: CRM + HRMS API (/api/hrms) + HRMS UI (/hrms-ui). No :5002/:3002 children.
 
 FROM node:22-bookworm-slim
 
@@ -19,40 +21,40 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
   && rm -rf /var/lib/apt/lists/*
 
-COPY package*.json ./
-COPY prisma ./prisma
+# --- Paths work for context=. (repo root) or context=./backendphase2 ---
+COPY backendphase2/package*.json ./
+COPY backendphase2/prisma ./prisma
+RUN npm config set legacy-peer-deps true \
+  && npm install --legacy-peer-deps \
+  && npx prisma generate
 
-RUN npm config set legacy-peer-deps true
-RUN npm install --legacy-peer-deps
-RUN npx prisma generate
-
-# Vendored HRMS API (same image as Phase 2)
-# Install with devDependencies so `tsc` is available for the image build step.
-COPY hrms-backend/package*.json ./hrms-backend/
-COPY hrms-backend/prisma ./hrms-backend/prisma
-COPY hrms-backend/tsconfig.json ./hrms-backend/tsconfig.json
+COPY backendphase2/hrms-backend/package*.json ./hrms-backend/
+COPY backendphase2/hrms-backend/prisma ./hrms-backend/prisma
+COPY backendphase2/hrms-backend/tsconfig.json ./hrms-backend/tsconfig.json
 RUN cd hrms-backend \
   && npm install --legacy-peer-deps \
   && npx prisma generate
 
-COPY . .
+COPY backendphase2/ ./
 
-# Compile HRMS once at image build — runtime only runs `node dist/server.js`.
-# tsconfig sets ignoreDeprecations=6.0 for TypeScript 6 + moduleResolution=node (TS5107).
 RUN cd hrms-backend \
   && npm run build \
   && test -f dist/server.js \
   && echo "HRMS dist ready"
 
+# Vendored HRMS UI for in-process /hrms-ui (same-origin embed via FE /hrms-app).
+COPY frontphase2/hrms-frontend ./hrms-frontend
+RUN cd hrms-frontend \
+  && npm ci \
+  && HRMS_BASE_PATH=/hrms-app NEXT_TELEMETRY_DISABLED=1 npm run build \
+  && test -f .next/BUILD_ID \
+  && echo "HRMS UI build ready"
+
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1
-# Default: HRMS API mounts in-process under /api/hrms (no :5002 child).
 ENV HRMS_INLINE=1
-# HRMS UI in-process under /hrms-ui needs frontphase2/hrms-frontend built into this image.
-# If the UI package is not present, set HRMS_INLINE_FE=0 and run the FE child, or serve UI from the FE container.
 ENV HRMS_INLINE_FE=1
-# Legacy child port (only used when HRMS_INLINE=0).
-ENV HRMS_PORT=5002
+ENV HRMS_FRONTEND_PATH=/app/hrms-frontend
 EXPOSE 5001
 
 CMD ["node", "src/server.js"]

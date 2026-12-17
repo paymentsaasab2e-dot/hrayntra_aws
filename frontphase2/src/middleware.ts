@@ -7,7 +7,7 @@ const PUBLIC_ROUTES = [
   '/forgot-password',
   '/reset-password',
   '/api',
-  // HRMS iframe + rewritten assets (SSO token is in hash / postMessage, not Phase 2 cookie gate)
+  // HRMS embed UI (same-origin SSO via localStorage; /hrms shell stays behind Phase 2 login)
   '/hrms-app',
   '/client-review',
   '/interview-rsvp',

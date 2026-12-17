@@ -1,6 +1,8 @@
 # HRMS API — Phase 2 module
 
 Vendored into `backendphase2/hrms-backend` so a normal Phase 2 deploy
-(`COPY . .` / compose build of backendphase2) includes HRMS like CRM.
+includes HRMS like CRM.
 
-Started automatically by `src/hrms/startHrmsChild.js` — no separate Phase 3 service.
+Default: mounted **in-process** under `/api/hrms` (`HRMS_INLINE=1`) — no `:5002` child.
+Keep `/api/v1/hrms-proxy` as a gateway alias. Prisma stays on `.prisma/hrms-client`
+(separate from CRM — do not merge schemas casually).

@@ -1,6 +1,5 @@
 # Matches testing's simple frontendphase2 Dockerfile shape.
-# Vendored HRMS lives in ./hrms-frontend and is NOT part of `next build`
-# (excluded in tsconfig). It is built/started by `npm start` → start-with-hrms.
+# One FE process on :3001 — HRMS UI is same-origin /hrms-app → API /hrms-ui (no :3002).
 #
 #   cp Dockerfile.example Dockerfile
 
@@ -14,8 +13,10 @@ ENV DOCKER=1
 ENV NODE_OPTIONS=--max-old-space-size=6144
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
-ENV HRMS_FE_FORCE_LOCAL=1
-ENV HRMS_FE_ORIGIN=http://127.0.0.1:3002
+# Same-origin embed — do not point at a separate HRMS FE port.
+ENV NEXT_PUBLIC_HRMS_ORIGIN=
+ENV HRMS_FE_ORIGIN=
+ENV HRMS_INLINE_FE=1
 ENV HRMS_BASE_PATH=/hrms-app
 
 RUN apt-get update \
@@ -35,15 +36,8 @@ RUN npm ci
 
 COPY . .
 
-# Phase 2 only — hrms-frontend is excluded from this tsconfig/next build
+# Phase 2 employer UI only — HRMS pages are served by the API (/hrms-ui).
 RUN npm run build
-
-# Pre-build vendored HRMS UI so first container start is fast.
-# Non-fatal: start-with-hrms.mjs will retry / fall back to CRM-only.
-RUN cd hrms-frontend \
-  && npm ci \
-  && HRMS_BASE_PATH=/hrms-app NEXT_TELEMETRY_DISABLED=1 npm run build \
-  || echo "[docker] HRMS UI prebuild skipped — will retry at container start"
 
 EXPOSE 3001
 CMD ["npm", "run", "start"]

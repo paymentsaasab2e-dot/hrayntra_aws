@@ -1,7 +1,8 @@
 # HRMS UI — Phase 2 module
 
-Vendored into `frontphase2/hrms-frontend` so a normal Phase 2 frontend deploy
-includes HRMS like CRM / Recruitment.
+Vendored into `frontphase2/hrms-frontend`.
 
-Started by `npm start` → `scripts/start-with-hrms.mjs` (sibling on :3002, basePath `/hrms-app`).
-No separate Phase 3 container or URL.
+Default: served **in-process** by Phase 2 API under `/hrms-ui/hrms-app` (`HRMS_INLINE_FE=1`).
+Employer shell uses same-origin `/hrms` → `/hrms-app` (no `:3002` sibling).
+
+SSO: Phase 2 writes `hrms_token` to `localStorage`; the embed reads it (no postMessage token / URL hash).

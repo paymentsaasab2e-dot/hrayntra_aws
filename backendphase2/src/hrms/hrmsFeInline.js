@@ -25,9 +25,9 @@ function resolveHrmsFeRoot() {
   const frontphase2 = path.join(repoRoot, 'frontphase2');
   const candidates = [
     process.env.HRMS_FRONTEND_PATH,
+    path.join(phase2Root, 'hrms-frontend'),
     path.join(frontphase2, 'hrms-frontend'),
     path.join(repoRoot, 'frontphase3', 'hrms-frontend'),
-    path.join(phase2Root, 'hrms-frontend'),
   ].filter(Boolean);
   for (const candidate of candidates) {
     const resolved = path.resolve(candidate);
