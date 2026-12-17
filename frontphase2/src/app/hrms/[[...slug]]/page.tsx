@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { getAccessToken, getTenantDbName, resolveApiBase } from '@/lib/api/core';
 
 /**
@@ -89,6 +89,7 @@ function isAllowedHrmsMessageOrigin(origin: string, embedOrigin: string) {
 
 export default function HrmsEmbedPage() {
   const params = useParams<{ slug?: string[] }>();
+  const router = useRouter();
   const slug = Array.isArray(params?.slug) ? params.slug : [];
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [bridge, setBridge] = useState<{ token: string; user: unknown } | null>(() => readCachedBridge());
@@ -97,6 +98,8 @@ export default function HrmsEmbedPage() {
   /** Locked once — changing this remounts HRMS and re-hydrates the whole store. */
   const [stableSrc, setStableSrc] = useState<string | null>(null);
   const lastNavPathRef = useRef<string | null>(null);
+  /** True while parent URL is catching up to an iframe-driven navigation (avoid bounce-back). */
+  const syncingFromIframeRef = useRef(false);
   const embedRef = useRef(resolveHrmsEmbed());
 
   const pathOnly = useMemo(() => {
@@ -208,7 +211,20 @@ export default function HrmsEmbedPage() {
   // Client-side route inside the iframe instead of rewriting iframe.src.
   useEffect(() => {
     if (!iframeReady || !stableSrc) return;
-    if (lastNavPathRef.current === pathOnly) return;
+    if (lastNavPathRef.current === pathOnly) {
+      syncingFromIframeRef.current = false;
+      return;
+    }
+    // Iframe already moved deeper (e.g. /employees → /employees/EMP-001). Parent React
+    // slug is still catching up via router.replace — do not yank the iframe back.
+    if (syncingFromIframeRef.current) return;
+    if (
+      lastNavPathRef.current &&
+      pathOnly !== '/' &&
+      lastNavPathRef.current.startsWith(`${pathOnly}/`)
+    ) {
+      return;
+    }
     postNavigate(pathOnly);
   }, [pathOnly, iframeReady, stableSrc, postNavigate]);
 
@@ -218,14 +234,15 @@ export default function HrmsEmbedPage() {
       if (!isAllowedHrmsMessageOrigin(event.origin, embedOrigin)) return;
       if (event.data?.type === 'hrms:ready' || event.data?.type === 'hrms:need-session') {
         postSession();
-        // Re-sync route after iframe boots / hot reloads.
-        if (pathOnly) postNavigate(pathOnly);
+        // Re-sync route after iframe boots / hot reloads (prefer last iframe path if ahead).
+        const syncPath = lastNavPathRef.current || pathOnly;
+        if (syncPath) postNavigate(syncPath);
         return;
       }
       // Iframe internal navigation (e.g. /employees/xyz) → keep employer URL on /hrms/...
       if (event.data?.type === 'hrms:path-changed' && typeof event.data.path === 'string') {
         let nextPath = event.data.path.startsWith('/') ? event.data.path : `/${event.data.path}`;
-        // Alias map (must match HRMS AppShell)
+        // Alias map (must match HRMS AppShell) — exact keys only
         const aliases: Record<string, string> = {
           '/holidays': '/time-off',
           '/holiday': '/time-off',
@@ -237,13 +254,16 @@ export default function HrmsEmbedPage() {
         const nextUrl = nextPath === '/' ? '/hrms' : `/hrms${nextPath}`;
         lastNavPathRef.current = nextPath;
         if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
-          window.history.replaceState(null, '', nextUrl);
+          // Use Next router so useParams/pathOnly stay in sync. history.replaceState alone
+          // left pathOnly stale and the navigate effect bounced the iframe back to the list.
+          syncingFromIframeRef.current = true;
+          router.replace(nextUrl);
         }
       }
     }
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [postSession, postNavigate, pathOnly]);
+  }, [postSession, postNavigate, pathOnly, router]);
 
   if (bridgeError) {
     return (

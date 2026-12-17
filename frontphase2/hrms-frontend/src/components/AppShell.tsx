@@ -236,21 +236,29 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     if (path === '/hrms-app' || path.startsWith('/hrms-app/')) {
       path = path.slice('/hrms-app'.length) || '/'
     }
-    // Common aliases → real App Router pages
+    // Common aliases → real App Router pages (longest keys first; avoid /employee matching /employees)
     const aliases: Record<string, string> = {
       '/holidays': '/time-off',
       '/holiday': '/time-off',
       '/shifts': '/roster',
       '/shift': '/roster',
+      '/employees': '/employees',
       '/employee': '/employees',
-      '/org': '/org-structure',
+      '/org-structure': '/org-structure',
       '/orgchart': '/org-chart',
+      '/org': '/org-structure',
+      '/my-exit': '/my-exit',
       '/exit': '/my-exit',
+      '/separations': '/separations',
       '/separation': '/separations',
     }
     if (aliases[path]) return aliases[path]
-    for (const [from, to] of Object.entries(aliases)) {
-      if (path.startsWith(`${from}/`)) return `${to}${path.slice(from.length)}`
+    const keys = Object.keys(aliases).sort((a, b) => b.length - a.length)
+    for (const from of keys) {
+      if (path === from) return aliases[from]
+      if (path.startsWith(`${from}/`)) {
+        return `${aliases[from]}${path.slice(from.length)}`
+      }
     }
     return path
   }, [])
