@@ -8,8 +8,8 @@
 services:
   backendphase2:
     build:
-      context: .
-      dockerfile: backendphase2/Dockerfile
+      context: ./backendphase2
+      dockerfile: Dockerfile
     container_name: hrayntra-backendphase2
     restart: unless-stopped
     env_file:

@@ -1,6 +1,5 @@
-# Phase 2 backend = CRM/Recruitment + People API (one container).
-# People is an extra module under backendphase2 — same install/start as the rest.
-#   docker compose build backendphase2   # context: .  dockerfile: backendphase2/Dockerfile
+# Tracked copy of Dockerfile (same content). Compose uses backendphase2/Dockerfile.
+# Build context must be ./backendphase2 — not the repo root.
 
 FROM node:22-bookworm-slim
 
@@ -16,13 +15,25 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
   && rm -rf /var/lib/apt/lists/*
 
-COPY backendphase2/ ./
+COPY package*.json ./
+COPY prisma ./prisma
+COPY hrms-backend/package*.json ./hrms-backend/
+COPY hrms-backend/prisma ./hrms-backend/prisma
+COPY hrms-backend/tsconfig.json ./hrms-backend/tsconfig.json
+COPY scripts/ensure-hrms-module.mjs ./scripts/ensure-hrms-module.mjs
 
-# One Phase 2 setup: CRM deps + People module prepare (no separate HRMS image/build).
 RUN npm config set legacy-peer-deps true \
   && SKIP_HRMS_PREPARE=1 npm install --legacy-peer-deps \
+  && npx prisma generate
+
+COPY . .
+
+RUN SKIP_HRMS_PREPARE=1 npm install --legacy-peer-deps \
   && npx prisma generate \
-  && node scripts/ensure-hrms-module.mjs
+  && node scripts/ensure-hrms-module.mjs \
+  && test -f hrms-backend/dist/server.js \
+  && test -d node_modules/.prisma/hrms-client \
+  && echo "Phase 2 + People API ready"
 
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1

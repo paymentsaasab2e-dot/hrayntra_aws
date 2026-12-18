@@ -60,10 +60,18 @@ function ensureCompiled(hrmsRoot) {
   }
 
   console.log('[hrms-inline] Compiling People module (once)…');
-  const r = spawnSync('npx', ['tsc', '-p', 'tsconfig.json'], {
+  const localTsc = path.join(hrmsRoot, 'node_modules', 'typescript', 'bin', 'tsc');
+  const tscArgs = fs.existsSync(localTsc)
+    ? [localTsc, '-p', 'tsconfig.json']
+    : null;
+  if (!tscArgs) {
+    throw new Error(
+      '[hrms-inline] People typescript missing. From backendphase2 run: npm run hrms:prepare',
+    );
+  }
+  const r = spawnSync(process.execPath, tscArgs, {
     cwd: hrmsRoot,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
     env: process.env,
   });
   if (r.status !== 0 || !fs.existsSync(distServer)) {
@@ -94,6 +102,22 @@ export async function ensureHrmsInline() {
     const distServer = ensureCompiled(hrmsRoot);
 
     const phase2Modules = path.join(phase2Root, 'node_modules');
+    const hrmsClient = path.join(phase2Modules, '.prisma', 'hrms-client');
+    if (!fs.existsSync(hrmsClient)) {
+      console.log('[hrms-inline] Generating People prisma client…');
+      const gen = spawnSync('npx', ['prisma', 'generate'], {
+        cwd: hrmsRoot,
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+        env: process.env,
+      });
+      if (gen.status !== 0 || !fs.existsSync(hrmsClient)) {
+        throw new Error(
+          `[hrms-inline] People prisma client missing at ${hrmsClient}. Run: npm run hrms:prepare`,
+        );
+      }
+    }
+
     if (fs.existsSync(phase2Modules)) {
       const parts = new Set(
         String(process.env.NODE_PATH || '')
