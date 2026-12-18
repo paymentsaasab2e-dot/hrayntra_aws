@@ -3,8 +3,37 @@ import { apiFetch } from './core';
 import type { BackendMatch } from './types';
 
 
+export type PipelineStageEntryPayload = {
+  id?: string;
+  candidateId?: string | null;
+  stageId?: string | null;
+  jobId?: string | null;
+  movedAt?: string | null;
+  createdAt?: string | null;
+  candidate?: {
+    id?: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    avatar?: string | null;
+    currentTitle?: string | null;
+    currentCompany?: string | null;
+    experience?: number | null;
+    location?: string | null;
+    phone?: string | null;
+  } | null;
+};
+
+export type PipelineStageWithEntries = {
+  id: string;
+  name: string;
+  order?: number;
+  color?: string | null;
+  entries?: PipelineStageEntryPayload[] | null;
+};
+
 export const apiGetPipelineStages = async (jobId: string) => {
-  return apiFetch<Array<{ id: string; name: string; order?: number }>>(`/pipeline/job/${jobId}`, {
+  return apiFetch<PipelineStageWithEntries[]>(`/pipeline/job/${jobId}`, {
     auth: true,
   });
 };

@@ -10,21 +10,26 @@ const CANDIDATE_ACTIVITY_ENTITY = 'CANDIDATE';
 function mapStageToMatchStatus(stage) {
   const normalizedStage = String(stage || '').toLowerCase();
 
-  if (normalizedStage.includes('appl')) return 'REVIEWED';
-  if (normalizedStage.includes('review')) return 'REVIEWED';
+  if (normalizedStage.includes('reject')) return 'REJECTED';
+  if (normalizedStage.includes('hire') || normalizedStage.includes('place') || normalizedStage.includes('join')) {
+    return 'SELECTED';
+  }
+  if (normalizedStage.includes('offer')) return 'SHORTLISTED';
+  if (normalizedStage.includes('interview')) return 'SHORTLISTED';
   if (
     (normalizedStage.includes('submit') && normalizedStage.includes('client')) ||
     normalizedStage.includes('submitted_to_client')
   ) {
     return 'SHORTLISTED';
   }
-  if (normalizedStage.includes('shortlist')) return 'SHORTLISTED';
-  if (normalizedStage.includes('interview')) return 'SHORTLISTED';
-  if (normalizedStage.includes('offer')) return 'SHORTLISTED';
-  if (normalizedStage.includes('place')) return 'SHORTLISTED';
-  if (normalizedStage.includes('join')) return 'SHORTLISTED';
-  if (normalizedStage.includes('hire')) return 'SHORTLISTED';
-  if (normalizedStage.includes('reject')) return 'REJECTED';
+  if (
+    normalizedStage.includes('screen') ||
+    normalizedStage.includes('shortlist') ||
+    normalizedStage.includes('assess')
+  ) {
+    return 'SHORTLISTED';
+  }
+  if (normalizedStage.includes('appl') || normalizedStage.includes('review')) return 'REVIEWED';
 
   return 'REVIEWED';
 }
@@ -35,14 +40,21 @@ export const pipelineService = {
       where: { jobId },
       include: {
         entries: {
-          select: {
-            id: true,
-            candidateId: true,
-            stageId: true,
-            jobId: true,
-            movedAt: true,
-            movedById: true,
-            notes: true,
+          include: {
+            candidate: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+                avatar: true,
+                currentTitle: true,
+                currentCompany: true,
+                experience: true,
+                location: true,
+                phone: true,
+              },
+            },
             movedBy: {
               select: { id: true, name: true },
             },

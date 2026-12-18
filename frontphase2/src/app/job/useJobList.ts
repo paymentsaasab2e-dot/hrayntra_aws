@@ -1984,7 +1984,7 @@ export function useJobList() {
 
   const fetchJobCandidates = useCallback(async (jobId: string, backendJob?: any) => {
     const recruiterFallback = backendJob?.assignedTo?.name || 'Unassigned';
-    const pipelineSeed = extractPipelineJobCandidateItems(backendJob, recruiterFallback);
+    const pipelineSeedFromJob = extractPipelineJobCandidateItems(backendJob, recruiterFallback);
     const applicationSeed = extractApplicationsJobCandidateItems(
       backendJob?.applications,
       recruiterFallback,
@@ -1994,10 +1994,11 @@ export function useJobList() {
         isJobLinkedBackendMatch(match),
       )
       .map((match: any) => toJobCandidateItemFromApplied(match, recruiterFallback));
-    const initialSeed = mergeJobCandidateSeeds(pipelineSeed, applicationSeed, matchSeed);
-    // Paint pipeline stages immediately so Screening is correct before /matches returns.
+    // Job GET may omit pipeline entries (lean drawer). Still paint what we have immediately.
+    const initialSeed = mergeJobCandidateSeeds(pipelineSeedFromJob, applicationSeed, matchSeed);
     setJobCandidates(initialSeed);
     try {
+      // loadJobAppliedCandidates always re-fetches PipelineEntry rows and locks stages last.
       const merged = await loadJobAppliedCandidates(jobId, {
         pipelineSeed: initialSeed,
         getPipelineSeed: () => initialSeed,

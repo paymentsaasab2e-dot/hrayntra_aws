@@ -1,4 +1,8 @@
 import { apiCreateMatch, apiGetMatches, apiResolveMatchForSubmit, type BackendMatch } from './api';
+import {
+  apiGetPipelineStages,
+  type PipelineStageWithEntries,
+} from './api/pipeline';
 import type { JobCandidateItem } from '../components/drawers/JobDetailsDrawer';
 import { normalizeMatchDisplayScore } from '../components/matches/types';
 import {
@@ -542,7 +546,7 @@ export function extractPipelineJobCandidateItems(
     const entries = Array.isArray(stage?.entries) ? stage.entries : [];
     for (const entry of entries) {
       const c = entry?.candidate;
-      const id = c?.id ? String(c.id) : '';
+      const id = String(c?.id || (entry as { candidateId?: string })?.candidateId || '').trim();
       if (!id) continue;
       const fullName = `${c?.firstName || ''} ${c?.lastName || ''}`.trim() || '—';
       const row: JobCandidateItem = {
@@ -585,6 +589,84 @@ export function extractPipelineJobCandidateItems(
   }
 
   return sortJobCandidatesChronologically(Array.from(byId.values()));
+}
+
+/** Normalize GET /pipeline/job/:id payload (array or wrapped). */
+export function unwrapPipelineStagesPayload(response: unknown): PipelineStageWithEntries[] {
+  const payload = (response as { data?: unknown })?.data ?? response;
+  if (Array.isArray(payload)) return payload as PipelineStageWithEntries[];
+  if (payload && typeof payload === 'object') {
+    const nested = payload as { data?: unknown; stages?: unknown; items?: unknown };
+    if (Array.isArray(nested.data)) return nested.data as PipelineStageWithEntries[];
+    if (Array.isArray(nested.stages)) return nested.stages as PipelineStageWithEntries[];
+    if (Array.isArray(nested.items)) return nested.items as PipelineStageWithEntries[];
+  }
+  return [];
+}
+
+/**
+ * Authoritative per-job stage from PipelineEntry rows.
+ * Job GET often omits entries (lean drawer) — this map is what keeps Screening after refresh.
+ */
+export function buildJobPipelineStageLockMap(
+  stages: PipelineStageWithEntries[] | null | undefined,
+): Map<string, { stageName: string; order: number; movedAt?: string }> {
+  const map = new Map<string, { stageName: string; order: number; movedAt?: string }>();
+  const list = Array.isArray(stages) ? stages : [];
+  for (const stage of list) {
+    const stageName = String(stage?.name || '').trim();
+    if (!stageName) continue;
+    const order = Number(stage?.order);
+    const stageOrder = Number.isFinite(order) ? order : 0;
+    const entries = Array.isArray(stage?.entries) ? stage.entries : [];
+    for (const entry of entries) {
+      const id = String(entry?.candidateId || entry?.candidate?.id || '').trim();
+      if (!id) continue;
+      const prev = map.get(id);
+      if (prev && prev.order > stageOrder) continue;
+      map.set(id, {
+        stageName,
+        order: stageOrder,
+        movedAt: String(entry?.movedAt || entry?.createdAt || '').trim() || undefined,
+      });
+    }
+  }
+  return map;
+}
+
+/** Force job-drawer rows to use this job's PipelineEntry stage (not global candidate.stage). */
+export function applyJobPipelineStageLocks(
+  rows: JobCandidateItem[],
+  stages: PipelineStageWithEntries[] | null | undefined,
+): JobCandidateItem[] {
+  const lockMap = buildJobPipelineStageLockMap(stages);
+  if (lockMap.size === 0) return rows;
+  return rows.map((row) => {
+    const locked = lockMap.get(row.id);
+    if (!locked) return row;
+    const currentStage = resolveJobCandidateDisplayStage(locked.stageName);
+    return {
+      ...row,
+      currentStage,
+      stageLockedToJob: true,
+      isJobAppliedCandidate: isJobAppliedDisplayStage(currentStage),
+    };
+  });
+}
+
+/** Fetch pipeline stages+entries and build locked seed rows for this job. */
+export async function loadJobPipelineStageSeed(
+  jobId: string,
+  fallbackRecruiter = 'Unassigned',
+): Promise<{ stages: PipelineStageWithEntries[]; seed: JobCandidateItem[] }> {
+  try {
+    const response = await apiGetPipelineStages(jobId);
+    const stages = unwrapPipelineStagesPayload(response);
+    const seed = extractPipelineJobCandidateItems({ pipelineStages: stages }, fallbackRecruiter);
+    return { stages, seed };
+  } catch {
+    return { stages: [], seed: [] };
+  }
 }
 
 /** Overlay AI-tab engine scores onto applied rows so the job drawer matches Matches accuracy. */
@@ -631,14 +713,28 @@ export async function loadJobAppliedCandidates(
     onAppliedReady?: (rows: JobCandidateItem[]) => void;
   },
 ): Promise<JobCandidateItem[]> {
-  const response = await apiGetMatches({
-    jobId,
-    source: 'applied',
-    limit: 500,
-    ...(options?.runPipeline ? { runPipeline: '1' } : {}),
-    ...(options?.runPipeline && options?.refresh ? { refresh: '1' } : {}),
-  });
-  let matchRows = unwrapMatchRows(response);
+  const fallbackRecruiter = options?.fallbackRecruiter ?? 'Unassigned';
+
+  // Pipeline entries are the source of truth for this job's stage (Screening etc.).
+  // Fetch in parallel with matches — job GET often omits entries under lean drawer.
+  const [appliedSettled, pipelineSettled] = await Promise.allSettled([
+    apiGetMatches({
+      jobId,
+      source: 'applied',
+      limit: 500,
+      ...(options?.runPipeline ? { runPipeline: '1' } : {}),
+      ...(options?.runPipeline && options?.refresh ? { refresh: '1' } : {}),
+    }),
+    loadJobPipelineStageSeed(jobId, fallbackRecruiter),
+  ]);
+
+  let matchRows =
+    appliedSettled.status === 'fulfilled' ? unwrapMatchRows(appliedSettled.value) : [];
+  const pipelineBundle =
+    pipelineSettled.status === 'fulfilled'
+      ? pipelineSettled.value
+      : { stages: [] as PipelineStageWithEntries[], seed: [] as JobCandidateItem[] };
+
   try {
     const aiResponse = await apiGetMatches({
       jobId,
@@ -649,17 +745,16 @@ export async function loadJobAppliedCandidates(
   } catch {
     // Applied scores alone are still usable if AI list fails.
   }
+
   // Resolve seed AFTER awaits — parent job hydrate often finishes during match fetch.
   const seedFromGetter = options?.getPipelineSeed?.() ?? [];
-  const seed =
-    seedFromGetter.length > 0
-      ? seedFromGetter
-      : options?.pipelineSeed ?? [];
-  const merged = mergeJobCandidatesWithAppliedMatches(
-    seed,
-    matchRows,
-    options?.fallbackRecruiter ?? 'Unassigned',
+  const seed = mergeJobCandidateSeeds(
+    pipelineBundle.seed,
+    seedFromGetter.length > 0 ? seedFromGetter : options?.pipelineSeed ?? [],
   );
+  let merged = mergeJobCandidatesWithAppliedMatches(seed, matchRows, fallbackRecruiter);
+  // Always re-apply PipelineEntry locks last so matches / global CRM stage cannot wipe Screening.
+  merged = applyJobPipelineStageLocks(merged, pipelineBundle.stages);
   options?.onAppliedReady?.(merged);
   return merged;
 }
