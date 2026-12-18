@@ -1,6 +1,6 @@
 /**
  * People/HRMS API bootstrap for Phase 2 backend.
- * Always mounts in-process under /api/hrms — no :5002 child, no env flags.
+ * Always mounts in-process under /api/hrms — no child process, no :5002.
  */
 /** @type {Promise<null> | null} */
 let startInFlight = null;
@@ -26,7 +26,7 @@ export async function startHrmsChild() {
 }
 
 /**
- * Ensure in-process People/HRMS API is ready (used by proxy fallbacks).
+ * Ensure in-process People/HRMS API is ready.
  * @returns {Promise<boolean>}
  */
 export async function ensureHrmsRunning() {
@@ -38,15 +38,4 @@ export async function ensureHrmsRunning() {
     console.warn('[hrms] ensureHrmsRunning failed:', err?.message || err);
     return false;
   }
-}
-
-export function getHrmsProxyTarget() {
-  // Unused when in-process; kept for any legacy import sites.
-  const configured = String(
-    process.env.HRMS_INTERNAL_URL || process.env.HRMS_PROXY_TARGET || '',
-  )
-    .trim()
-    .replace(/\/$/, '');
-  if (configured) return configured;
-  return 'http://127.0.0.1:5002';
 }

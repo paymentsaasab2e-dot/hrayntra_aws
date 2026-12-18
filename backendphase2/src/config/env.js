@@ -237,20 +237,20 @@ export function resolveOauthCallbackOnThisApi(configured, callbackPath) {
   return configuredUrl;
 }
 
-/** Prefer .env PORT when the shell already has PORT=HRMS_PORT (dotenv won't override). */
+/** Prefer .env PORT=5001 when shell PORT was wrongly set for a legacy People process. */
 function resolvePhase2Port() {
-  const hrmsPort = String(process.env.HRMS_PORT || '5002').trim();
+  const legacyPeoplePorts = new Set(['5002', '3002']);
   let port = String(process.env.PORT || '').trim();
-  if (!port || port === hrmsPort) {
+  if (!port || legacyPeoplePorts.has(port)) {
     try {
       const file = fs.readFileSync(envFilePath, 'utf8');
       const match = file.match(/^PORT\s*=\s*["']?(\d+)/m);
-      if (match?.[1] && match[1] !== hrmsPort) port = match[1];
+      if (match?.[1] && !legacyPeoplePorts.has(match[1])) port = match[1];
     } catch {
       /* .env may be absent when the host injects vars */
     }
   }
-  if (!port || port === hrmsPort) port = '5001';
+  if (!port || legacyPeoplePorts.has(port)) port = '5001';
   process.env.PORT = port;
   return parseInt(port, 10);
 }

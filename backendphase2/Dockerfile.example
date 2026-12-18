@@ -1,5 +1,8 @@
-# Tracked copy of Dockerfile (same content). Compose uses backendphase2/Dockerfile.
-# Build context must be ./backendphase2 — not the repo root.
+# Prefer the tracked Dockerfile in this folder (same content).
+#   docker compose build backendphase2
+#   # context: ./backendphase2  dockerfile: Dockerfile
+#
+# Kept as Dockerfile.example only for older deploy scripts that still copy it.
 
 FROM node:22-bookworm-slim
 

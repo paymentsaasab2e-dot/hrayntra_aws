@@ -14,19 +14,9 @@ function resolveHrmsApiBase(): string {
     const onPhase2Embed =
       path.startsWith('/hrms-app') || port === '3001' || host.startsWith('employers.');
 
-    // Embedded in Phase 2 (or employers host): same-origin rewrite/proxy — ignore absolute env.
-    if (onPhase2Embed && !isLocal) {
-      // Prefer dedicated /api/hrms rewrite when present; proxy path is fallback for older gateways.
+    // Embedded in Phase 2 (or employers host): same-origin /api/hrms.
+    if (onPhase2Embed) {
       return `${window.location.origin}/api/hrms`;
-    }
-    if (onPhase2Embed && isLocal) {
-      return `${window.location.origin}/api/hrms`;
-    }
-
-    // Standalone People UI on :3002 — hit Phase 2 API directly (module Next has no /api/hrms rewrite).
-    if (isLocal && (port === '3002' || port === '')) {
-      if (env && /^https?:\/\//i.test(env)) return env;
-      return 'http://127.0.0.1:5001/api/hrms';
     }
 
     if (!isLocal && (host.endsWith('.hryantra.com') || host.endsWith('.poyeso.com'))) {
@@ -35,7 +25,7 @@ function resolveHrmsApiBase(): string {
 
     if (env) return env;
   }
-  // SSR / unknown — prefer Phase 2 mount (not legacy :5002).
+  // SSR / unknown — Phase 2 People API mount.
   return env || 'http://127.0.0.1:5001/api/hrms';
 }
 

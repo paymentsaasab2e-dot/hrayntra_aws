@@ -1,59 +1,14 @@
 /**
- * Phase 2 → HRMS session bridge (tenant module, same pattern as CRM / Recruitment).
+ * Phase 2 → People/HRMS session bridge (tenant module, same pattern as CRM / Recruitment).
  *
- * Authenticated Phase 2 users (resolved from the **tenant DB** by authMiddleware)
- * get an HRMS JWT. HRMS data is scoped by tenantDbName like other employer modules.
+ * Authenticated Phase 2 users get an HRMS JWT. No remote :5002 HTTP bridge.
  */
 import express from 'express';
-import http from 'http';
-import https from 'https';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import { getHqEnabledModules } from '../modules/setting/recruitmentMode.service.js';
-import { getHrmsProxyTarget } from './startHrmsChild.js';
 import { bridgeFromPhase2User, bridgeHrmsSessionInline } from './hrmsInlineBridge.js';
 
 const router = express.Router();
-
-function postJson(url, body, headers = {}) {
-  return new Promise((resolve, reject) => {
-    const u = new URL(url);
-    const payload = JSON.stringify(body);
-    const lib = u.protocol === 'https:' ? https : http;
-    const req = lib.request(
-      {
-        protocol: u.protocol,
-        hostname: u.hostname,
-        port: u.port || (u.protocol === 'https:' ? 443 : 80),
-        path: u.pathname + u.search,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload),
-          ...headers,
-        },
-      },
-      (res) => {
-        const chunks = [];
-        res.on('data', (c) => chunks.push(c));
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8');
-          let data = {};
-          try {
-            data = text ? JSON.parse(text) : {};
-          } catch {
-            data = { raw: text };
-          }
-          resolve({ status: res.statusCode || 502, data });
-        });
-      },
-    );
-    req.on('error', reject);
-    req.setTimeout(8_000, () => {
-      req.destroy(new Error('HRMS bridge timeout'));
-    });
-    req.end(payload);
-  });
-}
 
 function bridgeSecret() {
   return (
@@ -83,10 +38,6 @@ router.get('/session', authMiddleware, async (req, res) => {
     }
 
     const secret = bridgeSecret();
-    const roleName =
-      req.user?.systemRole?.roleName ||
-      (typeof req.user?.role === 'string' ? req.user.role : req.user?.role?.name) ||
-      '';
     const displayName =
       req.user?.name ||
       [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') ||
@@ -107,32 +58,7 @@ router.get('/session', authMiddleware, async (req, res) => {
       console.warn('[hrms-session] tenant-user bridge failed:', tenantErr?.message || tenantErr);
     }
 
-    // 2) Optional: live HRMS Express child (when running).
-    let httpError = null;
-    try {
-      const target = `${getHrmsProxyTarget()}/api/auth/phase2-bridge`;
-      const { status, data } = await postJson(target, {
-        email,
-        displayName,
-        roleHint: roleName,
-        secret,
-        tenantDbName,
-      });
-      if (status < 400 && data?.token) {
-        return res.json({
-          success: true,
-          token: data.token,
-          user: data.user,
-          tenantDbName,
-          via: 'hrms-http',
-        });
-      }
-      httpError = data?.message || `HRMS bridge HTTP ${status}`;
-    } catch (err) {
-      httpError = err?.message || String(err);
-    }
-
-    // 3) Last resort: shared-DB mongo lookup.
+    // 2) Fallback: shared-DB mongo lookup.
     try {
       const bridged = await bridgeHrmsSessionInline({
         email,
@@ -148,15 +74,11 @@ router.get('/session', authMiddleware, async (req, res) => {
         via: 'inline-mongo',
       });
     } catch (inlineErr) {
-      console.error('[hrms-session] http:', httpError, '| inline:', inlineErr?.message || inlineErr);
+      console.error('[hrms-session] inline:', inlineErr?.message || inlineErr);
       return res.status(502).json({
         success: false,
-        message:
-          inlineErr?.message ||
-          httpError ||
-          'HRMS session bridge failed for this tenant',
+        message: inlineErr?.message || 'HRMS session bridge failed for this tenant',
         detail: {
-          http: httpError,
           inline: inlineErr?.message || String(inlineErr),
           tenantDbName,
         },

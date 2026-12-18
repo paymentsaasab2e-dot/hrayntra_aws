@@ -18,9 +18,9 @@ const nextConfig: NextConfig = {
         assetPrefix: embedBasePath,
       }
     : {}),
-  // Phase 2 same-origin rewrite (/hrms-app) + direct localhost embeds
+  // Phase 2 same-origin rewrite (/hrms-app) + localhost embeds on :3001
   allowedDevOrigins: ['127.0.0.1', 'localhost', 'localhost:3001', '127.0.0.1:3001'],
-  // Standalone :3002 safety net — browser calls /api/hrms/* → Phase 2 API.
+  // Same-origin /api/hrms → Phase 2 backend when People UI is served under /hrms-app.
   async rewrites() {
     const backendRoot = (
       process.env.BACKEND_INTERNAL_URL ||

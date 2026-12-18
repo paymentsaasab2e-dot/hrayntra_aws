@@ -9,13 +9,8 @@ import { attachSessionSocket } from './socket/sessionSocket.js';
 import { sessionService } from './modules/session/session.service.js';
 import { startAlertScheduler } from './modules/setting/alert-scheduler.service.js';
 import { startHrmsChild } from './hrms/startHrmsChild.js';
-import { startHrmsFrontendChild } from './hrms/startHrmsFrontendChild.js';
 
 const PORT = env.PORT || 5001;
-/** @type {import('child_process').ChildProcess | null} */
-let hrmsChild = null;
-/** @type {import('child_process').ChildProcess | null} */
-let hrmsFeChild = null;
 
 // Safety net: a transient DB/network outage in a background job (session
 // cleanup, alert scheduler, etc.) should log — not crash the whole server.
@@ -69,8 +64,6 @@ function startServer() {
   console.log('[session] Socket.IO attached for single active session');
 
   setInterval(() => {
-    // Background maintenance must never crash the server on a transient DB
-    // outage — swallow and log rejections instead of leaving them unhandled.
     Promise.resolve()
       .then(() => sessionService.runInactivityCleanup())
       .catch((err) => console.warn('[session] inactivity cleanup skipped:', err?.message || err));
@@ -81,21 +74,10 @@ function startServer() {
 
   startAlertScheduler();
 
-  // Phase 3 HRMS API + UI — same process tree (shared backendphase2/.env)
-  startHrmsChild()
-    .then((child) => {
-      hrmsChild = child;
-    })
-    .catch((err) => {
-      console.warn('[hrms] failed to start API child:', err?.message || err);
-    });
-  startHrmsFrontendChild()
-    .then((child) => {
-      hrmsFeChild = child;
-    })
-    .catch((err) => {
-      console.warn('[hrms-fe] failed to start UI child:', err?.message || err);
-    });
+  // People/HRMS API — in-process under /api/hrms (UI is on frontendphase2)
+  startHrmsChild().catch((err) => {
+    console.warn('[hrms] failed to mount People/HRMS API:', err?.message || err);
+  });
 
   let isShuttingDown = false;
 
@@ -104,21 +86,6 @@ function startServer() {
       return;
     }
     isShuttingDown = true;
-
-    if (hrmsChild && !hrmsChild.killed) {
-      try {
-        hrmsChild.kill();
-      } catch {
-        // ignore
-      }
-    }
-    if (hrmsFeChild && !hrmsFeChild.killed) {
-      try {
-        hrmsFeChild.kill();
-      } catch {
-        // ignore
-      }
-    }
 
     await new Promise((resolve) => {
       httpServer.close(() => resolve());
@@ -147,7 +114,7 @@ function startServer() {
     );
     console.log(`Health check: http://localhost:${PORT}/health`);
     console.log(`People/HRMS API: http://localhost:${PORT}/api/hrms (in-process)`);
-    console.log('People/HRMS UI: frontendphase2 /hrms → /hrms-app (not on this API)');
+    console.log('People/HRMS UI: frontendphase2 /hrms → /hrms-app');
     console.log(`Invite/email login links use FRONTEND_URL: ${env.FRONTEND_URL}`);
     if (
       env.NODE_ENV === 'production' &&
@@ -163,9 +130,7 @@ function startServer() {
     if (error?.code === 'EADDRINUSE') {
       console.error(`Port ${PORT} is already in use.`);
       console.error('Stop the old backend process using this port, then run the server again.');
-      console.error(
-        `PowerShell tip: pnpm dev:stop`
-      );
+      console.error(`PowerShell tip: pnpm dev:stop`);
       shutdown(1);
       return;
     }

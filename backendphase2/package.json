@@ -19,7 +19,7 @@
     "start": "node --dns-result-order=ipv4first --import ./src/prefer-ipv4.mjs src/server.js",
     "start:tsx": "node --dns-result-order=ipv4first --import ./src/prefer-ipv4.mjs ./node_modules/tsx/dist/cli.mjs src/server.js",
     "prestart": "node scripts/prestart-check.mjs",
-    "postinstall": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('prisma/schema.prisma')){console.log('[postinstall] skip prisma generate');process.exit(0)}cp.execSync('npx prisma generate',{stdio:'inherit'});if(fs.existsSync('hrms-backend/package.json')&&!process.env.SKIP_HRMS_PREPARE){try{cp.execSync('node scripts/ensure-hrms-module.mjs',{stdio:'inherit'})}catch(e){console.warn('[postinstall] hrms prepare deferred:',e.message)}}\"",
+    "postinstall": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('prisma/schema.prisma')){console.log('[postinstall] skip prisma generate');process.exit(0)}cp.execSync('npx prisma generate',{stdio:'inherit'})\"",
     "prisma:generate": "prisma generate",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",

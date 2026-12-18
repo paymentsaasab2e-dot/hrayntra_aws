@@ -105,9 +105,7 @@ const nextConfig = {
       './node_modules/.pnpm/**/node_modules/@superdoc/docx-engine/dist/**/*',
     ],
   },
-  // HRMS UI is served by src/app/hrms-app/[[...path]]/route.ts → API /hrms-ui
-  // (avoids Next external rewrite to dead 127.0.0.1:3002 → blank "Internal Server Error").
-  // Local optional: set HRMS_FE_ORIGIN=http://127.0.0.1:3002 to proxy straight to the FE.
+  // People/HRMS UI is served by merged server.mjs under /hrms-app (no separate FE port).
   async redirects() {
     return [
       { source: '/hrms/holidays', destination: '/hrms/time-off', permanent: false },

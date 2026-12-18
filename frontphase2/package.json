@@ -7,7 +7,6 @@
     "prebuild": "node scripts/copy-superdoc-assets.js",
     "dev": "node scripts/dev-with-hrms.mjs",
     "dev:crm-only": "node --max-old-space-size=8192 ./node_modules/next/dist/bin/next dev -p 3001",
-    "dev:hrms": "node scripts/dev-hrms.mjs",
     "dev:webpack": "node --max-old-space-size=8192 ./node_modules/next/dist/bin/next dev -p 3001",
     "dev:turbo": "node --max-old-space-size=8192 ./node_modules/next/dist/bin/next dev -p 3001 --turbopack",
     "clean": "rmdir /s /q .next 2>nul & rmdir /s /q node_modules\\.cache 2>nul & del /q tsconfig.tsbuildinfo 2>nul",

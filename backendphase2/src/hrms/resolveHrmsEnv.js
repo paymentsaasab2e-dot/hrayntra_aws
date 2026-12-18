@@ -31,8 +31,8 @@ export function withMongoDatabase(mongoUrl, dbName) {
 }
 
 /**
- * Build env bag passed into the HRMS child process / inline bridge.
- * Inherit Phase 2 DATABASE_URL + secrets — no separate HRMS URL required.
+ * Build env bag for in-process People/HRMS (inline mount under /api/hrms).
+ * Inherit Phase 2 DATABASE_URL + secrets — no separate HRMS URL / port required.
  */
 export function resolveHrmsChildEnv(baseEnv = process.env) {
   const phase2Db = (baseEnv.DATABASE_URL || '').replace(/^"|"$/g, '');
@@ -63,16 +63,12 @@ export function resolveHrmsChildEnv(baseEnv = process.env) {
     baseEnv.HRMS_JWT_SECRET ||
     jwtSecret;
 
-  const port = String(baseEnv.HRMS_PORT || 5002);
-
   return {
     ...baseEnv,
-    PORT: port,
     DATABASE_URL: databaseUrl,
     JWT_SECRET: jwtSecret,
     HRMS_BRIDGE_SECRET: bridgeSecret,
     HRMS_APP_URL: baseEnv.HRMS_APP_URL || baseEnv.FRONTEND_URL || 'http://localhost:3001',
-    // Share common Phase 2 integrations when present
     RESEND_API_KEY: baseEnv.RESEND_API_KEY || baseEnv.HRMS_RESEND_API_KEY || '',
     RESEND_FROM_EMAIL: baseEnv.RESEND_FROM_EMAIL || baseEnv.HRMS_RESEND_FROM_EMAIL || '',
     AWS_ACCESS_KEY_ID: baseEnv.AWS_ACCESS_KEY_ID || '',
