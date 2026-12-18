@@ -17,7 +17,7 @@ import {
   getDepartmentReportingManagers,
   getAllTeamMembersForDirectory,
 } from '../../lib/api/teamApi';
-import type { Role, CreateMemberPayload, TeamMember, HrmsPeopleRole } from '../../types/team';
+import type { Role, CreateMemberPayload, TeamMember } from '../../types/team';
 import {
   filterReportingManagers,
   getRoleRankInDepartment,
@@ -109,22 +109,7 @@ const INITIAL_FORM_DATA: CreateMemberPayload = {
   status: 'ACTIVE',
   generateCredentials: true,
   sendInvite: true,
-  peopleAccess: { enabled: false, hrmsRole: 'EMPLOYEE' },
 };
-
-const HRMS_ROLE_OPTIONS: Array<{ value: HrmsPeopleRole; label: string; hint: string }> = [
-  { value: 'ADMIN', label: 'People Admin', hint: 'Full People/HRMS access' },
-  { value: 'HR', label: 'HR', hint: 'HR operations modules' },
-  { value: 'MANAGER', label: 'Manager', hint: 'Team approvals & people view' },
-  { value: 'EMPLOYEE', label: 'Employee', hint: 'Self-service People access' },
-];
-
-function isSuperAdminRoleName(name?: string | null) {
-  return String(name || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[_-]+/g, ' ') === 'super admin';
-}
 
 export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClose, onSuccess }) => {
   const [formData, setFormData] = useState<CreateMemberPayload>(INITIAL_FORM_DATA);
@@ -185,19 +170,6 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   const selectedRole =
     availableRoles.find((r) => String(r.id) === String(formData.roleId)) ||
     roles.find((r) => String(r.id) === String(formData.roleId));
-  const selectedIsSuperAdmin = isSuperAdminRoleName(selectedRole?.roleName);
-  const peopleAccessEnabled = selectedIsSuperAdmin || Boolean(formData.peopleAccess?.enabled);
-  const peopleHrmsRole: HrmsPeopleRole = selectedIsSuperAdmin
-    ? 'ADMIN'
-    : formData.peopleAccess?.hrmsRole || 'EMPLOYEE';
-
-  useEffect(() => {
-    if (!selectedIsSuperAdmin) return;
-    setFormData((prev) => ({
-      ...prev,
-      peopleAccess: { enabled: true, hrmsRole: 'ADMIN' },
-    }));
-  }, [selectedIsSuperAdmin]);
 
   useEffect(() => {
     if (loadingOptions) return;
@@ -348,14 +320,6 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
         phone: formData.phone || undefined,
         designation: formData.designation || undefined,
         location: formData.location || undefined,
-        peopleAccess: selectedIsSuperAdmin
-          ? { enabled: true, hrmsRole: 'ADMIN' }
-          : {
-              enabled: Boolean(formData.peopleAccess?.enabled),
-              hrmsRole: formData.peopleAccess?.enabled
-                ? formData.peopleAccess?.hrmsRole || 'EMPLOYEE'
-                : null,
-            },
       };
 
       const response = await createTeamMember(payload);
@@ -606,77 +570,6 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                       <option value="INACTIVE">Inactive</option>
                     </select>
                   </div>
-                </div>
-              </DrawerSectionCard>
-
-              <DrawerSectionCard
-                title="People / HRMS access"
-                subtitle="Optional. Super Admin always gets full People access; others only when you enable this."
-                icon={Shield}
-                accent="emerald"
-              >
-                <div className="space-y-4">
-                  <label
-                    className={`flex items-start gap-3 rounded-xl border px-3 py-3 ${
-                      selectedIsSuperAdmin
-                        ? 'cursor-default border-emerald-200 bg-emerald-50/80'
-                        : 'cursor-pointer border-slate-200 bg-white hover:border-emerald-200'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      className="mt-1 size-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                      checked={peopleAccessEnabled}
-                      disabled={selectedIsSuperAdmin}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          peopleAccess: {
-                            enabled: e.target.checked,
-                            hrmsRole: e.target.checked
-                              ? prev.peopleAccess?.hrmsRole || 'EMPLOYEE'
-                              : null,
-                          },
-                        }))
-                      }
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-slate-900">
-                        Also give People / HRMS access
-                      </span>
-                      <span className="mt-0.5 block text-xs text-slate-500">
-                        {selectedIsSuperAdmin
-                          ? 'Tenant Super Admin always has full CRM + Recruitment + People access.'
-                          : 'Off by default. Turn on only if this member should open the People (HRMS) module.'}
-                      </span>
-                    </span>
-                  </label>
-
-                  {peopleAccessEnabled ? (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-slate-700">People role</label>
-                      <select
-                        value={peopleHrmsRole}
-                        disabled={selectedIsSuperAdmin}
-                        onChange={(e) =>
-                          setFormData((prev) => ({
-                            ...prev,
-                            peopleAccess: {
-                              enabled: true,
-                              hrmsRole: e.target.value as HrmsPeopleRole,
-                            },
-                          }))
-                        }
-                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition-all focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
-                      >
-                        {HRMS_ROLE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label} — {opt.hint}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  ) : null}
                 </div>
               </DrawerSectionCard>
 

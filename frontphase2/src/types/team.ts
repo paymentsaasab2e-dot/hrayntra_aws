@@ -166,14 +166,6 @@ export interface Commission {
   updatedAt: string;
 }
 
-/** People/HRMS access granted from Team Add/Edit Member (Phase A). */
-export type HrmsPeopleRole = 'ADMIN' | 'HR' | 'MANAGER' | 'EMPLOYEE';
-
-export interface PeopleAccessPayload {
-  enabled: boolean;
-  hrmsRole?: HrmsPeopleRole | null;
-}
-
 export interface TeamMember {
   id: string;
   firstName: string;
@@ -213,8 +205,6 @@ export interface TeamMember {
   name?: string;
   assignedJobs?: string[];
   managerRelation?: { id: string; firstName: string; lastName: string } | null;
-  /** People/HRMS access (Phase A). Super Admin is always treated as full ADMIN. */
-  peopleAccess?: PeopleAccessPayload | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -259,8 +249,6 @@ export interface CreateMemberPayload {
   sendInvite?: boolean;
   loginIdOption?: 'auto' | 'email' | 'custom';
   customLoginId?: string;
-  /** Toggle People/HRMS access. Super Admin role always forces enabled + ADMIN. */
-  peopleAccess?: PeopleAccessPayload;
 }
 
 export interface UpdateMemberPayload {
@@ -274,7 +262,6 @@ export interface UpdateMemberPayload {
   roleId?: string;
   managerId?: string;
   status?: UserStatus | 'ACTIVE' | 'INACTIVE';
-  peopleAccess?: PeopleAccessPayload;
 }
 
 export interface GenerateCredentialsPayload {

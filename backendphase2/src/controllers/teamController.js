@@ -40,10 +40,6 @@ import {
   syncAssignmentDefaultsAfterReportsToChange,
   ASSIGNMENT_RULE_MODULES,
 } from '../services/assignmentRules.service.js';
-import {
-  normalizePeopleAccessInput,
-  provisionPeopleAccessForTeamMember,
-} from '../hrms/peopleAccess.js';
 
 /**
  * Best-effort: register the new credential's email/loginId in the HQ directory
@@ -227,7 +223,6 @@ export async function getAllTeamMembers(req, res) {
           roleId: true,
           orgUnitId: true,
           hierarchyPurpose: true,
-          peopleAccess: true,
           createdAt: true,
           updatedAt: true,
           systemRole: {
@@ -300,9 +295,6 @@ export async function getAllTeamMembers(req, res) {
         manager: member.managerRelation || null,
         orgUnit: member.orgUnitId ? unitById.get(String(member.orgUnitId)) || null : null,
         loginId: member.credential?.loginId,
-        peopleAccess: normalizePeopleAccessInput(member.peopleAccess, {
-          roleName: member.systemRole?.roleName,
-        }),
       })),
     );
 
@@ -414,9 +406,6 @@ export async function getTeamMemberById(req, res) {
       role: member.systemRole || null,
       department: member.departmentRelation || null,
       manager: member.managerRelation || null,
-      peopleAccess: normalizePeopleAccessInput(member.peopleAccess, {
-        roleName: member.systemRole?.roleName,
-      }),
     };
 
     const memberWithRank = await attachDepartmentRankToMember(normalizedMember);
@@ -436,8 +425,6 @@ export async function getTeamMemberById(req, res) {
 
 function normalizeTeamMemberForApi(member, credentialData = null) {
   if (!member) return null;
-  const roleName = member.systemRole?.roleName || null;
-  const peopleAccess = normalizePeopleAccessInput(member.peopleAccess, { roleName });
   return {
     id: member.id,
     firstName: member.firstName,
@@ -452,7 +439,6 @@ function normalizeTeamMemberForApi(member, credentialData = null) {
     departmentId: member.departmentId,
     roleId: member.roleId,
     managerId: member.managerId,
-    peopleAccess,
     createdAt: member.createdAt,
     updatedAt: member.updatedAt,
     role: member.systemRole
@@ -495,7 +481,6 @@ export async function createTeamMember(req, res) {
       status,
       generateCredentials,
       sendInvite,
-      peopleAccess: peopleAccessBody,
     } = req.body;
     const shouldGenerateCredentials = generateCredentials !== false;
     const shouldSendInvite = sendInvite !== false;
@@ -580,16 +565,6 @@ export async function createTeamMember(req, res) {
       }
     }
 
-    const roleForPeople = roleId
-      ? await prisma.systemRole.findUnique({
-          where: { id: roleId },
-          select: { roleName: true },
-        })
-      : null;
-    const peopleAccess = normalizePeopleAccessInput(peopleAccessBody, {
-      roleName: roleForPeople?.roleName,
-    });
-
     // Create user
     const user = await prisma.user.create({
       data: {
@@ -607,7 +582,6 @@ export async function createTeamMember(req, res) {
         status: status || 'ACTIVE',
         isActive: status !== 'INACTIVE',
         passwordHash: 'PLACEHOLDER', // Will be set if credentials generated
-        peopleAccess,
       },
     });
 
@@ -701,29 +675,6 @@ export async function createTeamMember(req, res) {
       },
     });
 
-    if (peopleAccess?.enabled && createdMember) {
-      try {
-        await provisionPeopleAccessForTeamMember({
-          id: createdMember.id,
-          email: createdMember.email,
-          name: createdMember.name,
-          firstName: createdMember.firstName,
-          lastName: createdMember.lastName,
-          designation: createdMember.designation,
-          department: createdMember.departmentRelation?.name || createdMember.department,
-          systemRole: createdMember.systemRole,
-          peopleAccess,
-          tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
-          orgId: getActiveTenantDbName() || req.user?.tenantDbName || null,
-        });
-      } catch (peopleErr) {
-        logger.warn({
-          route: req.originalUrl || req.url,
-          message: `Team member created but People/HRMS provision failed: ${peopleErr?.message || peopleErr}`,
-        });
-      }
-    }
-
     await deleteCacheByPattern(getTeamListCachePattern());
     if (createdMember?.managerId) {
       await syncAssignmentDefaultsAfterReportsToChange({
@@ -749,7 +700,6 @@ export async function createTeamMember(req, res) {
             email: createdMember.email,
             roleId: createdMember.roleId,
             roleName: createdMember.systemRole?.roleName,
-            peopleAccess,
           },
         });
       } catch (activityErr) {
@@ -801,7 +751,6 @@ export async function updateTeamMember(req, res) {
       roleId,
       managerId,
       status,
-      peopleAccess: peopleAccessBody,
     } = req.body;
 
     // Build update data - only include fields that are present
@@ -845,6 +794,13 @@ export async function updateTeamMember(req, res) {
       updateData.isActive = status !== 'INACTIVE';
     }
 
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No fields to update',
+      });
+    }
+
     const memberBefore = await prisma.user.findUnique({
       where: { id },
       select: {
@@ -855,31 +811,8 @@ export async function updateTeamMember(req, res) {
         lastName: true,
         name: true,
         orgUnitId: true,
-        peopleAccess: true,
-        systemRole: { select: { roleName: true } },
       },
     });
-
-    if (peopleAccessBody !== undefined || updateData.roleId) {
-      const roleIdForPeople = updateData.roleId || memberBefore?.roleId;
-      const roleForPeople = roleIdForPeople
-        ? await prisma.systemRole.findUnique({
-            where: { id: roleIdForPeople },
-            select: { roleName: true },
-          })
-        : null;
-      updateData.peopleAccess = normalizePeopleAccessInput(
-        peopleAccessBody !== undefined ? peopleAccessBody : memberBefore?.peopleAccess,
-        { roleName: roleForPeople?.roleName || memberBefore?.systemRole?.roleName },
-      );
-    }
-
-    if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No fields to update',
-      });
-    }
 
     // Check email uniqueness if email is being changed
     if (email && email.trim()) {
@@ -1006,29 +939,6 @@ export async function updateTeamMember(req, res) {
       });
     }
 
-    if (updateData.peopleAccess?.enabled) {
-      try {
-        await provisionPeopleAccessForTeamMember({
-          id: updatedMember.id,
-          email: updatedMember.email,
-          name: updatedMember.name,
-          firstName: updatedMember.firstName,
-          lastName: updatedMember.lastName,
-          designation: updatedMember.designation,
-          department: updatedMember.departmentRelation?.name || updatedMember.department,
-          systemRole: updatedMember.systemRole,
-          peopleAccess: updateData.peopleAccess,
-          tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
-          orgId: getActiveTenantDbName() || req.user?.tenantDbName || null,
-        });
-      } catch (peopleErr) {
-        logger.warn({
-          route: req.originalUrl || req.url,
-          message: `Team member updated but People/HRMS provision failed: ${peopleErr?.message || peopleErr}`,
-        });
-      }
-    }
-
     if (req.user?.id) {
       const memberName =
         `${updatedMember.firstName || ''} ${updatedMember.lastName || ''}`.trim() || updatedMember.name || 'Member';
@@ -1047,13 +957,18 @@ export async function updateTeamMember(req, res) {
           memberId: id,
           roleId: updatedMember.roleId,
           roleName: updatedMember.systemRole?.roleName,
-          peopleAccess: updateData.peopleAccess || updatedMember.peopleAccess,
           updatedFields: Object.keys(updateData),
         },
       });
     }
 
-    const normalizedMember = normalizeTeamMemberForApi(updatedMember);
+    // Normalize the response to match frontend expectations
+    const normalizedMember = {
+      ...updatedMember,
+      role: updatedMember.systemRole || null,
+      department: updatedMember.departmentRelation || null,
+      manager: updatedMember.managerRelation || null,
+    };
 
     return res.status(200).json({
       success: true,

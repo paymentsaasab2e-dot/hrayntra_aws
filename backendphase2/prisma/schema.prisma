@@ -68,10 +68,6 @@ model User {
   orgRank Int?
   /// Legacy JSON deltas; preferred store is user_permission_overrides collection.
   permissionOverrides Json?
-  /// People/HRMS product access from Team Add/Edit Member.
-  /// Shape: { enabled: boolean, hrmsRole?: 'ADMIN'|'HR'|'MANAGER'|'EMPLOYEE' }
-  /// Tenant Super Admin is always treated as enabled + ADMIN regardless of this field.
-  peopleAccess Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
