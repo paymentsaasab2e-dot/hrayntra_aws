@@ -12,7 +12,6 @@ import {
   isTenantSuperAdminRoleName,
   memberHasPeopleAccess,
   resolveHrmsRoleForMember,
-  readPeopleAccessFromUser,
 } from './peopleAccess.js';
 import { MongoClient } from 'mongodb';
 import { resolveHrmsChildEnv } from './resolveHrmsEnv.js';
@@ -103,7 +102,7 @@ router.get('/session', authMiddleware, async (req, res) => {
           lastName: true,
           designation: true,
           department: true,
-          permissionOverrides: true,
+          peopleAccess: true,
           systemRole: { select: { roleName: true } },
         },
       });
@@ -112,8 +111,7 @@ router.get('/session', authMiddleware, async (req, res) => {
     }
 
     const roleName = dbUser?.systemRole?.roleName || req.user?.systemRole?.roleName || '';
-    const peopleAccess =
-      readPeopleAccessFromUser(dbUser) || readPeopleAccessFromUser(req.user) || null;
+    const peopleAccess = dbUser?.peopleAccess || req.user?.peopleAccess || null;
     const allowedByFlag =
       isTenantSuperAdminRoleName(roleName) || memberHasPeopleAccess({ peopleAccess, systemRole: { roleName } }, roleName);
     const allowedByLegacy = allowedByFlag
