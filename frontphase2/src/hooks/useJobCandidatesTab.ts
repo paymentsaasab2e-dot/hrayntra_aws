@@ -494,15 +494,20 @@ export function useJobCandidatesTab(options: UseJobCandidatesTabOptions) {
         setAppliedCandidatesLoading(true);
       }
       try {
-        const activeSeed = opts?.seedOverride || displayJobCandidatesRef.current || seed;
+        const resolveLiveSeed = () => {
+          if (opts?.seedOverride && opts.seedOverride.length > 0) return opts.seedOverride;
+          if (displayJobCandidatesRef.current.length > 0) return displayJobCandidatesRef.current;
+          return seed;
+        };
         const merged = await loadJobAppliedCandidates(jobId, {
           runPipeline: opts?.runPipeline,
           refresh: opts?.refresh,
           silent: isSilent,
-          pipelineSeed: activeSeed,
+          // Re-read after match fetch so parent pipeline hydrate is not wiped by a stale empty seed.
+          getPipelineSeed: resolveLiveSeed,
+          pipelineSeed: resolveLiveSeed(),
           fallbackRecruiter: recruiterFallbackForJob,
           onAppliedReady: (early) => {
-            // First paint from applied /matches; AI overlay merges in after.
             displayJobCandidatesRef.current = early;
             setDisplayJobCandidates(early);
             setShowMatchScores(early.some((row) => parseJobCandidateScore(row.score) > 0));
@@ -666,6 +671,8 @@ export function useJobCandidatesTab(options: UseJobCandidatesTabOptions) {
             ? {
                 ...item,
                 currentStage: nextStage,
+                // This job's pipeline move — protect from match refresh using global CRM stage.
+                stageLockedToJob: true,
                 isJobAppliedCandidate:
                   resolveJobCandidateDisplayStage(nextStage) === 'Applied',
               }

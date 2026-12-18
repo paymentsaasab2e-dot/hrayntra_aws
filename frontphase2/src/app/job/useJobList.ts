@@ -1995,9 +1995,12 @@ export function useJobList() {
       )
       .map((match: any) => toJobCandidateItemFromApplied(match, recruiterFallback));
     const initialSeed = mergeJobCandidateSeeds(pipelineSeed, applicationSeed, matchSeed);
+    // Paint pipeline stages immediately so Screening is correct before /matches returns.
+    setJobCandidates(initialSeed);
     try {
       const merged = await loadJobAppliedCandidates(jobId, {
         pipelineSeed: initialSeed,
+        getPipelineSeed: () => initialSeed,
         fallbackRecruiter: recruiterFallback,
       });
       setJobCandidates(merged);

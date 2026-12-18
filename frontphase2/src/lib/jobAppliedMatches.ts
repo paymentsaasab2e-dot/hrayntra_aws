@@ -332,17 +332,11 @@ export function mergeJobCandidatesWithAppliedMatches(
         match.createdBy?.name,
         fallbackRecruiter,
       ),
-      // Keep this-job pipeline stage; match/global CRM stage must not steal Screening rows.
-      currentStage: candidate.stageLockedToJob
-        ? candidate.currentStage
-        : resolveJobCandidateStageFromMatchRow(match, candidate.currentStage),
+      // Matches only enrich scores/profile. Never overwrite this job's pipeline stage
+      // (global candidate.stage from other jobs was dropping Screening 5→1 after refresh).
+      currentStage: candidate.currentStage,
       stageLockedToJob: candidate.stageLockedToJob,
-      isJobAppliedCandidate: candidate.stageLockedToJob
-        ? candidate.isJobAppliedCandidate
-        : candidate.isJobAppliedCandidate ??
-          isJobAppliedDisplayStage(
-            resolveJobCandidateStageFromMatchRow(match, candidate.currentStage),
-          ),
+      isJobAppliedCandidate: candidate.isJobAppliedCandidate,
       addedAt: candidate.addedAt || matchTimestamp(match) || undefined,
       lastActivity:
         candidate.lastActivity && candidate.lastActivity !== '—'
@@ -429,6 +423,7 @@ export function extractApplicationsJobCandidateItems(
       currentStage:
         mapApplicationStatusToCrmStage(app.status) ||
         resolveJobCandidateDisplayStage(String(app.status || 'Applied').trim() || 'Applied'),
+      stageLockedToJob: true,
       isJobAppliedCandidate: true,
       score: '-',
       recruiter: fallbackRecruiter,
@@ -548,9 +543,9 @@ export function extractPipelineJobCandidateItems(
     for (const entry of entries) {
       const c = entry?.candidate;
       const id = c?.id ? String(c.id) : '';
-      if (!id || byId.has(id)) continue;
+      if (!id) continue;
       const fullName = `${c?.firstName || ''} ${c?.lastName || ''}`.trim() || '—';
-      byId.set(id, {
+      const row: JobCandidateItem = {
         id,
         candidateName: fullName,
         email: c?.email ? String(c.email).trim() : undefined,
@@ -568,6 +563,23 @@ export function extractPipelineJobCandidateItems(
         interviewStatus: 'Not scheduled',
         lastActivity: formatJobCandidateActivity(entry?.movedAt || entry?.createdAt),
         addedAt: String(entry?.movedAt || entry?.createdAt || '').trim() || undefined,
+      };
+      const prev = byId.get(id);
+      if (!prev) {
+        byId.set(id, row);
+        continue;
+      }
+      // Same candidate in multiple stage buckets — keep the later pipeline stage.
+      const { currentStage: mergedStage, stageLockedToJob } = mergeJobCandidateStageFields(prev, row);
+      byId.set(id, {
+        ...prev,
+        ...row,
+        currentStage: mergedStage,
+        stageLockedToJob,
+        isJobAppliedCandidate: isJobAppliedDisplayStage(mergedStage),
+        lastActivity:
+          prev.lastActivity && prev.lastActivity !== '—' ? prev.lastActivity : row.lastActivity,
+        addedAt: prev.addedAt || row.addedAt,
       });
     }
   }
@@ -609,6 +621,11 @@ export async function loadJobAppliedCandidates(
     refresh?: boolean;
     silent?: boolean;
     pipelineSeed?: JobCandidateItem[];
+    /**
+     * Called after match network I/O so a late parent hydrate (pipeline stages)
+     * wins over an empty seed captured when the Candidates tab first opened.
+     */
+    getPipelineSeed?: () => JobCandidateItem[];
     fallbackRecruiter?: string;
     /** Optional early paint hook (same rows when AI overlay is not fetched). */
     onAppliedReady?: (rows: JobCandidateItem[]) => void;
@@ -632,7 +649,12 @@ export async function loadJobAppliedCandidates(
   } catch {
     // Applied scores alone are still usable if AI list fails.
   }
-  const seed = options?.pipelineSeed ?? [];
+  // Resolve seed AFTER awaits — parent job hydrate often finishes during match fetch.
+  const seedFromGetter = options?.getPipelineSeed?.() ?? [];
+  const seed =
+    seedFromGetter.length > 0
+      ? seedFromGetter
+      : options?.pipelineSeed ?? [];
   const merged = mergeJobCandidatesWithAppliedMatches(
     seed,
     matchRows,
