@@ -94,7 +94,14 @@ function idStr(value) {
   return String(value);
 }
 
-function mapPhase2RoleToHrms(role, roleName) {
+function mapPhase2RoleToHrms(role, roleName, phase2User) {
+  const forced = String(phase2User?.forcedHrmsRole || phase2User?.peopleAccess?.hrmsRole || '')
+    .trim()
+    .toUpperCase();
+  if (forced === 'ADMIN' || forced === 'HR' || forced === 'MANAGER' || forced === 'EMPLOYEE') {
+    return forced;
+  }
+
   const raw = `${roleName || ''} ${role || ''}`.toLowerCase();
   // Only true platform operators — tenant "Super Admin" must stay on tenant HRMS pages.
   if (
@@ -111,6 +118,59 @@ function mapPhase2RoleToHrms(role, roleName) {
   if (raw.includes('hr')) return 'HR';
   if (raw.includes('manager')) return 'MANAGER';
   return 'EMPLOYEE';
+}
+
+/** Minimal full-tenant People permissions for ADMIN (tabs/actions). */
+function defaultHrmsPermissionsForRole(hrmsRole) {
+  if (hrmsRole === 'ADMIN') {
+    return {
+      tabs: {
+        dashboard: true,
+        employees: true,
+        onboarding: true,
+        tasks: true,
+        attendance: true,
+        leave: true,
+        timeOff: true,
+        assets: true,
+        performance: true,
+        approvals: true,
+        documents: true,
+        reports: true,
+        settings: true,
+        locations: true,
+        fieldVisits: true,
+        orgStructure: true,
+        userManagement: true,
+        platformConsole: false,
+      },
+      actions: {
+        employees_create: true,
+        employees_delete: true,
+        employees_edit: true,
+        tasks_create: true,
+        tasks_delete: true,
+        tasks_approve: true,
+        leaves_apply: true,
+        leaves_approve: true,
+        holidays_manage: true,
+        attendance_punch_self: true,
+        attendance_punch_hr: true,
+        attendance_punch_remote_self: true,
+        attendance_approve_late: true,
+        assets_manage: true,
+        documents_manage: true,
+        performance_manage: true,
+        reports_view: true,
+        settings_edit: true,
+        locations_manage: true,
+        field_visits_manage: true,
+        org_manage: true,
+        platform_manage_tenants: false,
+      },
+    };
+  }
+  return [];
 }
 
 function mapEmployee(employee) {
@@ -171,7 +231,8 @@ async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayNam
     phase2User.systemRole?.roleName ||
     (typeof phase2User.role === 'string' ? phase2User.role : phase2User.role?.name) ||
     '';
-  const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName);
+  const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName, phase2User);
+  const hrmsPermissions = defaultHrmsPermissionsForRole(hrmsRole);
   const name =
     displayName ||
     phase2User.name ||
@@ -208,7 +269,7 @@ async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayNam
       role: hrmsRole,
       displayName: name,
       status: 'ACTIVE',
-      permissions: [],
+      permissions: hrmsPermissions,
       tenantId,
       orgUnitId: null,
       phase2UserId: String(phase2User.id),
@@ -218,25 +279,22 @@ async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayNam
     const result = await users.insertOne(insert);
     user = { _id: result.insertedId, ...insert };
   } else {
-    await users.updateOne(
-      { _id: user._id },
-      {
-        $set: {
-          displayName: name,
-          role: hrmsRole,
-          status: 'ACTIVE',
-          tenantId,
-          phase2UserId: String(phase2User.id),
-          updatedAt: now,
-        },
-      },
-    );
-    user = {
-      ...user,
+    const patch = {
       displayName: name,
       role: hrmsRole,
       status: 'ACTIVE',
       tenantId,
+      phase2UserId: String(phase2User.id),
+      updatedAt: now,
+    };
+    // Keep ADMIN permissions full when Super Admin / granted ADMIN.
+    if (hrmsRole === 'ADMIN') {
+      patch.permissions = hrmsPermissions;
+    }
+    await users.updateOne({ _id: user._id }, { $set: patch });
+    user = {
+      ...user,
+      ...patch,
     };
   }
 
@@ -306,14 +364,14 @@ export async function bridgeFromPhase2User(phase2User, { displayName, secret } =
       phase2User.systemRole?.roleName ||
       (typeof phase2User.role === 'string' ? phase2User.role : phase2User.role?.name) ||
       '';
-    const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName);
+    const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName, phase2User);
     user = {
       _id: phase2User.id,
       email,
       role: hrmsRole,
       displayName: name,
       status: 'ACTIVE',
-      permissions: [],
+      permissions: defaultHrmsPermissionsForRole(hrmsRole),
       tenantId: null,
       orgUnitId: null,
     };
