@@ -706,6 +706,11 @@ export interface JobCandidateItem {
   addedAt?: string;
   /** True when linked via apply/assign and CRM stage is Applied */
   isJobAppliedCandidate?: boolean;
+  /**
+   * When true, `currentStage` came from this job's pipeline entry and must not be
+   * overwritten by global candidate.stage / match status (other jobs).
+   */
+  stageLockedToJob?: boolean;
 }
 
 export type PickerResumeVersion = {

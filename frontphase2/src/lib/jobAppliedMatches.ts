@@ -332,10 +332,17 @@ export function mergeJobCandidatesWithAppliedMatches(
         match.createdBy?.name,
         fallbackRecruiter,
       ),
-      currentStage: resolveJobCandidateStageFromMatchRow(match, candidate.currentStage),
-      isJobAppliedCandidate:
-        candidate.isJobAppliedCandidate ??
-        isJobAppliedDisplayStage(resolveJobCandidateStageFromMatchRow(match, candidate.currentStage)),
+      // Keep this-job pipeline stage; match/global CRM stage must not steal Screening rows.
+      currentStage: candidate.stageLockedToJob
+        ? candidate.currentStage
+        : resolveJobCandidateStageFromMatchRow(match, candidate.currentStage),
+      stageLockedToJob: candidate.stageLockedToJob,
+      isJobAppliedCandidate: candidate.stageLockedToJob
+        ? candidate.isJobAppliedCandidate
+        : candidate.isJobAppliedCandidate ??
+          isJobAppliedDisplayStage(
+            resolveJobCandidateStageFromMatchRow(match, candidate.currentStage),
+          ),
       addedAt: candidate.addedAt || matchTimestamp(match) || undefined,
       lastActivity:
         candidate.lastActivity && candidate.lastActivity !== '—'
@@ -418,9 +425,10 @@ export function extractApplicationsJobCandidateItems(
       experience: resolveCandidateExperienceYears(c || {}),
       location: resolveCandidateLocationLabel(c || {}),
       phone: c?.phone ? String(c.phone).trim() : '',
+      // This job's application status only — never global candidate.stage (other jobs).
       currentStage:
-        pickLaterJobDrawerStage(c?.stage, app.status) ||
-        resolveJobCandidateDisplayStage(String(c?.stage || app.status || 'Applied').trim() || 'Applied'),
+        mapApplicationStatusToCrmStage(app.status) ||
+        resolveJobCandidateDisplayStage(String(app.status || 'Applied').trim() || 'Applied'),
       isJobAppliedCandidate: true,
       score: '-',
       recruiter: fallbackRecruiter,
@@ -445,6 +453,38 @@ function pickMergedJobCandidateStage(...stages: Array<string | null | undefined>
   return resolveJobCandidateDisplayStage(normalized[0] || 'Applied');
 }
 
+/**
+ * Prefer this-job pipeline stage over global CRM stage / other-job progress.
+ * Without this, Screening rows vanish when candidate.stage advances elsewhere.
+ */
+function mergeJobCandidateStageFields(
+  prev: JobCandidateItem,
+  row: JobCandidateItem,
+): { currentStage: string; stageLockedToJob: boolean } {
+  if (prev.stageLockedToJob && !row.stageLockedToJob) {
+    return {
+      currentStage: resolveJobCandidateDisplayStage(prev.currentStage),
+      stageLockedToJob: true,
+    };
+  }
+  if (row.stageLockedToJob && !prev.stageLockedToJob) {
+    return {
+      currentStage: resolveJobCandidateDisplayStage(row.currentStage),
+      stageLockedToJob: true,
+    };
+  }
+  if (prev.stageLockedToJob && row.stageLockedToJob) {
+    const stage =
+      pickLaterJobDrawerStage(prev.currentStage, row.currentStage) ||
+      resolveJobCandidateDisplayStage(prev.currentStage || row.currentStage);
+    return { currentStage: stage, stageLockedToJob: true };
+  }
+  return {
+    currentStage: pickMergedJobCandidateStage(prev.currentStage, row.currentStage),
+    stageLockedToJob: false,
+  };
+}
+
 /** Merge multiple seed lists (pipeline, applications, assigned) without duplicates. */
 export function mergeJobCandidateSeeds(
   ...lists: JobCandidateItem[][]
@@ -458,7 +498,7 @@ export function mergeJobCandidateSeeds(
         byId.set(row.id, row);
         continue;
       }
-      const mergedStage = pickMergedJobCandidateStage(prev.currentStage, row.currentStage);
+      const { currentStage: mergedStage, stageLockedToJob } = mergeJobCandidateStageFields(prev, row);
       byId.set(row.id, {
         ...prev,
         ...row,
@@ -481,6 +521,7 @@ export function mergeJobCandidateSeeds(
         lastActivity:
           prev.lastActivity && prev.lastActivity !== '—' ? prev.lastActivity : row.lastActivity,
         currentStage: mergedStage,
+        stageLockedToJob,
         isJobAppliedCandidate: Boolean(
           prev.isJobAppliedCandidate ||
             row.isJobAppliedCandidate ||
@@ -520,6 +561,7 @@ export function extractPipelineJobCandidateItems(
         location: resolveCandidateLocationLabel(c || {}),
         phone: c?.phone ? String(c.phone).trim() : '',
         currentStage: resolveJobCandidateDisplayStage(stageName),
+        stageLockedToJob: true,
         isJobAppliedCandidate: isJobAppliedDisplayStage(stageName),
         score: '-',
         recruiter: fallbackRecruiter,
