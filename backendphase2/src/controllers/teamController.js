@@ -43,6 +43,8 @@ import {
 import {
   normalizePeopleAccessInput,
   provisionPeopleAccessForTeamMember,
+  readPeopleAccessFromUser,
+  withPeopleAccessOverrides,
 } from '../hrms/peopleAccess.js';
 
 /**
@@ -227,7 +229,7 @@ export async function getAllTeamMembers(req, res) {
           roleId: true,
           orgUnitId: true,
           hierarchyPurpose: true,
-          peopleAccess: true,
+          permissionOverrides: true,
           createdAt: true,
           updatedAt: true,
           systemRole: {
@@ -300,7 +302,7 @@ export async function getAllTeamMembers(req, res) {
         manager: member.managerRelation || null,
         orgUnit: member.orgUnitId ? unitById.get(String(member.orgUnitId)) || null : null,
         loginId: member.credential?.loginId,
-        peopleAccess: normalizePeopleAccessInput(member.peopleAccess, {
+        peopleAccess: normalizePeopleAccessInput(readPeopleAccessFromUser(member), {
           roleName: member.systemRole?.roleName,
         }),
       })),
@@ -414,7 +416,7 @@ export async function getTeamMemberById(req, res) {
       role: member.systemRole || null,
       department: member.departmentRelation || null,
       manager: member.managerRelation || null,
-      peopleAccess: normalizePeopleAccessInput(member.peopleAccess, {
+      peopleAccess: normalizePeopleAccessInput(readPeopleAccessFromUser(member), {
         roleName: member.systemRole?.roleName,
       }),
     };
@@ -437,7 +439,7 @@ export async function getTeamMemberById(req, res) {
 function normalizeTeamMemberForApi(member, credentialData = null) {
   if (!member) return null;
   const roleName = member.systemRole?.roleName || null;
-  const peopleAccess = normalizePeopleAccessInput(member.peopleAccess, { roleName });
+  const peopleAccess = normalizePeopleAccessInput(readPeopleAccessFromUser(member), { roleName });
   return {
     id: member.id,
     firstName: member.firstName,
@@ -607,7 +609,7 @@ export async function createTeamMember(req, res) {
         status: status || 'ACTIVE',
         isActive: status !== 'INACTIVE',
         passwordHash: 'PLACEHOLDER', // Will be set if credentials generated
-        peopleAccess,
+        permissionOverrides: withPeopleAccessOverrides(null, peopleAccess),
       },
     });
 
@@ -855,7 +857,7 @@ export async function updateTeamMember(req, res) {
         lastName: true,
         name: true,
         orgUnitId: true,
-        peopleAccess: true,
+        permissionOverrides: true,
         systemRole: { select: { roleName: true } },
       },
     });
@@ -868,10 +870,18 @@ export async function updateTeamMember(req, res) {
             select: { roleName: true },
           })
         : null;
-      updateData.peopleAccess = normalizePeopleAccessInput(
-        peopleAccessBody !== undefined ? peopleAccessBody : memberBefore?.peopleAccess,
+      const nextPeopleAccess = normalizePeopleAccessInput(
+        peopleAccessBody !== undefined
+          ? peopleAccessBody
+          : readPeopleAccessFromUser(memberBefore),
         { roleName: roleForPeople?.roleName || memberBefore?.systemRole?.roleName },
       );
+      updateData.permissionOverrides = withPeopleAccessOverrides(
+        memberBefore?.permissionOverrides,
+        nextPeopleAccess,
+      );
+      // Stash for provision / activity metadata (not a Prisma field).
+      updateData.__peopleAccess = nextPeopleAccess;
     }
 
     if (Object.keys(updateData).length === 0) {
@@ -948,6 +958,9 @@ export async function updateTeamMember(req, res) {
       }
     }
 
+    const peopleAccessForProvision = updateData.__peopleAccess || null;
+    delete updateData.__peopleAccess;
+
     // Update user
     const updatedMember = await prisma.user.update({
       where: { id },
@@ -1006,7 +1019,13 @@ export async function updateTeamMember(req, res) {
       });
     }
 
-    if (updateData.peopleAccess?.enabled) {
+    const resolvedPeopleAccess =
+      peopleAccessForProvision ||
+      normalizePeopleAccessInput(readPeopleAccessFromUser(updatedMember), {
+        roleName: updatedMember.systemRole?.roleName,
+      });
+
+    if (peopleAccessForProvision?.enabled) {
       try {
         await provisionPeopleAccessForTeamMember({
           id: updatedMember.id,
@@ -1017,7 +1036,7 @@ export async function updateTeamMember(req, res) {
           designation: updatedMember.designation,
           department: updatedMember.departmentRelation?.name || updatedMember.department,
           systemRole: updatedMember.systemRole,
-          peopleAccess: updateData.peopleAccess,
+          peopleAccess: peopleAccessForProvision,
           tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
           orgId: getActiveTenantDbName() || req.user?.tenantDbName || null,
         });
@@ -1047,7 +1066,7 @@ export async function updateTeamMember(req, res) {
           memberId: id,
           roleId: updatedMember.roleId,
           roleName: updatedMember.systemRole?.roleName,
-          peopleAccess: updateData.peopleAccess || updatedMember.peopleAccess,
+          peopleAccess: resolvedPeopleAccess,
           updatedFields: Object.keys(updateData),
         },
       });
