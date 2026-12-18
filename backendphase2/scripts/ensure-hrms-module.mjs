@@ -11,12 +11,24 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const hrmsRoot = path.join(root, 'hrms-backend');
 const hrmsClient = path.join(root, 'node_modules', '.prisma', 'hrms-client');
 
-function run(cmd, args, cwd) {
+/** Placeholder only for `prisma generate` during Docker/image build (no real DB needed). */
+const BUILD_DATABASE_URL =
+  process.env.DATABASE_URL ||
+  process.env.HRMS_DATABASE_URL ||
+  'mongodb://127.0.0.1:27017/hrms_docker_build';
+
+function run(cmd, args, cwd, extraEnv = {}) {
   const r = spawnSync(cmd, args, {
     cwd,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: { ...process.env, NODE_ENV: process.env.HRMS_PREPARE_NODE_ENV || 'development' },
+    env: {
+      ...process.env,
+      // Keep install/devDeps available; generate needs a URL string only.
+      NODE_ENV: process.env.HRMS_PREPARE_NODE_ENV || 'development',
+      DATABASE_URL: BUILD_DATABASE_URL,
+      ...extraEnv,
+    },
   });
   if (r.status !== 0) {
     process.exit(r.status || 1);
@@ -30,7 +42,11 @@ if (!fs.existsSync(path.join(hrmsRoot, 'package.json'))) {
 
 console.log('[hrms] preparing People module…');
 run('npm', ['install', '--legacy-peer-deps', '--include=dev'], hrmsRoot);
-run('npx', ['prisma', 'generate'], hrmsRoot);
+
+if (!fs.existsSync(hrmsClient)) {
+  console.log('[hrms] generating People prisma client…');
+  run('npx', ['prisma', 'generate'], hrmsRoot);
+}
 
 if (!fs.existsSync(hrmsClient)) {
   console.error(`[hrms] prisma client missing after generate: ${hrmsClient}`);

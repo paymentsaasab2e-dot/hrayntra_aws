@@ -31,7 +31,7 @@ COPY . .
 
 RUN SKIP_HRMS_PREPARE=1 npm install --legacy-peer-deps \
   && npx prisma generate \
-  && node scripts/ensure-hrms-module.mjs \
+  && DATABASE_URL=mongodb://127.0.0.1:27017/hrms_docker_build node scripts/ensure-hrms-module.mjs \
   && test -f hrms-backend/dist/server.js \
   && test -d node_modules/.prisma/hrms-client \
   && echo "Phase 2 + People API ready"
