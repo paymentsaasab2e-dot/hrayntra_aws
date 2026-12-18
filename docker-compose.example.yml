@@ -1,9 +1,9 @@
 # Copy to docker-compose.yml on your AWS server (not tracked by git).
 #   cp docker-compose.example.yml docker-compose.yml
 #
-# Phase 2 = two containers only (no :3002 / :5002):
-#   - backendphase2  :5001  → CRM/Recruitment + People/HRMS API (/api/hrms)
-#   - frontendphase2 :3001  → CRM + People/HRMS UI (merged server.mjs)
+# Phase 2 = two containers only (no :3002 / :5002, no separate HRMS image/build):
+#   - backendphase2  :5001  → CRM/Recruitment + People tabs API (/api/hrms)
+#   - frontendphase2 :3001  → CRM + People UI (merged server.mjs)
 
 services:
   backendphase2:

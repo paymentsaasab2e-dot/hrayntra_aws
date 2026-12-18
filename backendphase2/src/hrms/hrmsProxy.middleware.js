@@ -130,7 +130,7 @@ export async function hrmsProxyMiddleware(req, res, next) {
       detail: lastErr?.message || String(lastErr),
       target: targetBase,
       hint:
-        'People/HRMS API is in-process under /api/hrms. Ensure hrms-backend is built (dist/server.js) and Phase 2 restarted.',
+        'People/HRMS API is in-process under /api/hrms. From backendphase2 run: npm run hrms:prepare && restart.',
     });
   }
 }

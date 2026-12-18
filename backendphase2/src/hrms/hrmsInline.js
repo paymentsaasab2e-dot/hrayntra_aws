@@ -1,8 +1,10 @@
 /**
  * People/HRMS API — always mounted in-process under /api/hrms (part of backendphase2).
- * No env flag; no :5002 child.
+ * Same idea as merged frontend: extra module folder, one Phase 2 process.
+ * Prepared by `npm run hrms:prepare` (no separate Docker/product).
  */
 import { createRequire } from 'module';
+import { spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -31,7 +33,6 @@ let initPromise = null;
 let envApplied = false;
 
 export function isHrmsInlineEnabled() {
-  // Hardcoded: People/HRMS API is always part of Phase 2 backend.
   return true;
 }
 
@@ -39,7 +40,6 @@ function applyHrmsEnvOnce() {
   if (envApplied) return;
   envApplied = true;
   const childEnv = resolveHrmsChildEnv(process.env);
-  // Never overwrite Phase 2 PORT with HRMS_PORT.
   process.env.DATABASE_URL = childEnv.DATABASE_URL;
   process.env.JWT_SECRET = childEnv.JWT_SECRET;
   process.env.HRMS_BRIDGE_SECRET = childEnv.HRMS_BRIDGE_SECRET;
@@ -48,8 +48,34 @@ function applyHrmsEnvOnce() {
   if (childEnv.HRMS_APP_URL) process.env.HRMS_APP_URL = childEnv.HRMS_APP_URL;
 }
 
+function ensureCompiled(hrmsRoot) {
+  const distServer = path.join(hrmsRoot, 'dist', 'server.js');
+  if (fs.existsSync(distServer)) return distServer;
+
+  const srcServer = path.join(hrmsRoot, 'src', 'server.ts');
+  if (!fs.existsSync(srcServer)) {
+    throw new Error(
+      `[hrms-inline] People source missing at ${srcServer}. Keep hrms-backend inside backendphase2.`,
+    );
+  }
+
+  console.log('[hrms-inline] Compiling People module (once)…');
+  const r = spawnSync('npx', ['tsc', '-p', 'tsconfig.json'], {
+    cwd: hrmsRoot,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+    env: process.env,
+  });
+  if (r.status !== 0 || !fs.existsSync(distServer)) {
+    throw new Error(
+      '[hrms-inline] People compile failed. From backendphase2 run: npm run hrms:prepare',
+    );
+  }
+  return distServer;
+}
+
 /**
- * Load compiled HRMS app and start its attendance scheduler once.
+ * Load compiled People app and start attendance scheduler once.
  * @returns {Promise<import('express').Express>}
  */
 export async function ensureHrmsInline() {
@@ -59,14 +85,14 @@ export async function ensureHrmsInline() {
   initPromise = (async () => {
     applyHrmsEnvOnce();
     const hrmsRoot = resolveHrmsRoot();
-    const distServer = path.join(hrmsRoot, 'dist', 'server.js');
-    if (!fs.existsSync(distServer)) {
+    if (!fs.existsSync(path.join(hrmsRoot, 'package.json'))) {
       throw new Error(
-        `[hrms-inline] Missing ${distServer}. Build HRMS first (cd hrms-backend && npm run build).`,
+        `[hrms-inline] People module missing at ${hrmsRoot}. Expected backendphase2/hrms-backend.`,
       );
     }
 
-    // Ensure Phase 2 node_modules (where .prisma/hrms-client lives) is visible.
+    const distServer = ensureCompiled(hrmsRoot);
+
     const phase2Modules = path.join(phase2Root, 'node_modules');
     if (fs.existsSync(phase2Modules)) {
       const parts = new Set(
@@ -87,15 +113,18 @@ export async function ensureHrmsInline() {
 
     const requireFromHrms = createRequire(path.join(hrmsRoot, 'package.json'));
     const mod = requireFromHrms(distServer);
-    const app = mod.default || mod.app || mod;
+    const app =
+      typeof mod.createHrmsApp === 'function'
+        ? mod.createHrmsApp()
+        : mod.default || mod.app || mod;
     if (typeof app !== 'function') {
-      throw new Error('[hrms-inline] dist/server.js did not export an Express app');
+      throw new Error('[hrms-inline] People module did not export an Express app');
     }
     if (typeof mod.startAttendanceScheduler === 'function') {
       mod.startAttendanceScheduler();
     }
     hrmsApp = app;
-    console.log('[hrms-inline] HRMS API mounted in-process under /api/hrms (no :5002)');
+    console.log('[hrms-inline] People/HRMS API mounted in-process under /api/hrms');
     return app;
   })().catch((err) => {
     initPromise = null;

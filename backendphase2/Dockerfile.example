@@ -1,10 +1,6 @@
-# Phase 2 backend = CRM/Recruitment API + People/HRMS API (one container).
-# Preferred build from repo root:
-#   docker compose build backendphase2
-#   # dockerfile: backendphase2/Dockerfile  context: .
-#
-# People/HRMS UI is NOT in this image — it ships with frontendphase2.
-# This image only serves /api/hrms (and CRM routes).
+# Phase 2 backend = CRM/Recruitment + People API (one container).
+# People is an extra module under backendphase2 — same install/start as the rest.
+#   docker compose build backendphase2   # context: .  dockerfile: backendphase2/Dockerfile
 
 FROM node:22-bookworm-slim
 
@@ -20,30 +16,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     g++ \
   && rm -rf /var/lib/apt/lists/*
 
-COPY backendphase2/package*.json ./
-COPY backendphase2/prisma ./prisma
-RUN npm config set legacy-peer-deps true \
-  && npm install --legacy-peer-deps \
-  && npx prisma generate
-
-# People/HRMS API module (internal to backendphase2)
-COPY backendphase2/hrms-backend/package*.json ./hrms-backend/
-COPY backendphase2/hrms-backend/prisma ./hrms-backend/prisma
-COPY backendphase2/hrms-backend/tsconfig.json ./hrms-backend/tsconfig.json
-RUN cd hrms-backend \
-  && npm install --legacy-peer-deps \
-  && npx prisma generate
-
 COPY backendphase2/ ./
 
-RUN cd hrms-backend \
-  && npm run build \
-  && test -f dist/server.js \
-  && echo "People/HRMS API ready"
+# One Phase 2 setup: CRM deps + People module prepare (no separate HRMS image/build).
+RUN npm config set legacy-peer-deps true \
+  && SKIP_HRMS_PREPARE=1 npm install --legacy-peer-deps \
+  && npx prisma generate \
+  && node scripts/ensure-hrms-module.mjs
 
 ENV NODE_ENV=production
 ENV RUNNING_IN_DOCKER=1
-# People/HRMS API always in-process; UI is always on frontendphase2 (no env flags).
 EXPOSE 5001
 
 CMD ["node", "src/server.js"]
