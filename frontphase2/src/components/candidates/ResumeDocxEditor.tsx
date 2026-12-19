@@ -136,14 +136,36 @@ function fileNameFromUrl(resumeUrl: string): string {
 
 async function assertDocxBlob(blob: Blob): Promise<Blob> {
   if (blob.size < 1000) {
-    throw new Error('Unable to save the resume. Your changes have not been lost. Please try again.');
+    throw new Error(
+      'Unable to save the resume. Export looked empty — wait for the editor to finish loading, then try again.',
+    );
   }
   const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
   const zip = head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
   if (!zip) {
-    throw new Error('Unable to save the resume. Your changes have not been lost. Please try again.');
+    throw new Error(
+      'Unable to save the resume. The editor did not return a Word file. Please try again.',
+    );
   }
   return blob;
+}
+
+function coerceExportBlob(result: unknown): Blob | null {
+  if (result instanceof Blob) return result;
+  if (Array.isArray(result)) {
+    const first = result.find((item) => item instanceof Blob);
+    return first instanceof Blob ? first : null;
+  }
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    if (record.blob instanceof Blob) return record.blob;
+    if (record.file instanceof Blob) return record.file;
+    if (Array.isArray(record.blobs)) {
+      const first = record.blobs.find((item) => item instanceof Blob);
+      if (first instanceof Blob) return first;
+    }
+  }
+  return null;
 }
 
 export const ResumeDocxEditor = forwardRef<ResumeDocxEditorHandle, ResumeDocxEditorProps>(
@@ -156,19 +178,73 @@ export const ResumeDocxEditor = forwardRef<ResumeDocxEditorHandle, ResumeDocxEdi
 
     const readyRef = useRef(false);
 
-    useImperativeHandle(ref, () => ({
-      async exportDocx() {
-        const editor = editorRef.current;
-        if (!editor || status !== 'ready') {
-          throw new Error('Unable to save the resume. Your changes have not been lost. Please try again.');
-        }
-        const blob = await editor.export({
-          exportType: ['docx'],
-          triggerDownload: false,
-        });
-        return assertDocxBlob(await restoreResumeDocxAfterEditor(blob));
-      },
-    }));
+    useImperativeHandle(
+      ref,
+      () => ({
+        async exportDocx() {
+          const editor = editorRef.current;
+          if (!editor || !readyRef.current) {
+            throw new Error(
+              'Resume editor is still loading. Wait a moment, then try Save again.',
+            );
+          }
+          // Commit in-progress typing before serialization — otherwise export()
+          // returns the last flushed doc and edits appear "not saved".
+          try {
+            const active = document.activeElement;
+            if (active instanceof HTMLElement) active.blur();
+          } catch {
+            /* ignore */
+          }
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          if (typeof editor.save === 'function') {
+            try {
+              await editor.save();
+            } catch (error: unknown) {
+              console.warn('[resume-docx] editor.save before export failed', error);
+            }
+          }
+          let exported: unknown;
+          try {
+            exported = await editor.export({
+              exportType: ['docx'],
+              triggerDownload: false,
+            });
+          } catch (error: unknown) {
+            // Fall back to the dedicated DOCX exporter when the generic export path fails.
+            try {
+              if (typeof editor.exportEditorsToDOCX === 'function') {
+                exported = await editor.exportEditorsToDOCX({});
+              } else {
+                throw error;
+              }
+            } catch (fallbackError: unknown) {
+              const detail =
+                fallbackError instanceof Error
+                  ? fallbackError.message
+                  : error instanceof Error
+                    ? error.message
+                    : '';
+              throw new Error(
+                detail
+                  ? `Unable to export the resume: ${detail}`
+                  : 'Unable to export the resume. Please try Save again.',
+              );
+            }
+          }
+          const blob = coerceExportBlob(exported);
+          if (!blob) {
+            throw new Error(
+              'Unable to save the resume. The editor did not return a Word file. Please try again.',
+            );
+          }
+          return assertDocxBlob(await restoreResumeDocxAfterEditor(blob));
+        },
+      }),
+      [],
+    );
 
     useEffect(() => {
       const host = hostRef.current;

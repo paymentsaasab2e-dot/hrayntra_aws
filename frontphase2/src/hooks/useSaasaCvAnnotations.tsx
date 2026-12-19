@@ -184,6 +184,7 @@ export function useSaasaCvAnnotations({
         pdfTextLayerHtml?: string[] | null;
         wordTextReplacements?: { from: string; to: string }[] | null;
         wordDocxBase64?: string | null;
+        wordDocxBlob?: Blob | null;
         wordDocument?: boolean;
       }
     ) => {
@@ -199,6 +200,13 @@ export function useSaasaCvAnnotations({
           (item) => item.from.trim() && item.from !== item.to
         );
         const wordDocxBase64 = String(documentEdits?.wordDocxBase64 || '').trim();
+        const wordDocxBlob =
+          documentEdits?.wordDocxBlob instanceof Blob && documentEdits.wordDocxBlob.size > 0
+            ? documentEdits.wordDocxBlob
+            : null;
+        const wordDocumentSave = Boolean(
+          documentEdits?.wordDocument || wordDocxBlob || wordDocxBase64
+        );
         let editedWordUrl: string | null = null;
         const fresh = await freshPromise;
         const existingExtra = fresh.extra;
@@ -207,6 +215,9 @@ export function useSaasaCvAnnotations({
         let fileUrl = prevStored?.fileUrl ?? null;
         let fileName = prevStored?.fileName;
         const uploadEditedWord = async (editedBlob: Blob) => {
+          if (!editedBlob || editedBlob.size < 1000) {
+            throw new Error('Unable to save the resume. Export looked empty — try Save again.');
+          }
           const safeWordName =
             (candidateName || 'Candidate').replace(/[^\w\s-]/g, '').trim() || 'Candidate';
           const wordFile = new File([editedBlob], `HRYantra CV - ${safeWordName}.docx`, {
@@ -224,19 +235,19 @@ export function useSaasaCvAnnotations({
             fileName?: string;
           }>(wordUpload);
           const nextWordUrl = (wordUploaded?.fileUrl || '').trim();
+          const nextWordId = String(wordUploaded?.id || '').trim();
           if (!nextWordUrl) throw new Error('Updated Word file did not upload');
-          const previousFileId = fileId;
-          if (wordUploaded?.id) {
-            fileId = wordUploaded.id;
-            fileUrl = nextWordUrl;
-            fileName = wordUploaded.fileName || wordFile.name;
-          } else {
-            fileUrl = nextWordUrl;
-            fileName = wordFile.name;
+          if (!nextWordId) {
+            throw new Error('Updated Word file uploaded without an id — save aborted to avoid data loss.');
           }
+          const previousFileId = fileId;
+          fileId = nextWordId;
+          fileUrl = nextWordUrl;
+          fileName = wordUploaded?.fileName || wordFile.name;
           editedWordUrl = nextWordUrl;
           setResolvedResumeUrl(nextWordUrl);
-          if (previousFileId && previousFileId !== fileId) {
+          // Only delete the previous HRYantra file after the new id is confirmed.
+          if (previousFileId && previousFileId !== nextWordId) {
             try {
               await filesApiDelete('candidate', candidateId, previousFileId);
             } catch {
@@ -244,7 +255,11 @@ export function useSaasaCvAnnotations({
             }
           }
         };
-        if (wordDocxBase64 && isWordResume(effectiveResumeUrl)) {
+        // Prefer the live SuperDoc blob. Do not gate on isWordResume(url) —
+        // Cloudinary / proxy URLs often omit .docx and previously skipped upload.
+        if (wordDocxBlob) {
+          await uploadEditedWord(wordDocxBlob);
+        } else if (wordDocxBase64) {
           const binary = atob(wordDocxBase64);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -253,7 +268,10 @@ export function useSaasaCvAnnotations({
               type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
             })
           );
-        } else if (wordReplacements.length && isWordResume(effectiveResumeUrl)) {
+        } else if (
+          wordReplacements.length &&
+          (isWordResume(effectiveResumeUrl) || wordDocumentSave)
+        ) {
           const editRes = await fetch('/api/resume-word-edit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -405,59 +423,40 @@ export function useSaasaCvAnnotations({
             ? { resumeCvViewMode: 'saasa' }
             : undefined
         );
-        const dropKeys = new Set<string>();
-        const rememberDrop = (url: string) => {
+        // Keep resumeVersions / primary resume pointing at the original — never
+        // delete the freshly uploaded SAASA_CV by URL (that wiped saves).
+        const versionDropKeys = new Set<string>();
+        const rememberVersionDrop = (url: string) => {
           const key = normalizeUrl(url);
           const originalKey = normalizeUrl(pinnedOriginal);
           if (!key || (originalKey && key === originalKey)) return;
-          dropKeys.add(key);
+          versionDropKeys.add(key);
         };
-        if (editedWordUrl) rememberDrop(editedWordUrl);
+        if (editedWordUrl) rememberVersionDrop(editedWordUrl);
+        if (fileUrl) rememberVersionDrop(fileUrl);
         const previousSavedResume = String(prevStored?.resumeUrl || '').trim();
         if (
           previousSavedResume &&
           pinnedOriginal &&
           normalizeUrl(previousSavedResume) !== normalizeUrl(pinnedOriginal)
         ) {
-          rememberDrop(previousSavedResume);
+          rememberVersionDrop(previousSavedResume);
         }
-        if (Array.isArray(nextExtra.resumeVersions) && dropKeys.size) {
+        if (Array.isArray(nextExtra.resumeVersions) && versionDropKeys.size) {
           nextExtra.resumeVersions = (
             nextExtra.resumeVersions as Array<{ fileUrl?: string | null }>
           ).filter((row) => {
             const key = normalizeUrl(String(row?.fileUrl || ''));
-            return !key || !dropKeys.has(key);
+            return !key || !versionDropKeys.has(key);
           });
         }
         const resumePatch: { resume?: string; resumeUrl?: string } = {};
-        if (pinnedOriginal && dropKeys.size) {
-          if (fresh.resume && dropKeys.has(normalizeUrl(fresh.resume))) {
+        if (pinnedOriginal && versionDropKeys.size) {
+          if (fresh.resume && versionDropKeys.has(normalizeUrl(fresh.resume))) {
             resumePatch.resume = pinnedOriginal;
           }
-          if (fresh.resumeUrl && dropKeys.has(normalizeUrl(fresh.resumeUrl))) {
+          if (fresh.resumeUrl && versionDropKeys.has(normalizeUrl(fresh.resumeUrl))) {
             resumePatch.resumeUrl = pinnedOriginal;
-          }
-        }
-        if (dropKeys.size) {
-          try {
-            const filesRaw = await filesApiGet('candidate', candidateId);
-            const files =
-              extractApiData<Array<{ id?: string; fileUrl?: string | null; fileType?: string }>>(
-                filesRaw
-              ) ?? [];
-            for (const file of files) {
-              const key = normalizeUrl(String(file.fileUrl || ''));
-              if (!file.id || !key || !dropKeys.has(key) || file.id === fileId) continue;
-              const type = String(file.fileType || '').trim();
-              if (/^resume$/i.test(type) || /^cv$/i.test(type)) continue;
-              try {
-                await filesApiDelete('candidate', candidateId, file.id);
-              } catch {
-                /* leftover copy is not a resume version */
-              }
-            }
-          } catch {
-            /* version list still keeps the original resume */
           }
         }
         const response = await apiUpdateCandidate(candidateId, {

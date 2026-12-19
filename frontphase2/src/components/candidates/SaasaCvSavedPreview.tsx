@@ -35,13 +35,18 @@ export function SaasaCvSavedPreview({
   const baseHref = normalizeResumeHref(fileUrl);
   const href = useMemo(() => {
     if (!baseHref) return '';
-    if (!cacheKey) return baseHref;
-    return `${baseHref}${baseHref.includes('?') ? '&' : '?'}saasa=${encodeURIComponent(cacheKey)}`;
-  }, [baseHref, cacheKey]);
+    // Keep the real object URL for Word/Office. Cache-bust only the PDF viewer URL.
+    return baseHref;
+  }, [baseHref]);
 
   const ext = getResumeExtension(href);
   const previewKind = resolveResumePreviewKind(href);
-  const viewerUrl = href ? buildResumeViewerUrl(href) : '';
+  const viewerUrl = useMemo(() => {
+    if (!href) return '';
+    const base = buildResumeViewerUrl(href);
+    if (!cacheKey || !base) return base;
+    return `${base}${base.includes('?') ? '&' : '?'}saasa=${encodeURIComponent(cacheKey)}`;
+  }, [href, cacheKey]);
   const shellClass =
     `flex h-full w-full min-h-0 flex-1 flex-col overflow-hidden bg-slate-100 ${minHeightClass} ${className}`.trim();
 
@@ -55,6 +60,7 @@ export function SaasaCvSavedPreview({
         enabled={enabled}
         className={className}
         minHeightClass={minHeightClass}
+        forceBuiltIn
       />
     );
   }

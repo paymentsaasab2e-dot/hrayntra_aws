@@ -10,6 +10,10 @@ import {
 } from '../../services/orgListScope.service.js';
 import { buildAssigneeVisibilityOr } from '../../services/memberVisibility.service.js';
 import { fetchCandidateCommonByCandidateId } from '../../services/candidateCommon/candidateCommonPool.service.js';
+import {
+  mergeCandidateRecruiterExtraData,
+  pickRecruiterCvExtraFields,
+} from '../../utils/candidateRecruiterCvExtra.util.js';
 
 export const candidateDetailInclude = {
   assignedTo: {
@@ -115,6 +119,33 @@ function detailIncludeForRequest() {
 }
 
 /**
+ * HRYantra / recruiter CV extra lives on the tenant row. Portal, common-pool,
+ * and lean drawer payloads omit it unless we copy it back after every GET.
+ */
+async function attachTenantRecruiterCvExtra(candidate) {
+  if (!candidate?.id) return candidate;
+  try {
+    const row = await prisma.candidate.findUnique({
+      where: { id: String(candidate.id) },
+      select: { extraData: true },
+    });
+    const tenantCvExtra = pickRecruiterCvExtraFields(row?.extraData);
+    if (!Object.keys(tenantCvExtra).length) return candidate;
+    const prevExtra =
+      candidate.extraData && typeof candidate.extraData === 'object' && !Array.isArray(candidate.extraData)
+        ? candidate.extraData
+        : {};
+    candidate.extraData = mergeCandidateRecruiterExtraData(prevExtra, {
+      ...prevExtra,
+      ...tenantCvExtra,
+    });
+  } catch (err) {
+    console.warn('[candidate-details.service] tenant CV extra overlay failed:', err?.message || err);
+  }
+  return candidate;
+}
+
+/**
  * Fetch candidate details for candidate drawer with segmented fallbacks and timing telemetry.
  */
 export async function getCandidateDetailsById(id, req = null, helpers = {}) {
@@ -201,6 +232,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
       if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
         await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
       }
+      await attachTenantRecruiterCvExtra(commonCandidate);
       const res = buildCandidateResponse
         ? await buildCandidateResponse(
             enrichCandidateDetailJobTitles
@@ -226,6 +258,17 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
         if (commonRow && mergePortalAndTenantCandidateRow) {
           candidate = mergePortalAndTenantCandidateRow(commonRow, candidate);
         }
+        try {
+          const tenantRow = await prisma.candidate.findFirst({
+            where: { id, isDeleted: { not: true } },
+            include: detailIncludeForRequest(),
+          });
+          if (tenantRow && mergePortalAndTenantCandidateRow) {
+            candidate = mergePortalAndTenantCandidateRow(candidate, tenantRow);
+          }
+        } catch (err) {
+          console.warn('[candidate-details.service] tenant merge for portal fallback failed:', err?.message || err);
+        }
         const careerPrefs = fetchPortalCareerPreferencesRaw
           ? await fetchPortalCareerPreferencesRaw(portalPrisma, candidate.id)
           : null;
@@ -233,6 +276,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
         if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
           await hydrateAndPersistCandidateCvProfile(candidate, portalPrisma);
         }
+        await attachTenantRecruiterCvExtra(candidate);
         const res = buildCandidateResponse
           ? await buildCandidateResponse(
               enrichCandidateDetailJobTitles
@@ -254,6 +298,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
       if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
         await hydrateAndPersistCandidateCvProfile(commonCandidate, portalPrisma);
       }
+      await attachTenantRecruiterCvExtra(commonCandidate);
       const res = buildCandidateResponse
         ? await buildCandidateResponse(
             enrichCandidateDetailJobTitles
@@ -308,6 +353,7 @@ export async function getCandidateDetailsById(id, req = null, helpers = {}) {
   if (!env.CANDIDATE_DRAWER_LEAN_ENABLED && hydrateAndPersistCandidateCvProfile) {
     await hydrateAndPersistCandidateCvProfile(candidate, portalClientForPrefs);
   }
+  await attachTenantRecruiterCvExtra(candidate);
 
   const durationMs = Math.round(performance.now() - tStart);
   if (req?.res && !req.res.headersSent) {

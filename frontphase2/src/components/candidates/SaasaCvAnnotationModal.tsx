@@ -116,6 +116,7 @@ interface SaasaCvAnnotationModalProps {
       pdfTextLayerHtml?: string[] | null;
       wordTextReplacements?: { from: string; to: string }[] | null;
       wordDocxBase64?: string | null;
+      wordDocxBlob?: Blob | null;
       wordDocument?: boolean;
     }
   ) => Promise<boolean>;
@@ -1567,18 +1568,27 @@ export function SaasaCvAnnotationModal({
       setExporting(true);
       try {
         const blob = await docxEditorRef.current?.exportDocx();
-        if (!blob) {
-          throw new Error('Unable to save the resume. Your changes have not been lost. Please try again.');
+        if (!blob || blob.size < 1000) {
+          throw new Error(
+            'Unable to save the resume. Wait until the editor finishes loading, then try Save again.',
+          );
         }
         const bytes = new Uint8Array(await blob.arrayBuffer());
         wordDocxBytesRef.current = bytes;
-        await onSave(annotationsRef.current, null, companyLogo?.url?.trim() ? companyLogo : null, false, {
-          documentHtml: null,
-          pdfTextLayerHtml: null,
-          wordTextReplacements: null,
-          wordDocxBase64: uint8ToBase64(bytes),
-          wordDocument: true,
-        });
+        await onSave(
+          annotationsRef.current,
+          null,
+          companyLogo?.url?.trim() ? companyLogo : null,
+          false,
+          {
+            documentHtml: null,
+            pdfTextLayerHtml: null,
+            wordTextReplacements: null,
+            // Pass the blob directly — base64 round-trips blow up on large resumes.
+            wordDocxBlob: blob,
+            wordDocument: true,
+          },
+        );
       } catch (error: unknown) {
         onExportError?.(
           error instanceof Error
@@ -1710,6 +1720,9 @@ export function SaasaCvAnnotationModal({
       await onSave(items, exportPayload, logoPayload, fullSnapshot, documentEdits);
     } catch (error: unknown) {
       console.error('[HRYantra CV] save failed:', error);
+      onExportError?.(
+        error instanceof Error ? error.message : 'Unable to save the HRYantra CV. Please try again.',
+      );
     } finally {
       setExporting(false);
     }

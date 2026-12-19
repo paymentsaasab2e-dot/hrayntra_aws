@@ -10,6 +10,8 @@ interface ResumeDocxPreviewProps {
   enabled?: boolean;
   className?: string;
   minHeightClass?: string;
+  /** Render via same-origin docx bytes (required after HRYantra CV save). */
+  forceBuiltIn?: boolean;
 }
 
 /**
@@ -24,10 +26,11 @@ export function ResumeDocxPreview({
   enabled = true,
   className = '',
   minHeightClass = 'min-h-[420px]',
+  forceBuiltIn = false,
 }: ResumeDocxPreviewProps) {
   const shellClass =
     `resume-docx-viewer relative flex h-full w-full min-h-0 flex-1 flex-col overflow-hidden bg-white ${minHeightClass} ${className}`.trim();
-  const useOfficeViewer = canEmbedOfficeOnlineForResume(resumeUrl);
+  const useOfficeViewer = !forceBuiltIn && canEmbedOfficeOnlineForResume(resumeUrl);
 
   if (!enabled) return null;
 
@@ -37,8 +40,8 @@ export function ResumeDocxPreview({
         resumeUrl={resumeUrl}
         candidateName={candidateName}
         enabled
-        preferBuiltIn={!useOfficeViewer}
-        allowBuiltInFallback={!useOfficeViewer}
+        preferBuiltIn={forceBuiltIn || !useOfficeViewer}
+        allowBuiltInFallback={forceBuiltIn || !useOfficeViewer}
         minHeight="70vh"
         className="h-full min-h-[70vh]"
       />

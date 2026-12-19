@@ -6,7 +6,6 @@ import { ResumeWordFileViewer } from './ResumeWordFileViewer';
 import {
   buildResumeInlineAssetUrl,
   buildResumeViewerUrl,
-  buildResumeWordPdfUrl,
   canPreviewResumeAsHtml,
   isImageResume,
   isPdfResume,
@@ -303,25 +302,16 @@ export function SaasaCvCompositePreview({
               aria-hidden={!paintSurfaceReady}
             />
           ) : canWord ? (
-            documentHtml?.trim() ? (
-              <ResumeWordFileViewer
-                resumeUrl={href}
-                candidateName={candidateName}
-                enabled={enabled}
-                preferBuiltIn
-                initialDocumentHtml={documentHtml}
-                minHeight={CV_VIEWER_MIN_HEIGHT}
-                className="relative z-0"
-                onReady={() => setWordPreviewReady(true)}
-              />
-            ) : (
-              <iframe
-                title={`${candidateName} Word resume`}
-                src={buildResumeWordPdfUrl(href)}
-                className="w-full border-0 bg-white"
-                style={{ minHeight: CV_VIEWER_MIN_HEIGHT, height: 'min(78dvh, 900px)' }}
-              />
-            )
+            <ResumeWordFileViewer
+              resumeUrl={href}
+              candidateName={candidateName}
+              enabled={enabled}
+              preferBuiltIn
+              initialDocumentHtml={documentHtml}
+              minHeight={CV_VIEWER_MIN_HEIGHT}
+              className="relative z-0"
+              onReady={() => setWordPreviewReady(true)}
+            />
           ) : showImagePreview ? (
             <SaasaCvRasterResumePreview
               resumeUrl={href}

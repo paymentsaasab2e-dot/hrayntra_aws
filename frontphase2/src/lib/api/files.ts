@@ -152,10 +152,12 @@ export const filesApiUpload = async (
   fileType: string = 'JD'
 ) => {
   const formData = new FormData();
-  formData.append('file', file);
+  // Metadata BEFORE the file — multer-s3 builds the S3 key when the file part
+  // arrives; fields after the file were missing and landed in jobs/unknown/.
   formData.append('entityType', entityType);
   formData.append('entityId', entityId);
   formData.append('fileType', fileType);
+  formData.append('file', file);
 
   // Must use apiFetchFormData so x-tenant-db-name is sent — raw fetch hits the
   // default DB and auth returns "User not found or inactive".

@@ -49,8 +49,14 @@ function buildS3Storage() {
     },
     key: (req, file, cb) => {
       try {
-        const entityType = String(req.body?.entityType || 'misc');
-        const entityId = String(req.body?.entityId || 'unknown');
+        // Prefer body fields (sent before the file part). Fall back to query /
+        // headers so we never land in jobs/unknown when field order is wrong.
+        const entityType = String(
+          req.body?.entityType || req.query?.entityType || 'candidate'
+        ).trim();
+        const entityId = String(
+          req.body?.entityId || req.query?.entityId || 'unknown'
+        ).trim();
         const subDir = entitySubDir(entityType);
         const safe = String(file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
         const tenant = resolveTenantSegment(req);
@@ -73,8 +79,9 @@ function buildS3Storage() {
 /**
  * POST /api/v1/files — multipart field `file` + body entityType, entityId, fileType.
  * Streams to S3: uploads/{phase}/tenants/{tenantDbName}/jobportal/{entity}/...
+ * Size limit matches resume uploads — HRYantra CV Word exports often exceed 10MB.
  */
 export const uploadSingleEntityFileS3 = multer({
   storage: buildS3Storage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: env.RESUME_MAX_FILE_BYTES || 25 * 1024 * 1024 },
 }).single('file');

@@ -550,10 +550,28 @@ export function CandidateResumeTabPanel({
     return apiBase.replace(/\/api\/v1\/?$/, '');
   }, []);
 
-  const saasaStored = useMemo(
-    () => readSaasaCvAnnotations(backendCandidate?.extraData ?? candidate.extraData ?? null),
-    [backendCandidate?.extraData, candidate.extraData]
-  );
+  const saasaStored = useMemo(() => {
+    const fromBackend = readSaasaCvAnnotations(
+      backendCandidate?.extraData &&
+        typeof backendCandidate.extraData === 'object' &&
+        !Array.isArray(backendCandidate.extraData)
+        ? (backendCandidate.extraData as Record<string, unknown>)
+        : null,
+    );
+    const fromDrawer = readSaasaCvAnnotations(
+      candidate.extraData &&
+        typeof candidate.extraData === 'object' &&
+        !Array.isArray(candidate.extraData)
+        ? (candidate.extraData as Record<string, unknown>)
+        : null,
+    );
+    if (fromBackend && fromDrawer) {
+      const tb = Date.parse(fromBackend.updatedAt || '') || 0;
+      const td = Date.parse(fromDrawer.updatedAt || '') || 0;
+      return tb >= td ? fromBackend : fromDrawer;
+    }
+    return fromBackend ?? fromDrawer;
+  }, [backendCandidate?.extraData, candidate.extraData]);
 
   const originalResumeRaw = useMemo(() => {
     const forced = String(forcedPreviewUrl || '').trim();
@@ -793,10 +811,21 @@ export function CandidateResumeTabPanel({
   };
 
   const saasaPreviewRaw = useMemo(() => {
-    const fromExtra = resolveSaasaCvPreviewUrl(
-      backendCandidate?.extraData ?? candidate.extraData ?? null,
-      candidateFiles
-    );
+    const extraForPreview =
+      (saasaStored
+        ? ({ saasaCvAnnotations: saasaStored } as Record<string, unknown>)
+        : null) ||
+      (backendCandidate?.extraData &&
+      typeof backendCandidate.extraData === 'object' &&
+      !Array.isArray(backendCandidate.extraData)
+        ? (backendCandidate.extraData as Record<string, unknown>)
+        : null) ||
+      (candidate.extraData &&
+      typeof candidate.extraData === 'object' &&
+      !Array.isArray(candidate.extraData)
+        ? (candidate.extraData as Record<string, unknown>)
+        : null);
+    const fromExtra = resolveSaasaCvPreviewUrl(extraForPreview, candidateFiles);
     const fromStored = saasaStored?.fileUrl ?? null;
     const fromProp = saasaSavedFileUrl ?? null;
     return fromExtra || fromStored || fromProp || null;
@@ -804,7 +833,7 @@ export function CandidateResumeTabPanel({
     backendCandidate?.extraData,
     candidate.extraData,
     candidateFiles,
-    saasaStored?.fileUrl,
+    saasaStored,
     saasaSavedFileUrl,
   ]);
 
@@ -816,6 +845,11 @@ export function CandidateResumeTabPanel({
   }, [saasaPreviewRaw, saasaStored?.fileUrl, saasaSavedFileUrl, uploadsBase]);
 
   const saasaBaseResumeHref = useMemo(() => {
+    const savedDocx = String(saasaStored?.fileUrl || saasaSavedFileUrl || saasaPreviewRaw || '').trim();
+    if (/\.docx(?:$|\?)/i.test(savedDocx)) {
+      if (isResumeHttpUrl(savedDocx)) return normalizeResumeHref(savedDocx);
+      return buildFileHref(savedDocx, uploadsBase);
+    }
     const raw = resolveSaasaCvBaseResumeUrl({
       storedResumeUrl: saasaStored?.resumeUrl,
       originalResumeUrl: String(
@@ -870,17 +904,19 @@ export function CandidateResumeTabPanel({
         const latest = pickLatestResumeFileUrl(files);
         if (latest) setFilesResumeUrl(latest);
 
-        const extraSource =
-          (refreshed?.extraData &&
+        const refreshedExtra =
+          refreshed?.extraData &&
           typeof refreshed.extraData === 'object' &&
           !Array.isArray(refreshed.extraData)
             ? (refreshed.extraData as Record<string, unknown>)
-            : null) ||
-          (candidate.extraData &&
+            : null;
+        const drawerExtra =
+          candidate.extraData &&
           typeof candidate.extraData === 'object' &&
           !Array.isArray(candidate.extraData)
             ? (candidate.extraData as Record<string, unknown>)
-            : null);
+            : null;
+        const extraSource = refreshedExtra || drawerExtra;
 
         const primaryUrl = String(
           refreshed?.resume ||
@@ -1096,19 +1132,32 @@ export function CandidateResumeTabPanel({
 
   const showOriginalPreview = viewMode === 'original' && Boolean(effectiveResumeHref);
   /**
-   * When scribbles / logo / text edits exist, preview the same live composite as Edit
-   * so every teammate sees marks — not only the person who saved (or Super Admin).
-   * Fall back to the exported snapshot file when there are no live overlays.
+   * PDF snapshots already bake marks into the file. Word exports keep text edits
+   * in the DOCX, but scribbles/logos stay in extraData — overlay those on the
+   * saved Word file so every teammate sees the same HRYantra CV.
    */
+  const savedSaasaFileUrl = String(
+    saasaStored?.fileUrl || saasaSavedFileUrl || saasaPreviewRaw || '',
+  ).trim();
+  const savedSaasaIsPdfSnapshot =
+    Boolean(savedSaasaFileUrl) &&
+    (saasaStored?.fullSnapshot === true ||
+      saasaStored?.snapshotFormat === 'pdf' ||
+      /\.pdf(?:$|\?)/i.test(savedSaasaFileUrl));
   const hasLiveSaasaOverlays = Boolean(
     (saasaStored?.items && saasaStored.items.length > 0) ||
       saasaStored?.companyLogo?.url ||
       hasSaasaCvDocumentTextEdits(saasaStored),
   );
-  const showSaasaComposite =
-    viewMode === 'saasa' && Boolean(saasaBaseResumeHref) && hasLiveSaasaOverlays;
   const showSaasaSavedFile =
-    viewMode === 'saasa' && !showSaasaComposite && Boolean(effectiveSaasaPreviewHref);
+    viewMode === 'saasa' &&
+    Boolean(effectiveSaasaPreviewHref) &&
+    (savedSaasaIsPdfSnapshot || !hasLiveSaasaOverlays);
+  const showSaasaComposite =
+    viewMode === 'saasa' &&
+    !showSaasaSavedFile &&
+    Boolean(saasaBaseResumeHref) &&
+    hasLiveSaasaOverlays;
   const showSaasaEmpty =
     viewMode === 'saasa' &&
     !showSaasaComposite &&
@@ -1478,7 +1527,7 @@ export function CandidateResumeTabPanel({
             ) : showSaasaSavedFile ? (
               <SaasaCvSavedPreview
                 fileUrl={effectiveSaasaPreviewHref}
-                cacheKey={saasaStored?.updatedAt ?? saasaStored?.fileId ?? null}
+                cacheKey={saasaStored?.updatedAt ?? saasaStored?.fileId ?? savedSaasaFileUrl}
                 candidateName={candidate.name}
                 enabled={enabled && viewMode === 'saasa'}
                 minHeightClass="h-full min-h-0"
@@ -1584,7 +1633,7 @@ export function CandidateResumeTabPanel({
                   ) : effectiveSaasaPreviewHref ? (
                     <SaasaCvSavedPreview
                       fileUrl={effectiveSaasaPreviewHref}
-                      cacheKey={saasaStored?.updatedAt ?? saasaStored?.fileId ?? null}
+                      cacheKey={saasaStored?.updatedAt ?? saasaStored?.fileId ?? savedSaasaFileUrl}
                       candidateName={candidate.name}
                       enabled={saasaPreviewOpen}
                       minHeightClass="h-full min-h-0"

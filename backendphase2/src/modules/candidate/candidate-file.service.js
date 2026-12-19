@@ -1,4 +1,5 @@
 import { prisma } from '../../config/prisma.js';
+import { getCandidateOrThrow } from './candidate.service.js';
 
 function isResumeFileType(fileType) {
   return /^resume$/i.test(String(fileType || '').trim()) || /^cv$/i.test(String(fileType || '').trim());
@@ -63,9 +64,13 @@ export const candidateFileService = {
   },
 
   async create(candidateId, data, uploadedById) {
+    // Portal-only rows show in the merged list; materialize before FK insert.
+    const candidate = await getCandidateOrThrow(candidateId);
+    const tenantCandidateId = candidate.id;
+
     const file = await prisma.candidateFile.create({
       data: {
-        candidateId,
+        candidateId: tenantCandidateId,
         fileName: data.fileName,
         fileUrl: data.fileUrl,
         fileType: data.fileType,
@@ -81,7 +86,7 @@ export const candidateFileService = {
     const fileType = String(data.fileType || '').trim().toLowerCase();
     if (fileType === 'photo' || fileType === 'avatar' || fileType === 'profile photo') {
       await prisma.candidate.update({
-        where: { id: candidateId },
+        where: { id: tenantCandidateId },
         data: { avatar: data.fileUrl },
       });
     }

@@ -2,6 +2,16 @@ import { filesService } from './files.service.js';
 import { sendResponse, sendError } from '../../utils/response.js';
 import { assertCanAccessEntityFiles } from '../../services/filesAccess.service.js';
 
+function resolveTenantDbName(req) {
+  // Prefer JWT / header — multer-s3 can drop AsyncLocalStorage tenant context
+  // before this handler runs (same fix as resume upload).
+  return String(
+    req.user?.tenantDbName ||
+      req.headers['x-tenant-db-name'] ||
+      ''
+  ).trim();
+}
+
 export const filesController = {
   /**
    * GET /api/v1/files?entityType=job&entityId=xxx
@@ -22,17 +32,44 @@ export const filesController = {
    * POST /api/v1/files
    * Body (multipart): file, entityType, entityId, fileType
    */
-   async create(req, res) {
+  async create(req, res) {
     try {
-      const { runWithTenantContext, getActiveTenantDbName } = await import('../../config/prisma.js');
-      let tenantDbName = getActiveTenantDbName() || req.user?.tenantDbName;
-      console.log('[filesController.create] Start. Tenant:', tenantDbName || '(none)', 'User:', req.user?.id);
+      const {
+        runWithTenantContext,
+        getActiveTenantDbName,
+        setTenantAuditUser,
+      } = await import('../../config/prisma.js');
+
+      const tenantDbName =
+        resolveTenantDbName(req) || String(getActiveTenantDbName() || '').trim();
+      console.log(
+        '[filesController.create] Start. Tenant:',
+        tenantDbName || '(none)',
+        'User:',
+        req.user?.id,
+        'hasFile:',
+        Boolean(req.file),
+        'size:',
+        req.file?.size ?? req.file?.buffer?.length ?? 'n/a',
+        'entity:',
+        req.body?.entityType,
+        req.body?.entityId,
+        'fileType:',
+        req.body?.fileType
+      );
 
       if (!req.file) {
         return sendError(res, 400, 'No file uploaded');
       }
       const { entityType, entityId, fileType } = req.body;
-      const defaultTypes = { job: 'JD', lead: 'Other', client: 'Contract', candidate: 'Other', interview: 'Other', user: 'Avatar' };
+      const defaultTypes = {
+        job: 'JD',
+        lead: 'Other',
+        client: 'Contract',
+        candidate: 'Other',
+        interview: 'Other',
+        user: 'Avatar',
+      };
       const type = (fileType || defaultTypes[entityType] || 'Other').trim();
 
       if (!entityType || !entityId) {
@@ -40,10 +77,16 @@ export const filesController = {
       }
 
       if (!['job', 'lead', 'client', 'candidate', 'interview', 'user'].includes(entityType)) {
-        return sendError(res, 400, 'Only entityType=job, lead, client, candidate, interview, or user is supported for upload');
+        return sendError(
+          res,
+          400,
+          'Only entityType=job, lead, client, candidate, interview, or user is supported for upload'
+        );
       }
 
-      await assertCanAccessEntityFiles(req, entityType, entityType === 'user' ? req.user.id : entityId, { write: true });
+      if (!tenantDbName || tenantDbName === 'default') {
+        return sendError(res, 400, 'Tenant context is required to upload a file');
+      }
 
       const fileUrl = req.file.location || req.file.path;
       if (!fileUrl) {
@@ -58,12 +101,29 @@ export const filesController = {
       // For user avatar, always use current user's ID
       const targetEntityId = entityType === 'user' ? req.user.id : entityId;
 
-      const file = await runWithTenantContext(tenantDbName, () => 
-        filesService.create(entityType, targetEntityId, fileData, req.user.id)
-      );
+      const file = await runWithTenantContext(tenantDbName, async () => {
+        setTenantAuditUser(req.user);
+        // Access check must run inside tenant context — multer may have cleared ALS.
+        await assertCanAccessEntityFiles(
+          req,
+          entityType,
+          entityType === 'user' ? req.user.id : entityId,
+          { write: true }
+        );
+        return filesService.create(entityType, targetEntityId, fileData, req.user.id);
+      });
       sendResponse(res, 201, 'File uploaded successfully', file);
     } catch (error) {
-      sendError(res, 400, error.message, error);
+      console.error(
+        '[filesController.create] Failed:',
+        error?.message || error,
+        error?.code || '',
+        error?.meta ? JSON.stringify(error.meta) : ''
+      );
+      const status = /permission|denied|not found/i.test(String(error?.message || ''))
+        ? 403
+        : 400;
+      sendError(res, status, error.message || 'File upload failed', error);
     }
   },
 
