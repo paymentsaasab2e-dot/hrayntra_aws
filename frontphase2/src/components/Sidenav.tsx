@@ -858,8 +858,19 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             />
           )}
 
-          {mounted && freeJobsFlatNav && canViewRecruitmentNav ? (
+          {mounted && freeJobsFlatNav ? (
             <>
+              {canViewRecruitmentDashboard ? (
+                <NavItem
+                  icon={LayoutDashboard}
+                  label="Dashboard"
+                  href="/recruitment"
+                  collapsed={navCollapsed}
+                  onNavigate={handleNavigate}
+                  accent="indigo"
+                  active={(pathname || '') === '/recruitment' || (pathname || '').startsWith('/recruitment/')}
+                />
+              ) : null}
               {canViewJobs ? (
                 <NavItem
                   icon={Briefcase}
@@ -889,6 +900,16 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
                 <div className="px-2 pb-1">
                   <JobPublishQuotaMeter className="!h-8 !w-full !justify-start !border-white/15 !bg-white/10 !text-sky-100" />
                 </div>
+              ) : null}
+              {isOrgModuleEnabled('settings') ? (
+                <NavItem
+                  icon={Settings}
+                  label="Settings"
+                  href="/setting"
+                  collapsed={navCollapsed}
+                  onNavigate={handleNavigate}
+                  accent="slate"
+                />
               ) : null}
             </>
           ) : null}
@@ -946,18 +967,8 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             />
           )}
 
-          <SuiteFrame fold={Boolean(mounted && freeJobsFlatNav)}>
-          {mounted && freeJobsFlatNav && canViewRecruitmentDashboard ? (
-            <NavItem
-              icon={LayoutDashboard}
-              label="Dashboard"
-              href="/recruitment"
-              collapsed={navCollapsed}
-              onNavigate={handleNavigate}
-              accent="indigo"
-              active={(pathname || '') === '/recruitment' || (pathname || '').startsWith('/recruitment/')}
-            />
-          ) : null}
+          {mounted && freeJobsFlatNav ? null : (
+          <SuiteFrame fold={false}>
           <Divider />
 
           {(mounted && isOrgModuleEnabled('tasks_activities') && (showAll || hasAnyPermission(MODULE_ACCESS_MAP.Tasks))) && (
@@ -1053,6 +1064,7 @@ function SidenavInner({ avatarUrl = '', userProfile, children }: SidenavProps) {
             <NavItem icon={Settings} label="Settings" href="/setting" collapsed={navCollapsed} onNavigate={handleNavigate} accent="slate" />
           )}
           </SuiteFrame>
+          )}
           
         </div>
 
