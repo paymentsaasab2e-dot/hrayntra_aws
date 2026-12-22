@@ -617,12 +617,18 @@ export class AttendanceService {
           rejectionMessage = `Web clock-in restricted to office network. Connected IP: ${clientIp}`;
         }
       } else if (validationMode === 'GPS_ONLY') {
-        if (!geofence.allowed && employee.location) {
+        if (!coords) {
+          isPunchAllowed = false;
+          rejectionMessage = 'GPS location is required for web clock-in. Allow location access and try again.';
+        } else if (!geofence.allowed && employee.location) {
           isPunchAllowed = false;
           rejectionMessage = `Outside office premises (${Math.round(geofence.distanceMeters || 0)}m from ${employee.location.name}, radius: ${employee.location.radiusMeters}m)`;
         }
       } else if (validationMode === 'BOTH') {
-        if (!isOfficeIp || (!geofence.allowed && employee.location)) {
+        if (!coords) {
+          isPunchAllowed = false;
+          rejectionMessage = 'Web clock-in requires GPS location and office network. Allow location access and try again.';
+        } else if (!isOfficeIp || (!geofence.allowed && employee.location)) {
           isPunchAllowed = false;
           rejectionMessage = `Web clock-in requires both office Wi-Fi IP and GPS proximity. (${clientIp}, distance: ${Math.round(geofence.distanceMeters || 0)}m)`;
         }
@@ -815,6 +821,27 @@ export class AttendanceService {
     // Auto-end any active break on check out
     const emp = record.employee as any;
     const tenantId = emp?.tenantId || emp?.orgUnit?.tenantId || emp?.user?.tenantId || 'default-tenant';
+
+    if (finalMode === 'WEB' && !coords && !skipGeofence) {
+      const rulesForPunch = await PolicyService.getActiveRules(tenantId);
+      const validationMode = rulesForPunch.attendance?.webPunchValidation || 'ANYWHERE';
+      const remoteAllowed = rulesForPunch.attendance?.allowRemotePunch === true;
+      const dateStr = getLocalDateString(punchOut);
+      const approvedRemoteToday = ((rulesForPunch as any).attendanceRequests || []).some(
+        (request: AttendanceRequestItem) =>
+          request.employeeId === record.employeeId &&
+          request.status === 'APPROVED' &&
+          (request.type === 'WFH' || request.type === 'ON_DUTY') &&
+          request.startDate <= dateStr &&
+          request.endDate >= dateStr
+      );
+      if (!remoteAllowed && !approvedRemoteToday && (validationMode === 'GPS_ONLY' || validationMode === 'BOTH')) {
+        const err: any = new Error('GPS location is required to clock out. Allow location access and try again.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
     await this.endBreak(tenantId, record.employeeId).catch(() => {});
 
     // Duration & status recalculation
