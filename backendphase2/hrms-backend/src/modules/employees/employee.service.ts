@@ -9,6 +9,16 @@ function isMongoObjectId(value: string) {
   return MONGO_OBJECT_ID.test(String(value || '').trim());
 }
 
+/** Empty location from the Add Employee form means no site. Prisma rejects "". */
+function optionalObjectId(value: unknown, fieldLabel: string): string | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  if (!isMongoObjectId(raw)) {
+    throw new Error(`${fieldLabel} is invalid`);
+  }
+  return raw;
+}
+
 /** Prisma Mongo rejects non-ObjectId values on `@db.ObjectId` fields. */
 function employeeLookupWhere(idOrCode: string) {
   const key = String(idOrCode || '').trim();
@@ -103,9 +113,9 @@ export class EmployeeService {
         dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
         avatar: data.avatar || null,
         status: data.status || 'ACTIVE',
-        locationId: data.locationId,
-        orgUnitId: data.orgUnitId || null,
-        reportsToUserId: data.reportsToUserId || null,
+        locationId: optionalObjectId(data.locationId, 'Work location'),
+        orgUnitId: data.orgUnitId ? optionalObjectId(data.orgUnitId, 'Org unit') : null,
+        reportsToUserId: data.reportsToUserId ? optionalObjectId(data.reportsToUserId, 'Reporting manager') : null,
         totalLeaves: data.totalLeaves || 12,
         tenantId,
         ...(data.userId && { user: { connect: { id: data.userId } } }),
@@ -147,9 +157,9 @@ export class EmployeeService {
         joiningDate: data.joiningDate ? new Date(data.joiningDate) : undefined,
         dateOfBirth: data.dateOfBirth !== undefined ? (data.dateOfBirth ? new Date(data.dateOfBirth) : null) : undefined,
         avatar: data.avatar !== undefined ? data.avatar : undefined,
-        locationId: data.locationId,
-        orgUnitId: data.orgUnitId,
-        reportsToUserId: data.reportsToUserId,
+        locationId: data.locationId !== undefined ? optionalObjectId(data.locationId, 'Work location') : undefined,
+        orgUnitId: data.orgUnitId !== undefined ? (data.orgUnitId ? optionalObjectId(data.orgUnitId, 'Org unit') : null) : undefined,
+        reportsToUserId: data.reportsToUserId !== undefined ? (data.reportsToUserId ? optionalObjectId(data.reportsToUserId, 'Reporting manager') : null) : undefined,
         totalLeaves: data.totalLeaves,
       },
     });

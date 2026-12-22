@@ -105,7 +105,10 @@ export function EmployeeListPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await addEmployee(formData)
+      await addEmployee({
+        ...formData,
+        locationId: formData.locationId || null,
+      })
       if (formData.allowWebPunch !== undefined && formData.employeeId) {
         await api.attendance.setWebPunchPermission({
           employeeId: formData.employeeId,
