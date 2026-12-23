@@ -25,9 +25,7 @@ interface BulkAttendanceImportModalProps {
 
 export function BulkAttendanceImportModal({ open, onClose, onSuccess }: BulkAttendanceImportModalProps) {
   const [activeTab, setActiveTab] = React.useState<'paste' | 'file'>('paste')
-  const [csvContent, setCsvContent] = React.useState(
-    `employeeCode,date,checkIn,checkOut,status,reason\nEMP-001,2026-11-10,09:00,18:00,PRESENT,Regularization\nEMP-002,2026-11-10,09:30,13:30,HALFDAY,Doctor appointment\nEMP-003,2026-11-10,09:00,17:30,PRESENT,Punch machine sync issue`
-  )
+  const [csvContent, setCsvContent] = React.useState('employeeCode,date,checkIn,checkOut,status,reason')
   const [fileName, setFileName] = React.useState('attendance_corrections.csv')
   const [isValidating, setIsValidating] = React.useState(false)
   const [validationResult, setValidationResult] = React.useState<any>(null)

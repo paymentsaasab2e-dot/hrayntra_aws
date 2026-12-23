@@ -102,10 +102,11 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
     }
   }
 
-  const remove = async (id: string, packCode: string) => {
-    if (!window.confirm(`Delete custom country pack ${packCode}?`)) return
+  const remove = async (targetId: string, packCode: string, isBuiltin?: boolean) => {
+    const label = isBuiltin ? `built-in country pack ${packCode}` : `custom country pack ${packCode}`
+    if (!window.confirm(`Delete ${label}?`)) return
     try {
-      await api.payroll.deleteCountryPack(id)
+      await api.payroll.deleteCountryPack(targetId)
       setMsg(`Deleted ${packCode}`)
       await load()
       onChanged?.()
@@ -249,14 +250,15 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
                   <td className="px-3 py-3">{(p.defaultComponents || []).length} lines ready</td>
                   <td className="px-3 py-3">{(p.documents || []).length}</td>
                   <td className="px-4 py-3 text-right">
-                    {!p.builtin && p.id ? (
-                      <Button size="sm" variant="outline" className="text-rose-700 border-rose-200" onClick={() => remove(p.id, p.code)}>
-                        <Trash2 className="size-3.5" />
-                        Delete
-                      </Button>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="text-rose-700 border-rose-200"
+                      onClick={() => remove(p.id || p.code, p.code, Boolean(p.builtin))}
+                    >
+                      <Trash2 className="size-3.5" />
+                      Delete
+                    </Button>
                   </td>
                 </tr>
               ))}

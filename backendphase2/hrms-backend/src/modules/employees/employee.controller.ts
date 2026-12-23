@@ -31,6 +31,22 @@ export class EmployeeController {
     }
   }
 
+  static async bulkCreate(req: Request, res: Response) {
+    try {
+      const rows = Array.isArray(req.body?.employees) ? req.body.employees : Array.isArray(req.body) ? req.body : [];
+      if (!rows.length) {
+        return res.status(400).json({ message: 'No employees provided' });
+      }
+      const result = await EmployeeService.bulkCreate(req.orgScope!, rows);
+      if (!result.createdCount) {
+        return res.status(400).json({ message: result.errors[0]?.message || 'No employees were added', ...result });
+      }
+      res.status(201).json(result);
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
+
   static async update(req: Request, res: Response) {
     try {
       const employee = await EmployeeService.update(req.orgScope!, String(req.params.id), req.body);
@@ -138,6 +154,20 @@ export class EmployeeController {
         String(req.params.historyId)
       );
       res.status(200).json({ success: true, message: 'Milestone deleted' });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async updateEmploymentHistoryMilestone(req: Request, res: Response) {
+    try {
+      const milestone = await EmployeeChangeService.updateEmploymentHistoryMilestone(
+        req.orgScope!,
+        String(req.params.id),
+        String(req.params.historyId),
+        req.body
+      );
+      res.status(200).json({ success: true, data: milestone });
     } catch (error: any) {
       res.status(400).json({ success: false, message: error.message });
     }

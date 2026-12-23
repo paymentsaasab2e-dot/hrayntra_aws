@@ -83,8 +83,8 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+      <div className="h-full bg-white shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 via-white to-cyan-50/30">
           <div>
@@ -214,7 +214,7 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {/* PAN & Aadhaar */}
-              <div className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+              <div className="p-3 rounded-xl border border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <FileText className="size-3.5 text-indigo-600" />
@@ -240,7 +240,7 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
               </div>
 
               {/* Relieving Letter & UAN */}
-              <div className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+              <div className="p-3 rounded-xl border border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <Building2 className="size-3.5 text-amber-600" />
@@ -266,7 +266,7 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
               </div>
 
               {/* Education Degree */}
-              <div className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+              <div className="p-3 rounded-xl border border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <GraduationCap className="size-3.5 text-purple-600" />
@@ -286,7 +286,7 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
               </div>
 
               {/* Bank Details & Cheque */}
-              <div className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+              <div className="p-3 rounded-xl border border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <CreditCard className="size-3.5 text-emerald-600" />
@@ -341,7 +341,7 @@ export function UpdatePreboardingModal({ open, candidate, onClose, onSave, onCop
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-100 bg-slate-50/80">
+        <div className="flex items-center justify-between px-6 py-3.5 border-t border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
           <Button
             variant="outline"
             size="sm"

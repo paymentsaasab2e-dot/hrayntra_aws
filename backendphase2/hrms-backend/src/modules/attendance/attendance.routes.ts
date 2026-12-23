@@ -13,6 +13,7 @@ router.get('/bulk-import/template', AttendanceBulkController.getTemplate);
 router.post('/bulk-import/validate', AttendanceBulkController.validate);
 router.post('/bulk-import/commit', AttendanceBulkController.commit);
 
+router.post('/manual', AttendanceController.createManualRecord);
 router.post('/check-in', AttendanceController.checkIn);
 router.post('/check-out/:id', AttendanceController.checkOut);
 router.post('/break/start', AttendanceController.startBreak);
@@ -32,6 +33,8 @@ router.post('/closure/run', AttendanceController.runDailyClosure);
 router.get('/reminders/today', AttendanceController.getTodayReminders);
 router.post('/compoff/credit', AttendanceController.creditCompOff);
 router.patch('/:id/late-approval', AttendanceController.updateLateApproval);
+router.patch('/:id', AttendanceController.correctRecord);
+router.delete('/:id', AttendanceController.deleteRecord);
 router.get('/', AttendanceController.getHistory);
 
 export default router;

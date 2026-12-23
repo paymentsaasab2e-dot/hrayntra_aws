@@ -752,7 +752,17 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       logger.warn('tenantCountryPack list skipped', { message: err?.message });
       custom = [];
     }
-    const mapped = custom.map((row) => ({
+    const hiddenCodes = new Set<string>();
+    const visibleCustom: any[] = [];
+    for (const row of custom) {
+      if (row?.source === 'BUILTIN_HIDDEN') {
+        hiddenCodes.add(String(row.code || '').toUpperCase());
+      } else {
+        visibleCustom.push(row);
+      }
+    }
+    const visibleBuiltin = builtin.filter((p) => !hiddenCodes.has(String(p.code).toUpperCase()));
+    const mapped = visibleCustom.map((row) => ({
       id: row.id,
       code: row.code,
       name: row.name,
@@ -775,7 +785,7 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
         : getDefaultComponentsForPack(row.baseEngine || 'IN'),
       commonWorkflows: builtin[0]?.commonWorkflows || [],
     }));
-    return [...builtin, ...mapped];
+    return [...visibleBuiltin, ...mapped];
   }
 
   static async createCountryPack(
@@ -805,6 +815,14 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       .slice(0, 8);
     if (!code || code.length < 2) throw new Error('Country code must be 2–8 letters (e.g. GB, DE, CA)');
     if (['IN', 'AE', 'US', 'SG'].includes(code)) {
+      const model = (prisma as any).tenantCountryPack;
+      const hidden = model?.findFirst
+        ? await model.findFirst({ where: { tenantId, code, source: 'BUILTIN_HIDDEN' } })
+        : null;
+      if (hidden) {
+        await model.delete({ where: { id: hidden.id } });
+        return this.listPacks().find((p) => p.code === code) || { code, restored: true };
+      }
       throw new Error(`${code} is a built-in pack — edit salary structures for that country instead`);
     }
     const model = (prisma as any).tenantCountryPack;
@@ -855,10 +873,39 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
   static async deleteCountryPack(tenantId: string, id: string) {
     const model = (prisma as any).tenantCountryPack;
     if (!model?.findFirst) throw new Error('Custom country packs need a backend restart (Prisma client outdated).');
-    const row = await model.findFirst({ where: { id, tenantId } });
-    if (!row) throw new Error('Custom country pack not found');
-    await model.delete({ where: { id } });
-    return { deleted: true, code: row.code };
+
+    const rawId = String(id || '').trim();
+    const builtinCode = rawId.toUpperCase().replace(/^BUILTIN:/, '');
+    const builtinPack = listCountryPacks().find((p) => p.code === builtinCode);
+
+    if (builtinPack) {
+      const existing = await model.findFirst({ where: { tenantId, code: builtinPack.code } });
+      if (existing) {
+        await model.update({
+          where: { id: existing.id },
+          data: { source: 'BUILTIN_HIDDEN' },
+        });
+      } else {
+        await model.create({
+          data: {
+            tenantId,
+            code: builtinPack.code,
+            name: builtinPack.name,
+            currency: builtinPack.currency,
+            currencySymbol: builtinPack.currencySymbol || builtinPack.currency,
+            payFrequency: builtinPack.payFrequency || 'MONTHLY',
+            baseEngine: builtinPack.code,
+            source: 'BUILTIN_HIDDEN',
+          },
+        });
+      }
+      return { deleted: true, code: builtinPack.code, builtin: true };
+    }
+
+    const row = await model.findFirst({ where: { id: rawId, tenantId } });
+    if (!row) throw new Error('Country pack not found');
+    await model.delete({ where: { id: rawId } });
+    return { deleted: true, code: row.code, builtin: false };
   }
 
   static async upsertPayrollDocument(

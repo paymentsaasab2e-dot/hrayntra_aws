@@ -551,8 +551,8 @@ export function PlatformConsolePage() {
       )}
 
       {showCreate && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ds-brand-navy/40 p-4" onClick={() => setShowCreate(false)}>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[70] flex justify-end bg-slate-900/25" onClick={() => setShowCreate(false)}>
+          <div className="h-full bg-white shadow-xl w-full max-w-lg p-6 max-h-screen overflow-y-auto border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold text-ds-brand-navy">Add client tenant</h3>
               <Button variant="ghost" size="sm" onClick={() => setShowCreate(false)}><X className="size-4" /></Button>
@@ -585,8 +585,8 @@ export function PlatformConsolePage() {
       )}
 
       {viewTenant && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ds-brand-navy/40 p-4" onClick={() => { setViewTenant(null); setViewCredentials(null) }}>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[70] flex justify-end bg-slate-900/25" onClick={() => { setViewTenant(null); setViewCredentials(null) }}>
+          <div className="h-full bg-white shadow-xl w-full max-w-md p-6 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold text-ds-brand-navy">Admin credentials — {viewTenant.name}</h3>
               <Button variant="ghost" size="sm" onClick={() => { setViewTenant(null); setViewCredentials(null) }}><X className="size-4" /></Button>
@@ -626,8 +626,8 @@ export function PlatformConsolePage() {
       )}
 
       {editTenant && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-ds-brand-navy/40 p-4" onClick={() => setEditTenant(null)}>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[70] flex justify-end bg-slate-900/25" onClick={() => setEditTenant(null)}>
+          <div className="h-full bg-white shadow-xl w-full max-w-md p-6 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-bold">Edit {editTenant.name}</h3>
               <Button variant="ghost" size="sm" onClick={() => setEditTenant(null)}><X className="size-4" /></Button>

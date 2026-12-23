@@ -7,18 +7,23 @@ import { DocumentCategory } from '../types'
 interface DocumentUploadDrawerProps {
   open: boolean
   onClose: () => void
+  defaultEmployeeId?: string
 }
 
-export function DocumentUploadDrawer({ open, onClose }: DocumentUploadDrawerProps) {
+export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: DocumentUploadDrawerProps) {
   const { employees, addDocument } = useStore()
   
   const [name, setName] = React.useState('')
   const [category, setCategory] = React.useState<DocumentCategory>('Employee')
-  const [employeeId, setEmployeeId] = React.useState('')
+  const [employeeId, setEmployeeId] = React.useState(defaultEmployeeId || '')
   const [type, setType] = React.useState('PDF')
   const [tags, setTags] = React.useState('')
   const [fileName, setFileName] = React.useState('')
   const fileInputRef = React.useRef<HTMLInputElement>(null)
+
+  React.useEffect(() => {
+    if (open && defaultEmployeeId) setEmployeeId(defaultEmployeeId)
+  }, [open, defaultEmployeeId])
 
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -47,7 +52,7 @@ export function DocumentUploadDrawer({ open, onClose }: DocumentUploadDrawerProp
     // Reset and close
     setName('')
     setCategory('Employee')
-    setEmployeeId('')
+    setEmployeeId(defaultEmployeeId || '')
     setType('PDF')
     setTags('')
     setFileName('')

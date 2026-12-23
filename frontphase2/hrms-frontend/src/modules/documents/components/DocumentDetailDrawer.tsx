@@ -9,9 +9,11 @@ interface DocumentDetailDrawerProps {
   document: Document | null
   open: boolean
   onClose: () => void
+  onEdit?: () => void
+  onDelete?: () => void
 }
 
-export function DocumentDetailDrawer({ document, open, onClose }: DocumentDetailDrawerProps) {
+export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete }: DocumentDetailDrawerProps) {
   const { archiveDocument } = useStore()
   
   if (!document) return null
@@ -31,6 +33,12 @@ export function DocumentDetailDrawer({ document, open, onClose }: DocumentDetail
       footer={
         <>
           <Button variant="outline" onClick={onClose} className="mr-auto">Close</Button>
+          {onEdit && (
+            <Button variant="outline" onClick={onEdit}>Edit</Button>
+          )}
+          {onDelete && (
+            <Button variant="destructive-outline" onClick={onDelete}>Delete</Button>
+          )}
           {document.status === 'Active' && (
             <Button variant="destructive-outline" onClick={handleArchive}>
               <Archive className="size-4 mr-2" /> Archive

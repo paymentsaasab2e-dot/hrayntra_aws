@@ -16,6 +16,17 @@ export class OnboardingController {
     }
   }
 
+  static async getPlacementCandidates(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      const candidates = await OnboardingService.getPlacementCandidates(tenantId);
+      res.status(200).json({ success: true, data: candidates });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
   static async getById(req: Request, res: Response) {
     try {
       const user = (req as any).user;

@@ -30,7 +30,7 @@ export function ApprovalDrawer({ item, onClose, onApprove, onReject }: {
 
   return (
     <div className="fixed inset-0 z-[200] flex justify-end bg-ds-brand-navy/30 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
+      <div className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col slide-in-from-right max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] overflow-hidden">
         <div className="flex items-center justify-between p-6 border-b border-ds-neutral-200">
           <div className="flex flex-col">
             <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">Review Request</h3>

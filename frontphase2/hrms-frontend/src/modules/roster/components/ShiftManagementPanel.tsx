@@ -284,7 +284,7 @@ export function ShiftManagementPanel() {
               </thead>
               <tbody className="divide-y divide-ds-neutral-100">
                 {pagedShifts.map((s) => (
-                  <tr key={s.code} className="hover:bg-ds-neutral-50/60 transition-colors">
+                  <tr key={s.code} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                     <td className="py-3 px-4">
                       <span className={`inline-flex items-center justify-center px-2.5 py-1 rounded-md text-xs font-black border ${s.badgeClass}`}>
                         {s.code}
@@ -378,8 +378,8 @@ export function ShiftManagementPanel() {
 
       {/* ── Create / Edit Shift Modal ── */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="relative flex flex-col w-full max-w-md max-h-[90vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full relative flex flex-col w-full max-w-md max-h-screen border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             <div className="flex shrink-0 items-center justify-between border-b border-ds-neutral-100 px-5 py-4 bg-white">
               <div>
                 <h3 className="text-sm font-bold text-ds-brand-navy">

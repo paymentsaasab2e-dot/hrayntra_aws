@@ -13,6 +13,7 @@ import {
   MapPin,
   Network,
   Plus,
+  Pencil,
   Trash2,
   Clock,
   Sparkles,
@@ -84,6 +85,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
 
   // Direct Milestone Modal State
   const [isModalOpen, setIsModalOpen] = React.useState(false)
+  const [editingId, setEditingId] = React.useState<string | null>(null)
   const [submitting, setSubmitting] = React.useState(false)
   const [newMilestone, setNewMilestone] = React.useState({
     changeType: 'PROMOTION' as EmploymentChangeType,
@@ -123,25 +125,53 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
     loadData()
   })
 
+  const resetMilestoneForm = () => {
+    setEditingId(null)
+    setNewMilestone({
+      changeType: 'PROMOTION',
+      effectiveDate: new Date().toISOString().slice(0, 10),
+      designation: employee.designation,
+      department: employee.department,
+      remarks: '',
+      updateActiveProfile: true,
+    })
+  }
+
+  const openCreateMilestone = () => {
+    resetMilestoneForm()
+    setIsModalOpen(true)
+  }
+
+  const openEditMilestone = (item: EmploymentHistoryItem) => {
+    setEditingId(item.id)
+    setNewMilestone({
+      changeType: item.changeType,
+      effectiveDate: item.effectiveDate ? String(item.effectiveDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      designation: item.designation,
+      department: item.department,
+      remarks: item.remarks || '',
+      updateActiveProfile: false,
+    })
+    setIsModalOpen(true)
+  }
+
   const handleAddMilestone = async (e: React.FormEvent) => {
     e.preventDefault()
     setSubmitting(true)
     try {
       const empDbId = employee.recordId || employee.id
-      await api.employees.addHistoryMilestone(empDbId, newMilestone)
-      notifyDataChanged('employees', { employeeId: empDbId, action: 'HISTORY_ADDED' })
+      if (editingId) {
+        await api.employees.updateHistoryMilestone(empDbId, editingId, newMilestone)
+        notifyDataChanged('employees', { employeeId: empDbId, action: 'HISTORY_UPDATED' })
+      } else {
+        await api.employees.addHistoryMilestone(empDbId, newMilestone)
+        notifyDataChanged('employees', { employeeId: empDbId, action: 'HISTORY_ADDED' })
+      }
       setIsModalOpen(false)
-      setNewMilestone({
-        changeType: 'PROMOTION',
-        effectiveDate: new Date().toISOString().slice(0, 10),
-        designation: employee.designation,
-        department: employee.department,
-        remarks: '',
-        updateActiveProfile: true,
-      })
+      resetMilestoneForm()
       await loadData()
     } catch (err: any) {
-      alert(err?.message || 'Failed to add career milestone')
+      alert(err?.message || (editingId ? 'Failed to update career milestone' : 'Failed to add career milestone'))
     } finally {
       setSubmitting(false)
     }
@@ -181,7 +211,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
         {canManage && (
           <Button
             size="sm"
-            onClick={() => setIsModalOpen(true)}
+            onClick={openCreateMilestone}
             className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl shadow-xs"
           >
             <Plus className="size-4" />
@@ -389,22 +419,34 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                           )}
                         </div>
 
-                        {canManage && item.changeType !== 'INITIAL_HIRE' && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteMilestone(item.id)}
-                            className="text-slate-400 hover:text-red-600 p-1 rounded-md hover:bg-red-50 transition-colors"
-                            title="Delete this milestone"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                        {canManage && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openEditMilestone(item)}
+                              className="text-slate-400 hover:text-purple-700 p-1 rounded-md hover:bg-purple-50 transition-colors"
+                              title="Edit this milestone"
+                            >
+                              <Pencil className="size-3.5" />
+                            </button>
+                            {item.changeType !== 'INITIAL_HIRE' && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMilestone(item.id)}
+                                className="text-slate-400 hover:text-red-600 p-1 rounded-md hover:bg-red-50 transition-colors"
+                                title="Delete this milestone"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
 
                     {/* Role & Position Details */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 mt-2">
-                      <div className="flex items-start gap-2.5 bg-slate-50/70 p-3 rounded-xl border border-slate-100">
+                      <div className="flex items-start gap-2.5 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3 rounded-xl border border-slate-100">
                         <Award className="size-4 text-purple-600 mt-0.5 shrink-0" />
                         <div>
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Designation / Role</p>
@@ -412,7 +454,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                         </div>
                       </div>
 
-                      <div className="flex items-start gap-2.5 bg-slate-50/70 p-3 rounded-xl border border-slate-100">
+                      <div className="flex items-start gap-2.5 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3 rounded-xl border border-slate-100">
                         <Building2 className="size-4 text-purple-600 mt-0.5 shrink-0" />
                         <div>
                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Department</p>
@@ -421,7 +463,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                       </div>
 
                       {(item.locationName || item.orgUnitName) && (
-                        <div className="flex items-start gap-2.5 bg-slate-50/70 p-3 rounded-xl border border-slate-100">
+                        <div className="flex items-start gap-2.5 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3 rounded-xl border border-slate-100">
                           <MapPin className="size-4 text-purple-600 mt-0.5 shrink-0" />
                           <div>
                             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Site / Unit</p>
@@ -433,7 +475,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                       )}
 
                       {item.reportsToName && (
-                        <div className="flex items-start gap-2.5 bg-slate-50/70 p-3 rounded-xl border border-slate-100">
+                        <div className="flex items-start gap-2.5 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3 rounded-xl border border-slate-100">
                           <Network className="size-4 text-purple-600 mt-0.5 shrink-0" />
                           <div>
                             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Reporting Line</p>
@@ -459,16 +501,16 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
 
       {/* Manual Milestone Creation Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
-            <div className="flex items-center justify-between p-5 border-b border-slate-200 bg-slate-50/50">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-lg bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between p-5 border-b border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Award className="size-5 text-purple-600" />
-                Record Career Milestone
+                {editingId ? 'Edit Career Milestone' : 'Record Career Milestone'}
               </h3>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => { setIsModalOpen(false); resetMilestoneForm() }}
                 className="text-slate-400 hover:text-slate-700 text-lg leading-none"
               >
                 ✕
@@ -490,6 +532,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                   <option value="CONFIRMATION">🎯 Probation Confirmation</option>
                   <option value="REPORTING_CHANGE">👥 Manager / Reporting Change</option>
                   <option value="REVISION">📝 Title / Role Revision</option>
+                  {editingId && <option value="INITIAL_HIRE">Initial Hire / Joining</option>}
                 </select>
               </div>
 
@@ -553,7 +596,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => { setIsModalOpen(false); resetMilestoneForm() }}
                   disabled={submitting}
                   className="rounded-xl text-xs"
                 >
@@ -564,7 +607,7 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
                   disabled={submitting}
                   className="bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-xs"
                 >
-                  {submitting ? 'Recording...' : 'Save Milestone'}
+                  {submitting ? 'Saving...' : editingId ? 'Update Milestone' : 'Save Milestone'}
                 </Button>
               </div>
             </form>

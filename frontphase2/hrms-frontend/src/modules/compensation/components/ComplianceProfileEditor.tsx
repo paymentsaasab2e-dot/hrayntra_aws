@@ -5,6 +5,8 @@ import { Button, FormField, FormFieldInput, Input, Select, SectionCard, Paginati
 import { useClientPagination } from '@/shared/useClientPagination'
 import { Plus, Trash2, Save, HelpCircle, ArrowLeft, Pencil, Globe2 } from 'lucide-react'
 import { api } from '@/shared/api'
+import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
+import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 const SECTION_OPTIONS = [
   { value: 'EARNING', label: 'Earning', hint: 'Adds to employee salary' },
@@ -278,7 +280,7 @@ export function ComplianceProfileEditor() {
       packs.find((p) => p.code === 'IN') ||
       packs[0]
     if (!seed) {
-      setMessage('No country packs loaded — open Setup → Countries or Load demo data')
+      setMessage('No country packs loaded — open Setup → Countries')
       return
     }
     setSelectedId('')
@@ -571,35 +573,31 @@ export function ComplianceProfileEditor() {
             <Input value={form.name} onChange={(e) => setForm((p) => (p ? { ...p, name: e.target.value } : p))} />
           </FormFieldInput>
         </FormField>
-        <FormField label="Country payroll pack">
-          <Select
-            value={activePack?.code || ''}
-            onChange={(e) => {
-              const code = e.target.value
-              if (mode === 'create') {
-                applyCountryPack(code)
-              } else {
-                const pack = packs.find((p) => p.code === code)
-                if (!pack) return
-                setForm((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        country: pack.name,
-                        currencyCode: pack.currency,
-                      }
-                    : prev
-                )
+        <FormField label="Country">
+          <HrmsCountryPicker
+            value={form.country || activePack?.name || ''}
+            onChange={(countryName, option) => {
+              const pack = option
+                ? packs.find((p) => p.code === option.code || p.name.toLowerCase() === option.name.toLowerCase())
+                : undefined
+              if (pack && mode === 'create') {
+                applyCountryPack(pack.code)
+                return
+              }
+              setForm((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      country: countryName,
+                      currencyCode: option?.currency || pack?.currency || prev.currencyCode,
+                    }
+                  : prev
+              )
+              if (pack) {
                 setMessage(`Country set to ${pack.code}. Use “Reload pack defaults” to replace component lines.`)
               }
             }}
-          >
-            {packs.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code} — {c.name} ({c.currency}){c.builtin ? '' : ' · custom'}
-              </option>
-            ))}
-          </Select>
+          />
         </FormField>
         <FormField label="Region / state">
           <FormFieldInput>
@@ -620,12 +618,10 @@ export function ComplianceProfileEditor() {
           </FormFieldInput>
         </FormField>
         <FormField label="Currency">
-          <FormFieldInput>
-            <Input
-              value={form.currencyCode}
-              onChange={(e) => setForm((p) => (p ? { ...p, currencyCode: e.target.value } : p))}
-            />
-          </FormFieldInput>
+          <HrmsCurrencyPicker
+            value={form.currencyCode}
+            onChange={(currencyCode) => setForm((p) => (p ? { ...p, currencyCode } : p))}
+          />
         </FormField>
         <FormField label="What HR enters at onboarding">
           <Select

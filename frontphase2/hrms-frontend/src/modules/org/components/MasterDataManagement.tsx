@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { Pagination } from '@hryantra/ui'
 import { api } from '@/shared/api'
+import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
 import { invalidateMasterData } from '@/shared/useMasterData'
 import { useClientPagination } from '@/shared/useClientPagination'
 
@@ -575,7 +576,7 @@ export function MasterDataManagement() {
               placeholder={`Search in ${activeTab}...`}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 pl-9 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all"
+              className="w-full rounded-lg border border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 pl-9 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-all"
             />
             {searchQuery && (
               <button
@@ -662,7 +663,7 @@ export function MasterDataManagement() {
                     </tr>
                   ) : (
                     pagedDepartments.map((dept) => (
-                      <tr key={dept.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={dept.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                           <span className="inline-block rounded bg-indigo-50 border border-indigo-100 px-2 py-0.5 text-indigo-700">
                             {dept.code}
@@ -769,7 +770,7 @@ export function MasterDataManagement() {
                     </tr>
                   ) : (
                     pagedDesignations.map((desig) => (
-                      <tr key={desig.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={desig.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                           <span className="inline-block rounded bg-blue-50 border border-blue-100 px-2 py-0.5 text-blue-700">
                             {desig.code}
@@ -884,7 +885,7 @@ export function MasterDataManagement() {
                     </tr>
                   ) : (
                     pagedGrades.map((grade) => (
-                      <tr key={grade.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={grade.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                           <span className="inline-block rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-amber-800">
                             {grade.code}
@@ -978,7 +979,7 @@ export function MasterDataManagement() {
                     </tr>
                   ) : (
                     pagedCostCentres.map((cc) => (
-                      <tr key={cc.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={cc.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
                           <span className="inline-block rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-emerald-800">
                             {cc.code}
@@ -1079,8 +1080,8 @@ export function MasterDataManagement() {
 
       {/* Delete Confirmation Dialog */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-md bg-white p-6 shadow-2xl border border-slate-200 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
             <div className="flex items-center gap-3 text-rose-600 mb-3">
               <div className="size-10 rounded-full bg-rose-100 flex items-center justify-center">
                 <Trash2 className="size-5" />
@@ -1262,10 +1263,10 @@ function MasterDataModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+      <div className="h-full w-full max-w-xl bg-white shadow-2xl border border-slate-200 overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 px-6 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
               {type === 'departments' && <Building2 className="size-5" />}
@@ -1557,16 +1558,10 @@ function MasterDataModal({
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                     Currency
                   </label>
-                  <select
-                    value={formData.currency}
-                    onChange={(e) => setFormData({ ...formData, currency: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white"
-                  >
-                    <option value="INR">INR (₹)</option>
-                    <option value="USD">USD ($)</option>
-                    <option value="EUR">EUR (€)</option>
-                    <option value="GBP">GBP (£)</option>
-                  </select>
+                  <HrmsCurrencyPicker
+                    value={formData.currency || 'INR'}
+                    onChange={(currency) => setFormData({ ...formData, currency })}
+                  />
                 </div>
               </div>
 

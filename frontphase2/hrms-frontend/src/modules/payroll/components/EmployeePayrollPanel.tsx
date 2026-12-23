@@ -5,6 +5,7 @@ import { Button, Input, Select, StatusBadge, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
 import { ArrowLeft, RefreshCw, Save, Wallet } from 'lucide-react'
 import { api } from '@/shared/api'
+import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 function inr(n: number | null | undefined, currency = 'INR') {
   const v = Number(n || 0)
@@ -193,13 +194,14 @@ export function EmployeePayrollPanel() {
                 </label>
                 <label className="text-xs font-semibold text-slate-600">
                   Country pack
-                  <Select className="mt-1" value={countryCode} onChange={(e) => setCountryCode(e.target.value)}>
-                    {['IN', 'AE', 'US', 'SG'].map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </Select>
+                  <div className="mt-1">
+                    <HrmsCountryPicker
+                      value={countryCode}
+                      valueMode="code"
+                      onChange={(code) => setCountryCode(code)}
+                      placeholder="Search country name"
+                    />
+                  </div>
                 </label>
               </div>
               <div className="flex flex-wrap items-center gap-3">
@@ -303,7 +305,7 @@ export function EmployeePayrollPanel() {
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
               <h4 className="text-sm font-bold text-slate-900 mb-3">Pay timeline</h4>
               {(!d.timeline || d.timeline.length === 0) && (
-                <p className="text-xs text-slate-500">No payroll history yet — process a run or load demo.</p>
+                <p className="text-xs text-slate-500">No payroll history yet. Process a run to see payslips.</p>
               )}
               <ul className="space-y-2">
                 {(d.timeline || []).map((t: any, i: number) => (
@@ -426,7 +428,7 @@ export function EmployeePayrollPanel() {
             {!loading && filtered.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                  No employees — load demo data or add staff
+                  No employees yet. Add staff to start payroll.
                 </td>
               </tr>
             )}

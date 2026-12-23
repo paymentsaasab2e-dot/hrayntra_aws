@@ -210,16 +210,8 @@ export function AccrualEngineConsole() {
     sickBalance: number
     earnedBalance: number
     notes: string
-  }>>([
-    { id: 'row-1', employeeCode: 'EMP-001', casualBalance: 6, sickBalance: 6, earnedBalance: 12, notes: 'FY2026 Opening Balance' },
-    { id: 'row-2', employeeCode: 'EMP-002', casualBalance: 6, sickBalance: 6, earnedBalance: 12, notes: 'FY2026 Opening Balance' },
-    { id: 'row-3', employeeCode: 'EMP-003', casualBalance: 6, sickBalance: 6, earnedBalance: 12, notes: 'FY2026 Opening Balance' },
-    { id: 'row-4', employeeCode: 'EMP-004', casualBalance: 6, sickBalance: 6, earnedBalance: 12, notes: 'FY2026 Opening Balance' },
-    { id: 'row-5', employeeCode: 'EMP-005', casualBalance: 6, sickBalance: 6, earnedBalance: 12, notes: 'FY2026 Opening Balance' },
-  ])
-  const [obCsv, setObCsv] = React.useState(
-    `employeeCode,casualBalance,sickBalance,earnedBalance,notes\nEMP-001,6,6,12,FY2026 Opening Balance\nEMP-002,6,6,12,FY2026 Opening Balance\nEMP-003,6,6,12,FY2026 Opening Balance\nEMP-004,6,6,12,FY2026 Opening Balance\nEMP-005,6,6,12,FY2026 Opening Balance`
-  )
+  }>([])
+  const [obCsv, setObCsv] = React.useState('employeeCode,casualBalance,sickBalance,earnedBalance,notes')
   const [isImportingOb, setIsImportingOb] = React.useState(false)
   const [obResult, setObResult] = React.useState<any>(null)
 
@@ -1212,7 +1204,7 @@ export function AccrualEngineConsole() {
                       const dateVal = entry.effectiveDate || entry.createdAt || new Date().toISOString()
 
                       return (
-                        <tr key={entry.id} className="hover:bg-slate-50/60 transition-colors">
+                        <tr key={entry.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                           <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap font-mono text-[11px]">
                             {new Date(dateVal).toLocaleDateString('en-GB', {
                               day: '2-digit',
@@ -1352,7 +1344,7 @@ export function AccrualEngineConsole() {
           {obMode === 'table' ? (
             <div className="space-y-4">
               {/* Presets and summary toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-50/80 rounded-xl border border-slate-200/80 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 rounded-xl border border-slate-200/80 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-slate-600 text-[11px] uppercase tracking-wider">Quick Presets:</span>
                   <button
@@ -1430,7 +1422,7 @@ export function AccrualEngineConsole() {
                         const rowTotal = (Number(row.casualBalance) || 0) + (Number(row.sickBalance) || 0) + (Number(row.earnedBalance) || 0)
 
                         return (
-                          <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
+                          <tr key={row.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                             <td className="py-2 px-3 text-center text-slate-400 font-mono text-[11px]">
                               {idx + 1}
                             </td>
@@ -1559,7 +1551,7 @@ export function AccrualEngineConsole() {
                   rows={8}
                   value={obCsv}
                   onChange={(e) => setObCsv(e.target.value)}
-                  className="w-full font-mono text-xs p-3.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-slate-50/50"
+                  className="w-full font-mono text-xs p-3.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30"
                   placeholder="employeeCode,casualBalance,sickBalance,earnedBalance,notes"
                 />
               </div>
@@ -1666,7 +1658,7 @@ export function AccrualEngineConsole() {
                     </tr>
                   ) : (
                     lopReversals.map((adj) => (
-                      <tr key={adj.id} className="hover:bg-slate-50/60">
+                      <tr key={adj.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
                         <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">
                           {new Date(adj.createdAt).toLocaleDateString()}
                         </td>
@@ -1729,9 +1721,9 @@ export function AccrualEngineConsole() {
         <>
           {/* Modal 1: Run Accrual Now */}
           {isAccrualRunOpen && (
-            <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-3xl max-h-[88vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/70">
+            <div className="fixed inset-0 z-[9999] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-3xl max-h-screen border border-slate-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-100 text-teal-800">
                   <Zap className="size-5" />
@@ -1756,7 +1748,7 @@ export function AccrualEngineConsole() {
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {/* Controls */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 p-4 rounded-xl border border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">
                     Accrual As-Of Date
@@ -1903,7 +1895,7 @@ export function AccrualEngineConsole() {
                             const closing = ev.projectedClosingBalance ?? ev.closingBalance ?? (current + credit)
 
                             return (
-                              <tr key={idx} className="hover:bg-slate-50/60">
+                              <tr key={idx} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
                                 <td className="py-2 px-3 font-semibold text-slate-900">
                                   {empName}
                                   {ev.employeeCode && (
@@ -1989,9 +1981,9 @@ export function AccrualEngineConsole() {
 
       {/* Modal 2: Year-End Carry-Forward & Lapse Job */}
       {isYearEndOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-3xl max-h-[88vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/70">
+        <div className="fixed inset-0 z-[9999] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-3xl max-h-screen border border-slate-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
                   <CalendarCheck className="size-5" />
@@ -2015,7 +2007,7 @@ export function AccrualEngineConsole() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-4 rounded-xl border border-slate-200 bg-slate-50/60">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-4 rounded-xl border border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
                 <div>
                   <label className="text-xs font-semibold text-slate-700 block mb-1">Reconciliation Year</label>
                   <input
@@ -2133,7 +2125,7 @@ export function AccrualEngineConsole() {
                             const planLabel = rec.planName || 'Standard'
 
                             return (
-                              <tr key={idx} className="hover:bg-slate-50/60">
+                              <tr key={idx} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
                                 <td className="py-2 px-3 font-semibold text-slate-900">
                                   {empName}
                                   {rec.employeeCode && (
@@ -2195,9 +2187,9 @@ export function AccrualEngineConsole() {
 
       {/* Modal 3: Encash Leaves Modal */}
       {isEncashmentOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/70">
+        <div className="fixed inset-0 z-[9999] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-lg border border-slate-200 bg-white shadow-2xl overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
                   <Banknote className="size-5" />
@@ -2385,8 +2377,8 @@ export function AccrualEngineConsole() {
 
       {/* Modal 4: Add / Edit Group Plan Modal */}
       {isPlanModalOpen && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="flex flex-col w-full max-w-xl max-h-[90vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[9999] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-xl max-h-screen border border-slate-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-linear-to-r from-slate-50 via-white to-teal-50/30">
               <div>
                 <div className="flex items-center gap-2">

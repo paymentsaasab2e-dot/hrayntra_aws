@@ -21,11 +21,6 @@ export function TaskForm() {
           <FormFieldInput>
             <Select>
               <option value="">Select Assignee</option>
-              <option value="EMP-001">Sarah Connor</option>
-              <option value="EMP-002">Michael Chang</option>
-              <option value="EMP-003">David Wallace</option>
-              <option value="EMP-004">Pam Beesly</option>
-              <option value="EMP-005">Jim Halpert</option>
             </Select>
           </FormFieldInput>
         </FormField>

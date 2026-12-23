@@ -77,6 +77,7 @@ export interface Role {
   description?: string;
   createdAt?: string;
   companyAccess?: RoleCompanyAccess;
+  peopleAccess?: PeopleAccessPayload | null;
   rolePermissions?: Array<{
     permission: Permission;
   }>;
@@ -166,6 +167,22 @@ export interface Commission {
   updatedAt: string;
 }
 
+/** People/HRMS access granted from Team Add/Edit Member. */
+export type HrmsPeopleRole = 'ADMIN' | 'HR' | 'MANAGER' | 'EMPLOYEE';
+
+export interface PeopleAccessPayload {
+  enabled: boolean;
+  hrmsRole?: HrmsPeopleRole | null;
+  permissions?: {
+    tabs?: Record<string, boolean>;
+    actions?: Record<string, boolean>;
+  } | null;
+  /** Existing People login shown until Super Admin saves an explicit Team grant. */
+  legacy?: boolean;
+  /** True when this member grant was copied from the assigned Team role. */
+  fromRole?: boolean;
+}
+
 export interface TeamMember {
   id: string;
   firstName: string;
@@ -205,6 +222,8 @@ export interface TeamMember {
   name?: string;
   assignedJobs?: string[];
   managerRelation?: { id: string; firstName: string; lastName: string } | null;
+  /** People/HRMS access. Super Admin is always treated as full ADMIN. */
+  peopleAccess?: PeopleAccessPayload | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -249,6 +268,7 @@ export interface CreateMemberPayload {
   sendInvite?: boolean;
   loginIdOption?: 'auto' | 'email' | 'custom';
   customLoginId?: string;
+  peopleAccess?: PeopleAccessPayload;
 }
 
 export interface UpdateMemberPayload {
@@ -262,6 +282,7 @@ export interface UpdateMemberPayload {
   roleId?: string;
   managerId?: string;
   status?: UserStatus | 'ACTIVE' | 'INACTIVE';
+  peopleAccess?: PeopleAccessPayload;
 }
 
 export interface GenerateCredentialsPayload {

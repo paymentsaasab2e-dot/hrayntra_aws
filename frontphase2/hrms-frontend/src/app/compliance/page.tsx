@@ -24,7 +24,6 @@ import {
   Search,
   Eye,
   ArrowUpRight,
-  Sparkles,
 } from 'lucide-react'
 
 export default function CompliancePage() {
@@ -74,17 +73,6 @@ export default function CompliancePage() {
   React.useEffect(() => {
     loadData()
   }, [loadData])
-
-  const handleSeedStandards = async () => {
-    try {
-      setActionMsg(null)
-      const res = await api.compliance.seedStandards()
-      setActionMsg({ text: res.message || 'Seeded standard legal documents', type: 'success' })
-      loadData()
-    } catch (err: any) {
-      setActionMsg({ text: err.message || 'Failed to seed documents', type: 'error' })
-    }
-  }
 
   const handleOpenBump = (doc: any) => {
     setBumpDoc(doc)
@@ -149,12 +137,6 @@ export default function CompliancePage() {
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            {documents.length === 0 && (
-              <Button variant="default" size="sm" onClick={handleSeedStandards}>
-                <Sparkles className="size-3.5" />
-                <span>Seed Standard Legal Documents</span>
-              </Button>
-            )}
           </div>
         }
       />

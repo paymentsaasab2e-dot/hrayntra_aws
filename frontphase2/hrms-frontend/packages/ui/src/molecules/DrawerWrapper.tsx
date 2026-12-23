@@ -114,8 +114,8 @@ export function DrawerWrapper({
       {/* Backdrop */}
       <div
         className={cn(
-          'fixed inset-0 z-[9998] backdrop-blur-xs transition-opacity ease-out',
-          'bg-slate-950/40',
+          'fixed inset-0 z-[9998] transition-opacity ease-out',
+          'bg-slate-900/25',
           visible ? 'opacity-100' : 'opacity-0'
         )}
         style={{ transitionDuration: `${TRANSITION_DURATION}ms` }}
@@ -130,7 +130,7 @@ export function DrawerWrapper({
         aria-labelledby={titleId}
         className={cn(
           'fixed inset-y-0 right-0 z-[9999] flex flex-col w-full max-h-screen overflow-hidden',
-          'bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border-l border-slate-200/90 rounded-l-2xl',
+          'bg-white shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] border-l border-indigo-100/70',
           'transform transition-transform ease-[cubic-bezier(0.16,1,0.3,1)]',
           visible ? 'translate-x-0' : 'translate-x-full',
           SIZE_MAP[size],
@@ -139,17 +139,17 @@ export function DrawerWrapper({
         style={{ transitionDuration: `${TRANSITION_DURATION}ms` }}
       >
         {/* Sticky Header */}
-        <div className="shrink-0 border-b border-slate-200/80 bg-slate-50/80 backdrop-blur-md">
-          <div className="flex items-start justify-between px-6 py-4">
+        <div className="shrink-0 border-b border-indigo-100/60 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
+          <div className="flex items-start justify-between px-6 py-5">
             <div className="flex-1 min-w-0">
               <h2
                 id={titleId}
-                className="text-base sm:text-lg font-bold text-slate-900 leading-tight pr-4"
+                className="text-lg font-bold tracking-tight text-slate-900 leading-tight pr-4"
               >
                 {title}
               </h2>
               {subtitle && (
-                <p className="mt-1 text-xs font-medium text-slate-500">{subtitle}</p>
+                <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>
               )}
             </div>
 
@@ -175,12 +175,12 @@ export function DrawerWrapper({
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto min-h-0 px-6 py-5 bg-slate-50/40">
+        <div className="flex-1 overflow-y-auto min-h-0 px-6 py-5 bg-gradient-to-b from-slate-50 via-indigo-50/25 to-violet-50/20">
           {children}
         </div>
 
         {footer && (
-          <div className="shrink-0 flex items-center justify-between gap-3 border-t border-slate-200/80 bg-white/95 backdrop-blur-md px-6 py-3.5 w-full shadow-[0_-4px_16px_rgba(0,0,0,0.04)]">
+          <div className="shrink-0 flex items-center justify-end gap-3 border-t border-indigo-100/50 bg-gradient-to-r from-white via-slate-50/80 to-indigo-50/30 px-6 py-4 w-full">
             {footer}
           </div>
         )}

@@ -22,7 +22,6 @@ import {
   Send,
   Users,
   Clock,
-  Sparkles,
   RefreshCw,
   Search,
   Award,
@@ -90,17 +89,6 @@ export default function TrainingPage() {
   React.useEffect(() => {
     loadData()
   }, [loadData])
-
-  const handleSeedStandards = async () => {
-    try {
-      setBannerMsg(null)
-      const res = await api.training.seedStandards()
-      setBannerMsg({ text: res.message || 'Seeded standard statutory courses', type: 'success' })
-      loadData()
-    } catch (err: any) {
-      setBannerMsg({ text: err.message || 'Failed to seed courses', type: 'error' })
-    }
-  }
 
   const handleAssignCourse = async () => {
     if (!selectedCourseId) return
@@ -218,12 +206,6 @@ export default function TrainingPage() {
                   <span>Assign Course</span>
                 </Button>
               </>
-            )}
-            {courses.length === 0 && isHRorAdmin && (
-              <Button variant="default" size="sm" onClick={handleSeedStandards}>
-                <Sparkles className="size-3.5" />
-                <span>Seed Standard Courses</span>
-              </Button>
             )}
           </div>
         }

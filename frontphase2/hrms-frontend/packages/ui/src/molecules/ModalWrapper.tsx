@@ -94,10 +94,10 @@ export function ModalWrapper({
   if (!open || !mounted || typeof document === 'undefined') return null
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center px-4">
+    <div className="fixed inset-0 z-[9999] flex justify-end">
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+        className="absolute inset-0 bg-slate-900/25"
         onClick={disableBackdropClose ? undefined : onClose}
         aria-hidden="true"
       />
@@ -108,25 +108,25 @@ export function ModalWrapper({
         aria-modal="true"
         aria-labelledby={hasTitle ? titleId : undefined}
         className={cn(
-          'relative z-10 w-full flex flex-col',
-          'bg-white rounded-2xl shadow-2xl border border-[#e2e8f0]/80',
-          'max-h-[90vh]',
+          'relative z-10 ml-auto flex h-full w-full flex-col overflow-hidden',
+          'bg-white border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]',
+          'max-h-screen',
           MODAL_SIZE_MAP[size],
           className
         )}
       >
         {/* Header — conditionally rendered. Suppressed when title is empty string. */}
         {hasTitle && (
-          <div className="flex items-center justify-between px-6 py-5 border-b border-[#e2e8f0] shrink-0">
+          <div className="flex items-center justify-between px-6 py-5 border-b border-indigo-100/60 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <h2
                 id={titleId}
-                className="text-xl font-bold text-[#111827] leading-tight truncate"
+                className="text-lg font-bold tracking-tight text-slate-900 leading-tight truncate"
               >
                 {title}
               </h2>
               {subtitle && (
-                <span className="text-sm text-[#64748b] font-medium shrink-0">
+                <span className="text-xs text-slate-500 font-medium shrink-0">
                   {subtitle}
                 </span>
               )}
@@ -136,7 +136,7 @@ export function ModalWrapper({
               size="icon-sm"
               onClick={onClose}
               aria-label="Close modal"
-              className="shrink-0 ml-2 text-ds-neutral-500"
+              className="shrink-0 ml-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
             >
               <X className="size-5" />
             </Button>
@@ -151,12 +151,12 @@ export function ModalWrapper({
         )}
 
         {/* Body */}
-        <div className={cn('flex-1 overflow-y-auto px-6 py-5', bodyClassName)}>
+        <div className={cn('flex-1 overflow-y-auto px-6 py-5 bg-gradient-to-b from-slate-50 via-indigo-50/25 to-violet-50/20', bodyClassName)}>
           {children}
         </div>
 
         {footer && (
-          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-[#e2e8f0] bg-[#f8fafc] shrink-0">
+          <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-indigo-100/50 bg-gradient-to-r from-white via-slate-50/80 to-indigo-50/30 shrink-0">
             {footer}
           </div>
         )}

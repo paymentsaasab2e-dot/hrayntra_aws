@@ -349,3 +349,31 @@ html {
     @apply font-sans;
   }
 }
+
+/* Recruitment-style HRMS popups: right drawer, gradient header, light backdrop */
+.fixed.inset-0.flex.items-center.justify-center {
+  align-items: stretch !important;
+  justify-content: flex-end !important;
+  padding: 0 !important;
+  background: rgb(15 23 42 / 0.25) !important;
+  backdrop-filter: none !important;
+}
+
+.fixed.inset-0.flex.items-center.justify-center > div {
+  height: 100% !important;
+  max-height: 100% !important;
+  width: 100% !important;
+  max-width: min(680px, 100%) !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border-left: 1px solid rgb(224 231 255 / 0.7) !important;
+  box-shadow: -18px 0 40px -24px rgb(15 23 42 / 0.28) !important;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.fixed.inset-0.flex.justify-end > div {
+  border-left: 1px solid rgb(224 231 255 / 0.7);
+  box-shadow: -18px 0 40px -24px rgb(15 23 42 / 0.28);
+}

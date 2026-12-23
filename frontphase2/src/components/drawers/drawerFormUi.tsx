@@ -115,6 +115,7 @@ export function DrawerSectionCard({
   collapsible = false,
   open = true,
   onOpenChange,
+  allowSticky = false,
 }: {
   title: string;
   subtitle?: string;
@@ -126,6 +127,8 @@ export function DrawerSectionCard({
   collapsible?: boolean;
   open?: boolean;
   onOpenChange?: () => void;
+  /** Keep inner sticky elements working against the drawer scroll. */
+  allowSticky?: boolean;
 }) {
   const styles = DRAWER_FORM_ACCENT_STYLES[accent];
   const isOpen = collapsible ? open : true;
@@ -143,8 +146,8 @@ export function DrawerSectionCard({
   );
 
   return (
-    <section className={`relative overflow-hidden rounded-2xl border ${styles.card}`}>
-      <div className={`absolute left-0 top-0 h-full w-1 ${styles.bar}`} />
+    <section className={`relative ${allowSticky ? 'overflow-visible' : 'overflow-hidden'} rounded-2xl border ${styles.card}`}>
+      <div className={`absolute left-0 top-0 h-full w-1 rounded-l-2xl ${styles.bar}`} />
       <div className={`${isOpen ? 'border-b border-indigo-100/40' : ''} ${styles.headerBg}`}>
         {collapsible ? (
           <button

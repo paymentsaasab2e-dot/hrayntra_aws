@@ -40,6 +40,24 @@ import {
   syncAssignmentDefaultsAfterReportsToChange,
   ASSIGNMENT_RULE_MODULES,
 } from '../services/assignmentRules.service.js';
+import {
+  attachPeopleAccessToMembers,
+  isTenantSuperAdminRoleName,
+  loadPeopleAccess,
+  normalizePeopleAccessInput,
+  peopleAccessForApi,
+  presentLegacyPeopleAccess,
+  provisionPeopleAccessForTeamMember,
+  readPeopleAccessFromUser,
+  revokePeopleAccessForTeamMember,
+  savePeopleAccess,
+} from '../hrms/peopleAccess.js';
+import {
+  ensureSuperAdminPeopleAccess,
+  loadRolePeopleAccessMap,
+  memberFollowsRoleGrant,
+  peopleAccessForRoleApi,
+} from '../hrms/rolePeopleAccess.js';
 
 /**
  * Best-effort: register the new credential's email/loginId in the HQ directory
@@ -119,6 +137,7 @@ async function findAccessibleMember(req, memberId) {
  */
 export async function getAllTeamMembers(req, res) {
   try {
+    await ensureSuperAdminPeopleAccess();
     const page = Math.max(Number.parseInt(String(req.query.page || '1'), 10) || 1, 1);
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit || '20'), 10) || 20, 1), 100);
     const skip = (page - 1) * limit;
@@ -287,14 +306,22 @@ export async function getAllTeamMembers(req, res) {
     }
 
     // Normalize the response to match frontend expectations
+    const membersWithPeopleAccess = await presentLegacyPeopleAccess(
+      await attachPeopleAccessToMembers(members),
+    );
     const normalizedMembers = excludeHqPlatformUsers(
-      members.map((member) => ({
+      membersWithPeopleAccess.map((member) => ({
         ...member,
         role: member.systemRole || null,
         department: member.departmentRelation || null,
         manager: member.managerRelation || null,
         orgUnit: member.orgUnitId ? unitById.get(String(member.orgUnitId)) || null : null,
         loginId: member.credential?.loginId,
+        peopleAccess: peopleAccessForApi(
+          readPeopleAccessFromUser(member),
+          member.systemRole?.roleName || member.role,
+          member,
+        ),
       })),
     );
 
@@ -400,12 +427,22 @@ export async function getTeamMemberById(req, res) {
       });
     }
 
+    const storedPeopleAccess = await loadPeopleAccess(member.id);
+    const [memberWithPeopleAccess] = await presentLegacyPeopleAccess([
+      { ...member, peopleAccess: storedPeopleAccess },
+    ]);
+
     // Normalize the response to match frontend expectations
     const normalizedMember = {
       ...member,
       role: member.systemRole || null,
       department: member.departmentRelation || null,
       manager: member.managerRelation || null,
+      peopleAccess: peopleAccessForApi(
+        readPeopleAccessFromUser(memberWithPeopleAccess),
+        member.systemRole?.roleName || member.role,
+        member,
+      ),
     };
 
     const memberWithRank = await attachDepartmentRankToMember(normalizedMember);
@@ -459,6 +496,11 @@ function normalizeTeamMemberForApi(member, credentialData = null) {
         }
       : null,
     credentialData: credentialData || null,
+    peopleAccess: peopleAccessForApi(
+      readPeopleAccessFromUser(member),
+      member.systemRole?.roleName || member.role,
+      member,
+    ),
   };
 }
 
@@ -481,6 +523,7 @@ export async function createTeamMember(req, res) {
       status,
       generateCredentials,
       sendInvite,
+      peopleAccess: peopleAccessBody,
     } = req.body;
     const shouldGenerateCredentials = generateCredentials !== false;
     const shouldSendInvite = sendInvite !== false;
@@ -565,6 +608,23 @@ export async function createTeamMember(req, res) {
       }
     }
 
+    const createRole = roleId
+      ? await prisma.systemRole.findUnique({
+          where: { id: roleId },
+          select: { roleName: true },
+        })
+      : null;
+    let peopleAccess = normalizePeopleAccessInput(peopleAccessBody, {
+      roleName: createRole?.roleName,
+    });
+    if (peopleAccessBody === undefined && roleId) {
+      const roleAccessMap = await loadRolePeopleAccessMap([roleId]);
+      const roleAccess = peopleAccessForRoleApi(roleAccessMap.get(String(roleId)), createRole?.roleName);
+      if (roleAccess.enabled) {
+        peopleAccess = { ...roleAccess, fromRole: true };
+      }
+    }
+
     // Create user
     const user = await prisma.user.create({
       data: {
@@ -584,6 +644,7 @@ export async function createTeamMember(req, res) {
         passwordHash: 'PLACEHOLDER', // Will be set if credentials generated
       },
     });
+    await savePeopleAccess(user.id, peopleAccess);
 
     let credentialData = null;
 
@@ -710,7 +771,33 @@ export async function createTeamMember(req, res) {
       }
     }
 
-    const normalizedMember = normalizeTeamMemberForApi(createdMember, credentialData);
+    if (peopleAccess.enabled && createdMember) {
+      try {
+        await provisionPeopleAccessForTeamMember({
+          id: createdMember.id,
+          email: createdMember.email,
+          name: createdMember.name,
+          firstName: createdMember.firstName,
+          lastName: createdMember.lastName,
+          designation: createdMember.designation,
+          department: createdMember.departmentRelation?.name,
+          systemRole: createdMember.systemRole,
+          peopleAccess,
+          tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
+          orgId: getActiveTenantDbName() || req.user?.tenantDbName || null,
+        });
+      } catch (peopleErr) {
+        logger.warn({
+          route: req.originalUrl || req.url,
+          message: `Team member created but People access provision failed: ${peopleErr?.message || peopleErr}`,
+        });
+      }
+    }
+
+    const normalizedMember = normalizeTeamMemberForApi(
+      { ...createdMember, peopleAccess },
+      credentialData,
+    );
 
     return res.status(201).json({
       success: true,
@@ -751,6 +838,7 @@ export async function updateTeamMember(req, res) {
       roleId,
       managerId,
       status,
+      peopleAccess: peopleAccessBody,
     } = req.body;
 
     // Build update data - only include fields that are present
@@ -794,13 +882,6 @@ export async function updateTeamMember(req, res) {
       updateData.isActive = status !== 'INACTIVE';
     }
 
-    if (Object.keys(updateData).length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'No fields to update',
-      });
-    }
-
     const memberBefore = await prisma.user.findUnique({
       where: { id },
       select: {
@@ -811,8 +892,49 @@ export async function updateTeamMember(req, res) {
         lastName: true,
         name: true,
         orgUnitId: true,
+        email: true,
+        systemRole: { select: { roleName: true } },
       },
     });
+
+    if (peopleAccessBody !== undefined || updateData.roleId !== undefined) {
+      const roleForPeople = updateData.roleId
+        ? await prisma.systemRole.findUnique({
+            where: { id: updateData.roleId },
+            select: { roleName: true },
+          })
+        : null;
+      const roleName = roleForPeople?.roleName || memberBefore?.systemRole?.roleName;
+      const storedPeopleAccess = await loadPeopleAccess(id);
+      if (peopleAccessBody !== undefined) {
+        updateData.peopleAccess = normalizePeopleAccessInput(peopleAccessBody, { roleName });
+      } else if (isTenantSuperAdminRoleName(roleName)) {
+        updateData.peopleAccess = normalizePeopleAccessInput(storedPeopleAccess, { roleName });
+      } else if (
+        updateData.roleId &&
+        String(updateData.roleId) !== String(memberBefore?.roleId || '') &&
+        (await memberFollowsRoleGrant(
+          storedPeopleAccess,
+          { email: memberBefore?.email },
+          getActiveTenantDbName() || req.user?.tenantDbName || null,
+        ))
+      ) {
+        const roleAccessMap = await loadRolePeopleAccessMap([updateData.roleId]);
+        const roleAccess = peopleAccessForRoleApi(roleAccessMap.get(String(updateData.roleId)), roleName);
+        updateData.peopleAccess = roleAccess.enabled
+          ? { ...roleAccess, fromRole: true }
+          : { enabled: false, hrmsRole: null, permissions: null, fromRole: true };
+      } else if (storedPeopleAccess) {
+        updateData.peopleAccess = normalizePeopleAccessInput(storedPeopleAccess, { roleName });
+      }
+    }
+
+    if (Object.keys(updateData).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No fields to update',
+      });
+    }
 
     // Check email uniqueness if email is being changed
     if (email && email.trim()) {
@@ -880,6 +1002,9 @@ export async function updateTeamMember(req, res) {
         );
       }
     }
+
+    const peopleAccessToSave = updateData.peopleAccess || null;
+    delete updateData.peopleAccess;
 
     // Update user
     const updatedMember = await prisma.user.update({
@@ -962,12 +1087,50 @@ export async function updateTeamMember(req, res) {
       });
     }
 
+    if (peopleAccessToSave) {
+      await savePeopleAccess(id, peopleAccessToSave);
+    }
+    const resolvedPeopleAccess = normalizePeopleAccessInput(
+      peopleAccessToSave || (await loadPeopleAccess(id)),
+      { roleName: updatedMember.systemRole?.roleName },
+    );
+    if (peopleAccessToSave) {
+      try {
+        if (resolvedPeopleAccess.enabled) {
+          await provisionPeopleAccessForTeamMember({
+            id: updatedMember.id,
+            email: updatedMember.email,
+            name: updatedMember.name,
+            firstName: updatedMember.firstName,
+            lastName: updatedMember.lastName,
+            designation: updatedMember.designation,
+            department: updatedMember.departmentRelation?.name,
+            systemRole: updatedMember.systemRole,
+            peopleAccess: resolvedPeopleAccess,
+            tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
+            orgId: getActiveTenantDbName() || req.user?.tenantDbName || null,
+          });
+        } else {
+          await revokePeopleAccessForTeamMember({
+            email: updatedMember.email,
+            tenantDbName: getActiveTenantDbName() || req.user?.tenantDbName || null,
+          });
+        }
+      } catch (peopleErr) {
+        logger.warn({
+          route: req.originalUrl || req.url,
+          message: `Team member updated but People access sync failed: ${peopleErr?.message || peopleErr}`,
+        });
+      }
+    }
+
     // Normalize the response to match frontend expectations
     const normalizedMember = {
       ...updatedMember,
       role: updatedMember.systemRole || null,
       department: updatedMember.departmentRelation || null,
       manager: updatedMember.managerRelation || null,
+      peopleAccess: resolvedPeopleAccess,
     };
 
     return res.status(200).json({

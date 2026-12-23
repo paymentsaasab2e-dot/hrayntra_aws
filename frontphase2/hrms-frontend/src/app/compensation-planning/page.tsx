@@ -105,7 +105,6 @@ export default function CompensationPlanningPage() {
   // Notification message
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
   const [searchTerm, setSearchTerm] = React.useState('')
-  const [seedingDemo, setSeedingDemo] = React.useState(false)
 
   const loadData = React.useCallback(async () => {
     setLoading(true)
@@ -246,30 +245,6 @@ export default function CompensationPlanningPage() {
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={seedingDemo || loading}
-              onClick={async () => {
-                setSeedingDemo(true)
-                setMsg(null)
-                try {
-                  const res = await api.compensationPlanning.seedDemo()
-                  setMsg({
-                    text: `Demo cycle ready: ${res?.data?.cycleCode || 'INC'} · ${res?.data?.recommendations || 0} recommendations from published reviews`,
-                    type: 'success',
-                  })
-                  await loadData()
-                } catch (err: any) {
-                  setMsg({ text: err?.message || 'Could not load comp demo', type: 'error' })
-                } finally {
-                  setSeedingDemo(false)
-                }
-              }}
-            >
-              <Sparkles className="size-3.5" />
-              <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
-            </Button>
             <Button variant="default" size="sm" onClick={() => setCreateModalOpen(true)}>
               <Plus className="size-3.5" />
               <span>New Increment Cycle</span>
@@ -302,33 +277,9 @@ export default function CompensationPlanningPage() {
           <Coins className="mx-auto size-8 text-slate-400" />
           <h3 className="mt-3 text-sm font-bold text-slate-900">No merit cycle yet</h3>
           <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-            Load a demo cycle with recommendations from published Performance reviews, or create a new increment cycle.
+            Create a new increment cycle after employees and published reviews exist.
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <Button
-              variant="default"
-              size="sm"
-              disabled={seedingDemo}
-              onClick={async () => {
-                setSeedingDemo(true)
-                setMsg(null)
-                try {
-                  const res = await api.compensationPlanning.seedDemo()
-                  setMsg({
-                    text: `Demo cycle ready: ${res?.data?.cycleCode || 'INC'} · ${res?.data?.recommendations || 0} recommendations`,
-                    type: 'success',
-                  })
-                  await loadData()
-                } catch (err: any) {
-                  setMsg({ text: err?.message || 'Could not load comp demo', type: 'error' })
-                } finally {
-                  setSeedingDemo(false)
-                }
-              }}
-            >
-              <Sparkles className="size-3.5" />
-              <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
-            </Button>
             <Button variant="outline" size="sm" onClick={() => setCreateModalOpen(true)}>
               <Plus className="size-3.5" />
               <span>New Increment Cycle</span>

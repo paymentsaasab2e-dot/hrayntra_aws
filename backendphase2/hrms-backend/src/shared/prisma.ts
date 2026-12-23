@@ -14,22 +14,42 @@ type TenantStore = { tenantDbName: string };
 const tenantContext = new AsyncLocalStorage<TenantStore>();
 const clientsByUrl = new Map<string, PrismaClient>();
 
+function splitMongoUrl(rawUrl: string): { base: string; query: string } {
+  const value = String(rawUrl || '').trim();
+  const qIndex = value.indexOf('?');
+  if (qIndex < 0) return { base: value, query: '' };
+  return { base: value.slice(0, qIndex), query: value.slice(qIndex + 1) };
+}
+
+function withMongoQueryParam(rawUrl: string, key: string, value: string): string {
+  const { base, query } = splitMongoUrl(rawUrl);
+  const params = new URLSearchParams(query);
+  if (!params.has(key)) params.set(key, value);
+  const next = params.toString();
+  return next ? `${base}?${next}` : base;
+}
+
+/** Keep seed-list hosts intact — `new URL()` breaks mongodb://h1,h2 URIs. */
 function normalizeMongoDatabaseUrl(rawUrl: string): string {
   const value = String(rawUrl || '').trim();
   if (!value) return value;
   if (!/^mongodb(\+srv)?:\/\//i.test(value)) return value;
-  try {
-    const parsed = new URL(value);
-    if (!parsed.searchParams.has('serverSelectionTimeoutMS')) {
-      parsed.searchParams.set('serverSelectionTimeoutMS', '20000');
-    }
-    if (!parsed.searchParams.has('connectTimeoutMS')) {
-      parsed.searchParams.set('connectTimeoutMS', '20000');
-    }
-    return parsed.toString();
-  } catch {
-    return value;
-  }
+  return withMongoQueryParam(
+    withMongoQueryParam(value, 'serverSelectionTimeoutMS', '20000'),
+    'connectTimeoutMS',
+    '20000',
+  );
+}
+
+function withMongoDatabase(mongoUrl: string, dbName: string): string {
+  const cleaned = String(mongoUrl || '').trim();
+  if (!cleaned || !dbName) return cleaned;
+  const { base, query } = splitMongoUrl(cleaned);
+  const schemeIdx = base.indexOf('://');
+  const pathStart = schemeIdx >= 0 ? base.indexOf('/', schemeIdx + 3) : base.indexOf('/');
+  const withDb =
+    pathStart >= 0 ? `${base.slice(0, pathStart)}/${dbName}` : `${base.replace(/\/$/, '')}/${dbName}`;
+  return query ? `${withDb}?${query}` : withDb;
 }
 
 function buildTenantDatabaseUrl(tenantDbName: string): string {
@@ -37,13 +57,7 @@ function buildTenantDatabaseUrl(tenantDbName: string): string {
   if (!normalized) return '';
   const baseUrl = process.env.DATABASE_URL || '';
   if (!baseUrl) return '';
-  try {
-    const parsed = new URL(normalizeMongoDatabaseUrl(baseUrl));
-    parsed.pathname = `/${normalized}`;
-    return parsed.toString();
-  } catch {
-    return '';
-  }
+  return withMongoDatabase(normalizeMongoDatabaseUrl(baseUrl), normalized);
 }
 
 function getClientForUrl(url: string): PrismaClient {

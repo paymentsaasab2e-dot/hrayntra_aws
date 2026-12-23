@@ -16,7 +16,6 @@ import {
   Check,
   X,
   Layers,
-  Sparkles,
 } from 'lucide-react'
 import { api } from '@/shared/api'
 import { CustomFieldDefinitionItem, CustomFieldType, CustomFieldSection } from '../types'
@@ -203,24 +202,6 @@ export function CustomFieldsSettings() {
     }
   }
 
-  const handleSeedDefaults = async () => {
-    if (!confirm('Would you like to seed the standard Indian enterprise custom field templates (Blood Group, Desk Location, Access Badge ID, T-Shirt Size, Emergency Relationship, etc.)?')) {
-      return
-    }
-
-    try {
-      setLoading(true)
-      await api.customFields.seedDefaults()
-      await loadFields()
-      setSuccess('Enterprise default templates populated successfully.')
-      setTimeout(() => setSuccess(null), 3500)
-    } catch (err: any) {
-      setError(err?.message || 'Failed to seed default templates')
-    } finally {
-      setLoading(false)
-    }
-  }
-
   const filteredFields = React.useMemo(() => {
     if (filterSection === 'ALL') return fields
     return fields.filter((f) => f.section === filterSection)
@@ -265,17 +246,6 @@ export function CustomFieldsSettings() {
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSeedDefaults}
-            className="border-slate-200 text-slate-700 hover:bg-slate-100"
-            title="Populate recommended enterprise Indian templates"
-          >
-            <Sparkles className="size-3.5 text-purple-600 mr-1.5" />
-            Seed Enterprise Templates
-          </Button>
-
           <Button
             variant="default"
             size="sm"
@@ -379,20 +349,14 @@ export function CustomFieldsSettings() {
             <h4 className="text-sm font-bold text-slate-800">No custom fields found</h4>
             <p className="text-xs text-slate-500 max-w-sm mt-1 mb-4">
               {filterSection === 'ALL'
-                ? 'No custom fields have been defined yet. You can add one or seed recommended enterprise templates.'
+                ? 'No custom fields have been defined yet. Add a field to start collecting extra employee details.'
                 : 'No custom fields exist in this category.'}
             </p>
-            {filterSection === 'ALL' && (
-              <Button size="sm" onClick={handleSeedDefaults} className="bg-purple-600 text-white">
-                <Sparkles className="size-3.5 mr-1.5" />
-                Seed Enterprise Templates
-              </Button>
-            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
+              <thead className="bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 border-b border-slate-200 text-slate-500 font-bold uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Field Label & Key</th>
                   <th className="py-3.5 px-4">Category Section</th>
@@ -408,7 +372,7 @@ export function CustomFieldsSettings() {
                   const typeMeta = TYPE_LABELS[field.type] || TYPE_LABELS.TEXT
 
                   return (
-                    <tr key={field.id} className="hover:bg-slate-50/60 transition-colors">
+                    <tr key={field.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                       <td className="py-3.5 px-4">
                         <div className="flex flex-col">
                           <span className="font-bold text-slate-900 text-sm">{field.label}</span>
@@ -502,10 +466,10 @@ export function CustomFieldsSettings() {
 
       {/* Create / Edit Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-[90vh] animate-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-xl bg-white shadow-2xl border border-slate-200 flex flex-col overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50/50">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <SlidersHorizontal className="size-5 text-purple-600" />

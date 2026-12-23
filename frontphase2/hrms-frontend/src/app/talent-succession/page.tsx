@@ -18,7 +18,6 @@ import {
   Award,
   TrendingUp,
   Target,
-  Sparkles,
   RefreshCw,
   Plus,
   Search,
@@ -26,7 +25,6 @@ import {
   CheckCircle2,
   Sliders,
   Shield,
-  Layers,
 } from 'lucide-react'
 
 export default function TalentSuccessionPage() {
@@ -71,7 +69,6 @@ export default function TalentSuccessionPage() {
   const [addingCand, setAddingCand] = React.useState(false)
 
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
-  const [seedingDemo, setSeedingDemo] = React.useState(false)
   const [year] = React.useState('2026')
   const selectedEmpRef = React.useRef(selectedEmpId)
   selectedEmpRef.current = selectedEmpId
@@ -116,39 +113,10 @@ export default function TalentSuccessionPage() {
     loadData()
   }, [loadData])
 
-  const handleSeedDemo = async () => {
-    setSeedingDemo(true)
-    setMsg(null)
-    try {
-      const res = await api.talentSuccession.seedDemo(year)
-      const d = res?.data
-      setMsg({
-        text: `Demo loaded: ${d?.assessments ?? 0} in 9-box · ${d?.skills ?? 0} skills · ${d?.plans ?? 0} succession plans (HiPo ${d?.hiPoCount ?? 0}, Risk ${d?.riskCount ?? 0})`,
-        type: 'success',
-      })
-      await loadData()
-    } catch (err: any) {
-      setMsg({ text: err?.message || 'Failed to load talent demo', type: 'error' })
-    } finally {
-      setSeedingDemo(false)
-    }
-  }
-
   const handleSelectEmployeeForSkills = async (empId: string) => {
     setSelectedEmpId(empId)
     const res = await api.talentSuccession.getEmployeeSkillMatrix(empId).catch(() => ({ data: [] }))
     if (res?.data) setEmployeeSkills(res.data)
-  }
-
-  const handleSeedSkills = async () => {
-    try {
-      setMsg(null)
-      const res = await api.talentSuccession.seedSkills()
-      setMsg({ text: `Seeded ${res.data.length} standard competencies`, type: 'success' })
-      loadData()
-    } catch (err: any) {
-      setMsg({ text: err.message || 'Failed to seed skills', type: 'error' })
-    }
   }
 
   const handleAssessTalent = async () => {
@@ -262,16 +230,6 @@ export default function TalentSuccessionPage() {
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={handleSeedDemo} disabled={seedingDemo || loading}>
-              <Sparkles className="size-3.5" />
-              <span>{seedingDemo ? 'Loading demo…' : 'Load demo data'}</span>
-            </Button>
-            {skills.length === 0 && (
-              <Button variant="outline" size="sm" onClick={handleSeedSkills}>
-                <Layers className="size-3.5" />
-                <span>Seed competencies only</span>
-              </Button>
-            )}
             <Button
               variant="default"
               size="sm"
@@ -355,11 +313,7 @@ export default function TalentSuccessionPage() {
           {(nineBoxData?.totalAssessed || 0) === 0 && (
             <div className="mx-5 mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
               <p className="text-sm text-slate-600">No talent placements yet — the grid is empty.</p>
-              <p className="mt-1 text-xs text-slate-500">Load demo data to fill all 9 boxes, or assess employees one by one.</p>
-              <Button className="mt-3" variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
-                <Sparkles className="size-3.5" />
-                <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
-              </Button>
+              <p className="mt-1 text-xs text-slate-500">Assess employees one by one after they are added.</p>
             </div>
           )}
 
@@ -452,11 +406,7 @@ export default function TalentSuccessionPage() {
           {skills.length === 0 || employeeSkills.length === 0 ? (
             <div className="px-4 py-10 text-center">
               <p className="text-sm text-slate-600">No competency ratings yet.</p>
-              <p className="mt-1 text-xs text-slate-500">Load demo data to get skills + gap analysis across employees.</p>
-              <Button className="mt-3" variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
-                <Sparkles className="size-3.5" />
-                <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
-              </Button>
+              <p className="mt-1 text-xs text-slate-500">Add skills and rate employees after they are on the roster.</p>
             </div>
           ) : null}
 
@@ -545,12 +495,8 @@ export default function TalentSuccessionPage() {
           {plans.length === 0 && (
             <div className="mx-4 mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
               <p className="text-sm text-slate-600">No succession plans yet.</p>
-              <p className="mt-1 text-xs text-slate-500">Load demo data for VP Engineering, Head of Sales, and Head of People benches.</p>
+              <p className="mt-1 text-xs text-slate-500">Create a succession plan for a critical role.</p>
               <div className="mt-3 flex justify-center gap-2">
-                <Button variant="default" size="sm" onClick={handleSeedDemo} disabled={seedingDemo}>
-                  <Sparkles className="size-3.5" />
-                  <span>{seedingDemo ? 'Loading…' : 'Load demo data'}</span>
-                </Button>
                 <Button variant="outline" size="sm" onClick={() => setPlanModalOpen(true)}>
                   <Plus className="size-3.5" />
                   <span>Create plan</span>

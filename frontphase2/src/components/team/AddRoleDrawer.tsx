@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Shield, UserCog } from 'lucide-react';
 import { toast } from 'sonner';
 import { createRole } from '../../lib/api/teamApi';
-import type { Permission, RoleCompanyAccess } from '../../types/team';
+import type { PeopleAccessPayload, Permission, RoleCompanyAccess } from '../../types/team';
 import { emptyRoleCompanyAccess } from '../../types/team';
 import {
   buildFallbackPermissionsMap,
@@ -13,6 +13,13 @@ import {
   mergePermissionMaps,
 } from './permissionCatalog';
 import { PermissionPicker, selectedSetHasSwitchCompanies, companyAccessHasPicks } from './PermissionPicker';
+import { PeopleAccessSection } from './PeopleAccessSection';
+import {
+  CRM_ACCESS_GROUPS,
+  MemberRoleAccessTabs,
+  RECRUITMENT_ACCESS_GROUPS,
+  ROLE_ACCESS_TABS,
+} from './MemberRoleAccessTabs';
 import { DrawerFormShell, DrawerFormCancelButton } from '../drawers/DrawerFormShell';
 import {
   DrawerFieldLabel,
@@ -61,14 +68,17 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
     color: '',
     selectedPermissions: new Set<string>(),
     companyAccess: emptyRoleCompanyAccess() as RoleCompanyAccess,
+    peopleAccess: { enabled: false, hrmsRole: null, permissions: null } as PeopleAccessPayload,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [accessTab, setAccessTab] = useState<'crm' | 'recruitment' | 'hrms'>('crm');
   const [moduleSelectAll, setModuleSelectAll] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!isOpen) return;
+    setAccessTab('crm');
     const defaultIds = defaultEveryonePermissionIds(effectivePermissions);
     if (!defaultIds.length) return;
     setFormData((prev) => {
@@ -166,6 +176,7 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
         color: formData.color,
         permissionIds: Array.from(formData.selectedPermissions),
         companyAccess: formData.companyAccess,
+        peopleAccess: formData.peopleAccess,
       });
 
       toast.success('Role created successfully');
@@ -190,6 +201,7 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
       color: '',
       selectedPermissions: new Set<string>(),
       companyAccess: emptyRoleCompanyAccess(),
+      peopleAccess: { enabled: false, hrmsRole: null, permissions: null },
     });
     setErrors({});
     onClose();
@@ -200,11 +212,10 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
       isOpen={isOpen}
       onClose={handleClose}
       title="Create Role"
-      subtitle="Define a role name, color, and permissions"
+      subtitle="Define a role name, color, and CRM, Recruitment, and HRMS permissions"
       headerIcon={UserCog}
-      panelClassName="fixed right-0 top-0 z-[1010] flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-slate-200 bg-white shadow-2xl pointer-events-auto"
-      zBackdrop={1000}
-      zPanel={1010}
+      zBackdrop={200}
+      zPanel={210}
       footer={
         <>
           <DrawerFormCancelButton />
@@ -221,6 +232,7 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
     >
       <DrawerSectionCard title="Role Details" subtitle="Name, description, and badge color" icon={UserCog} accent="blue">
         <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <DrawerFieldLabel label="Role Name" required />
             <input
@@ -241,6 +253,7 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
               className={DRAWER_FORM_INPUT}
               placeholder="Brief description of this role"
             />
+          </div>
           </div>
           <div>
             <DrawerFieldLabel label="Color" required />
@@ -264,8 +277,8 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
         </div>
       </DrawerSectionCard>
 
-      <DrawerSectionCard title="Permissions" subtitle="Module access for this role" icon={Shield} accent="violet">
-        <div className="space-y-4">
+      <DrawerSectionCard title="Permissions" subtitle="CRM, Recruitment, and HRMS access for this role" icon={Shield} accent="violet" allowSticky>
+        <div className="space-y-3">
           <div className="flex items-center justify-between">
             <DrawerFieldLabel label="Selected" />
             <span className="text-xs text-slate-500">
@@ -273,19 +286,36 @@ export const AddRoleDrawer: React.FC<AddRoleDrawerProps> = ({ isOpen, permission
             </span>
           </div>
           {errors.permissions && <p className="text-xs text-red-600">{errors.permissions}</p>}
-          <PermissionPicker
-            permissionsByModule={effectivePermissions}
-            selectedIds={formData.selectedPermissions}
-            onToggle={handlePermissionToggle}
-            onModuleSelectAll={handleModuleSelectAll}
-            onSelectionChange={(next) =>
-              setFormData((prev) => ({ ...prev, selectedPermissions: next }))
-            }
-            companyAccess={formData.companyAccess}
-            onCompanyAccessChange={(next) =>
-              setFormData((prev) => ({ ...prev, companyAccess: next }))
-            }
-          />
+          <MemberRoleAccessTabs tab={accessTab} onTabChange={setAccessTab} items={ROLE_ACCESS_TABS}>
+            {accessTab === 'hrms' ? (
+              <PeopleAccessSection
+                embedded
+                scope="role"
+                crmRoleName={formData.roleName}
+                value={formData.peopleAccess}
+                disabled={isSubmitting}
+                onChange={(peopleAccess) => setFormData((prev) => ({ ...prev, peopleAccess }))}
+              />
+            ) : (
+              <PermissionPicker
+                permissionsByModule={effectivePermissions}
+                selectedIds={formData.selectedPermissions}
+                onToggle={handlePermissionToggle}
+                onModuleSelectAll={handleModuleSelectAll}
+                onSelectionChange={(next) =>
+                  setFormData((prev) => ({ ...prev, selectedPermissions: next }))
+                }
+                companyAccess={formData.companyAccess}
+                onCompanyAccessChange={(next) =>
+                  setFormData((prev) => ({ ...prev, companyAccess: next }))
+                }
+                flush
+                dense
+                showDashboardLevel={accessTab === 'crm'}
+                visibleGroups={accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS}
+              />
+            )}
+          </MemberRoleAccessTabs>
         </div>
       </DrawerSectionCard>
     </DrawerFormShell>

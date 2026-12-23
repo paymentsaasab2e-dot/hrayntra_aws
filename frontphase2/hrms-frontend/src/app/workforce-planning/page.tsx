@@ -23,7 +23,6 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  Sparkles,
   Layers,
   FileCheck,
   Building2,
@@ -77,17 +76,6 @@ export default function WorkforcePlanningPage() {
   React.useEffect(() => {
     loadData()
   }, [loadData])
-
-  const handleSeedStandards = async () => {
-    try {
-      setMsg(null)
-      await api.workforce.seedHeadcountPlans(selectedFiscalYear)
-      setMsg({ text: 'Seeded standard approved departmental headcount budgets', type: 'success' })
-      loadData()
-    } catch (err: any) {
-      setMsg({ text: err.message || 'Failed to seed plans', type: 'error' })
-    }
-  }
 
   const handleCreateRequisition = async () => {
     setCreatingReq(true)
@@ -186,12 +174,6 @@ export default function WorkforcePlanningPage() {
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            {departments.length === 0 && (
-              <Button variant="outline" size="sm" onClick={handleSeedStandards}>
-                <Sparkles className="size-3.5" />
-                <span>Seed Headcount Budgets</span>
-              </Button>
-            )}
             <Button variant="default" size="sm" onClick={() => setReqModalOpen(true)}>
               <Plus className="size-3.5" />
               <span>Raise Job Requisition</span>

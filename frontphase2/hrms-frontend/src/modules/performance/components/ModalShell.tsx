@@ -1,13 +1,12 @@
 "use client"
 import * as React from 'react'
-import { Button } from '@hryantra/ui'
+import { HrmsPopupShell } from '@/shared/HrmsPopupShell'
 
 export function ModalShell({
   title,
   subtitle,
   onClose,
   children,
-  maxWidth = 'max-w-xl',
 }: {
   title: string
   subtitle?: string
@@ -15,33 +14,17 @@ export function ModalShell({
   children: React.ReactNode
   maxWidth?: string
 }) {
+  const size = maxWidth?.includes('4xl') || maxWidth?.includes('3xl') ? 'xl' : 'lg'
   return (
-    <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <div
-        className={`bg-white rounded-xl shadow-xl w-full ${maxWidth} mx-4 p-6 max-h-[90vh] overflow-y-auto`}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-4 mb-4">
-          <div>
-            <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy">{title}</h3>
-            {subtitle && <p className="text-ds-body-sm text-ds-neutral-500 mt-0.5">{subtitle}</p>}
-          </div>
-          <Button variant="outline" size="sm" onClick={onClose} type="button">
-            Close
-          </Button>
-        </div>
-        {children}
-      </div>
-    </div>
+    <HrmsPopupShell open title={title} subtitle={subtitle} onClose={onClose} size={size}>
+      {children}
+    </HrmsPopupShell>
   )
 }
 
 export function FieldLabel({ children }: { children: React.ReactNode }) {
   return (
-    <label className="text-xs font-semibold text-ds-neutral-500 uppercase tracking-wide mb-1 block">
+    <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1 block">
       {children}
     </label>
   )

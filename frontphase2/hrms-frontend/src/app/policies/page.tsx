@@ -453,9 +453,9 @@ export default function PoliciesPage() {
             </div>
           </SectionCard>
 
-          <SectionCard title="Choose a regional demo pack">
+          <SectionCard title="Choose a regional policy pack">
             <p className="mb-4 text-sm text-[#64748b]">
-              Demo packs bundle leave/attendance rules with related regulations for that region. Select one to start, then
+              Policy packs bundle leave/attendance rules with related regulations for that region. Select one to start, then
               publish when ready.
             </p>
             {packs.length === 0 ? (

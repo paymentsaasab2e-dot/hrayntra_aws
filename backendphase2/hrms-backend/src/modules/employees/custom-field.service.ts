@@ -99,15 +99,6 @@ export class CustomFieldService {
       orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
     });
 
-    // Auto-seed enterprise defaults if this tenant has 0 custom fields defined
-    if (definitions.length === 0) {
-      await this.seedDefaults(tenantId);
-      definitions = await prisma.customFieldDefinition.findMany({
-        where: whereClause,
-        orderBy: [{ order: 'asc' }, { createdAt: 'asc' }],
-      });
-    }
-
     return definitions;
   }
 

@@ -37,6 +37,7 @@ import {
   impersonateTeamMember,
 } from '../../../lib/api/teamApi';
 import type { TeamMember, Role, Department, UserStatus } from '../../../types/team';
+import { isSuperAdminRoleName } from '../../../lib/peoplePermissions';
 import { AddMemberDrawer } from '../AddMemberDrawer';
 import { EditMemberDrawer } from '../EditMemberDrawer';
 import { MemberProfileDrawer } from '../MemberProfileDrawer';
@@ -758,6 +759,13 @@ export const MembersTab: React.FC<MembersTabProps> = ({
                             >
                               {roleName}
                             </span>
+                            {member.peopleAccess?.enabled || isSuperAdminRoleName(roleName) ? (
+                              <div className="mt-1 text-[10px] font-medium text-emerald-700">
+                                People: {isSuperAdminRoleName(roleName) ? 'ADMIN' : member.peopleAccess?.hrmsRole || 'ADMIN'}
+                              </div>
+                            ) : (
+                              <div className="mt-1 text-[10px] text-slate-400">People: off</div>
+                            )}
                           </td>
                         ) : null}
                         {show('department') ? (

@@ -68,6 +68,8 @@ model User {
   orgRank Int?
   /// Legacy JSON deltas; preferred store is user_permission_overrides collection.
   permissionOverrides Json?
+  /// People/HRMS grant from Team Add/Edit Member. Super Admin is always treated as full ADMIN.
+  peopleAccess Json?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2272,6 +2274,8 @@ model SystemRole {
   color       String // Color name like "purple", "blue", etc.
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  /// Default People/HRMS grant copied onto members who follow this role.
+  peopleAccess Json?
 
   users           User[]
   rolePermissions RolePermission[]

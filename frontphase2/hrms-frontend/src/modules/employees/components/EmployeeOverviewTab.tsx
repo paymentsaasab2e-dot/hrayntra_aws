@@ -24,6 +24,7 @@ import {
   X,
   Briefcase,
   HelpCircle,
+  Pencil,
   Phone,
   ShieldCheck,
   HeartHandshake,
@@ -264,9 +265,21 @@ export function EmployeeOverviewTab({ employee, onOpenEdit, onOpenChangeRequest,
         <SectionCard 
           title="Organization & Position" 
           titleAction={
-            <span className="text-[11px] font-semibold text-slate-400">
-              Department Structure
-            </span>
+            canEdit && onOpenEdit ? (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={onOpenEdit}
+                className="text-[11px] h-7 px-2.5 border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold"
+              >
+                <Pencil className="size-3 mr-1" />
+                Edit
+              </Button>
+            ) : (
+              <span className="text-[11px] font-semibold text-slate-400">
+                Department Structure
+              </span>
+            )
           }
         >
           <div className="flex flex-col divide-y divide-slate-100">
@@ -297,6 +310,16 @@ export function EmployeeOverviewTab({ employee, onOpenEdit, onOpenChangeRequest,
             <AttributeRow icon={MapPin} label="Work Location">
               <span className="text-xs font-semibold text-slate-700">{employee.locationName || 'Main Office'}</span>
             </AttributeRow>
+
+            <AttributeRow icon={Phone} label="Phone">
+              <span className="text-xs font-semibold text-slate-700">{employee.phone || '—'}</span>
+            </AttributeRow>
+
+            <AttributeRow icon={Calendar} label="Joining Date">
+              <span className="text-xs font-semibold text-slate-700">
+                {employee.joiningDate ? new Date(employee.joiningDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
+              </span>
+            </AttributeRow>
           </div>
         </SectionCard>
 
@@ -304,16 +327,34 @@ export function EmployeeOverviewTab({ employee, onOpenEdit, onOpenChangeRequest,
         <SectionCard 
           title="Security & Digital Access"
           titleAction={
-            <span className="text-[11px] font-semibold text-slate-400">
-              Identity & Self-Service
-            </span>
+            canEdit && onOpenEdit ? (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={onOpenEdit}
+                className="text-[11px] h-7 px-2.5 border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold"
+              >
+                <Pencil className="size-3 mr-1" />
+                Edit
+              </Button>
+            ) : (
+              <span className="text-[11px] font-semibold text-slate-400">
+                Identity & Self-Service
+              </span>
+            )
           }
         >
           <div className="flex flex-col divide-y divide-slate-100">
             <AttributeRow icon={Mail} label="Work Email">
-              <a href={`mailto:${employee.email}`} className="text-xs font-bold text-indigo-600 hover:underline">
-                {employee.email}
-              </a>
+              {canEdit && onOpenEdit ? (
+                <button type="button" onClick={onOpenEdit} className="text-xs font-bold text-indigo-600 hover:underline">
+                  {employee.email}
+                </button>
+              ) : (
+                <a href={`mailto:${employee.email}`} className="text-xs font-bold text-indigo-600 hover:underline">
+                  {employee.email}
+                </a>
+              )}
             </AttributeRow>
 
             <AttributeRow icon={ShieldCheck} label="Employment Status">
@@ -546,6 +587,7 @@ export function EmployeeOverviewTab({ employee, onOpenEdit, onOpenChangeRequest,
                   onClick={onOpenEdit}
                   className="text-[11px] h-7 px-2.5 border-slate-200 text-slate-700 hover:bg-slate-100 font-semibold"
                 >
+                  <Pencil className="size-3 mr-1" />
                   Edit Attributes
                 </Button>
               )}
@@ -615,7 +657,8 @@ export function EmployeeOverviewTab({ employee, onOpenEdit, onOpenChangeRequest,
                 return (
                   <div
                     key={def.id}
-                    className="rounded-xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-indigo-200/90 p-3 flex flex-col justify-between gap-2.5 shadow-2xs hover:shadow-xs transition-all"
+                    onClick={canEdit && onOpenEdit ? onOpenEdit : undefined}
+                    className={`rounded-xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-indigo-200/90 p-3 flex flex-col justify-between gap-2.5 shadow-2xs hover:shadow-xs transition-all ${canEdit && onOpenEdit ? 'cursor-pointer' : ''}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">

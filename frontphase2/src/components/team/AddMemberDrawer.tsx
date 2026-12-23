@@ -16,8 +16,9 @@ import {
   getDepartments,
   getDepartmentReportingManagers,
   getAllTeamMembersForDirectory,
+  getAllPermissions,
 } from '../../lib/api/teamApi';
-import type { Role, CreateMemberPayload, TeamMember } from '../../types/team';
+import type { Permission, Role, CreateMemberPayload, TeamMember } from '../../types/team';
 import {
   filterReportingManagers,
   getRoleRankInDepartment,
@@ -29,7 +30,20 @@ import {
   type DepartmentWithRoles,
 } from '../../lib/teamReporting';
 import { startAsyncLoad } from '../../lib/asyncLoadGuard';
-import { formatModuleLabel } from './permissionCatalog';
+import {
+  buildFallbackPermissionsMap,
+  formatModuleLabel,
+  mergePermissionMaps,
+} from './permissionCatalog';
+import { PeopleAccessSection } from './PeopleAccessSection';
+import { isSuperAdminRoleName, peopleAccessFromRole } from '../../lib/peoplePermissions';
+import { PermissionPicker } from './PermissionPicker';
+import {
+  CRM_ACCESS_GROUPS,
+  MemberRoleAccessTabs,
+  RECRUITMENT_ACCESS_GROUPS,
+  type MemberAccessTab,
+} from './MemberRoleAccessTabs';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const KNOWN_DOMAINS = [
@@ -109,6 +123,7 @@ const INITIAL_FORM_DATA: CreateMemberPayload = {
   status: 'ACTIVE',
   generateCredentials: true,
   sendInvite: true,
+  peopleAccess: { enabled: false, hrmsRole: 'EMPLOYEE', permissions: null },
 };
 
 export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClose, onSuccess }) => {
@@ -123,6 +138,11 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadingOptions, setLoadingOptions] = useState(true);
   const [createdMember, setCreatedMember] = useState<TeamMember | null>(null);
+  const [accessTab, setAccessTab] = useState<MemberAccessTab>('crm');
+  const [peopleAccessTouched, setPeopleAccessTouched] = useState(false);
+  const [permissionsByModule, setPermissionsByModule] = useState<Record<string, Permission[]>>(
+    buildFallbackPermissionsMap(),
+  );
 
   // Reset form when opening; parent may close without calling handleClose (e.g. onSuccess).
   useEffect(() => {
@@ -131,16 +151,19 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
     setErrors({});
     setCreatedMember(null);
     setIsSubmitting(false);
+    setAccessTab('crm');
+    setPeopleAccessTouched(false);
     loadOptions();
   }, [isOpen]);
 
   const loadOptions = async () => {
     setLoadingOptions(true);
     try {
-      const [rolesRes, deptsRes, directory] = await Promise.all([
+      const [rolesRes, deptsRes, directory, permissionsRes] = await Promise.all([
         getRoles(),
         getDepartments(),
         getAllTeamMembersForDirectory(),
+        getAllPermissions(),
       ]);
       const departmentList = deptsRes.data || [];
       const mergedRoles = mergeRolesWithDepartmentEmbedded(rolesRes.data || [], departmentList);
@@ -148,6 +171,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
       setRoles(mergedRoles);
       setDepartments(departmentList);
       setTeamDirectory(directory);
+      setPermissionsByModule(mergePermissionMaps(permissionsRes.data || {}));
       setReportingManagers([]);
     } catch (error: any) {
       toast.error('Failed to load options');
@@ -170,6 +194,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   const selectedRole =
     availableRoles.find((r) => String(r.id) === String(formData.roleId)) ||
     roles.find((r) => String(r.id) === String(formData.roleId));
+  const selectedIsSuperAdmin = isSuperAdminRoleName(selectedRole?.roleName);
 
   useEffect(() => {
     if (loadingOptions) return;
@@ -276,6 +301,24 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
   };
 
   const modules = getModules();
+  const selectedPermissionIds = useMemo(() => {
+    const ids = new Set<string>();
+    const roleWithPerms = selectedRole as Role | undefined;
+    for (const row of roleWithPerms?.rolePermissions || []) {
+      const permission = row.permission;
+      if (!permission) continue;
+      const match = Object.values(permissionsByModule)
+        .flat()
+        .find(
+          (item) =>
+            item.id === permission.id ||
+            item.permissionName === permission.permissionName ||
+            item.id === permission.permissionName,
+        );
+      ids.add(String(match?.id || permission.id || permission.permissionName));
+    }
+    return ids;
+  }, [selectedRole, permissionsByModule]);
 
   const handleChange = (field: keyof CreateMemberPayload, value: any) => {
     setFormData((prev) => ({ ...prev, [field]: value }));
@@ -320,6 +363,11 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
         phone: formData.phone || undefined,
         designation: formData.designation || undefined,
         location: formData.location || undefined,
+        peopleAccess: selectedIsSuperAdmin
+          ? { enabled: true, hrmsRole: 'ADMIN' }
+          : peopleAccessTouched
+            ? formData.peopleAccess || { enabled: false, hrmsRole: null, permissions: null }
+            : peopleAccessFromRole(selectedRole),
       };
 
       const response = await createTeamMember(payload);
@@ -442,7 +490,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                     />
                     {errors.email && <p className="text-xs text-red-600">{errors.email}</p>}
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <DrawerFieldLabel label="Phone" />
                     <input
                       type="tel"
@@ -452,7 +500,7 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                       placeholder="+1 234 567 8900"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <DrawerFieldLabel label="Designation" />
                     <input
                       type="text"
@@ -465,10 +513,11 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                 </div>
               </DrawerSectionCard>
 
-              <DrawerSectionCard title="Role & Access" subtitle="Department, role, and reporting line" icon={Shield} accent="violet">
+              <DrawerSectionCard title="Role & Access" subtitle="Department, role, reporting line, and CRM, Recruitment, and HRMS permissions" icon={Shield} accent="violet" allowSticky>
                 <div className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">Department</label>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div>
+                    <DrawerFieldLabel label="Department" />
                     <select
                       value={formData.departmentId || ''}
                       onChange={(e) =>
@@ -477,9 +526,12 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                           departmentId: e.target.value || '',
                           roleId: '',
                           managerId: '',
+                          peopleAccess: peopleAccessTouched
+                            ? prev.peopleAccess
+                            : { enabled: false, hrmsRole: null, permissions: null },
                         }))
                       }
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all"
+                      className={DRAWER_FORM_INPUT}
                       disabled={loadingOptions}
                     >
                       <option value="">Select department</option>
@@ -490,20 +542,25 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                       ))}
                     </select>
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">Department Role *</label>
+                  <div>
+                    <DrawerFieldLabel label="Department Role" required />
                     <select
                       value={formData.roleId}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const nextRoleId = e.target.value;
+                        const nextRole =
+                          availableRoles.find((r) => String(r.id) === String(nextRoleId)) ||
+                          roles.find((r) => String(r.id) === String(nextRoleId));
                         setFormData((prev) => ({
                           ...prev,
-                          roleId: e.target.value,
+                          roleId: nextRoleId,
                           managerId: '',
-                        }))
-                      }
-                      className={`w-full px-3 py-2 bg-white border rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all ${
-                        errors.roleId ? 'border-red-300' : 'border-slate-200'
-                      }`}
+                          peopleAccess: peopleAccessTouched
+                            ? prev.peopleAccess
+                            : peopleAccessFromRole(nextRole),
+                        }));
+                      }}
+                      className={`${DRAWER_FORM_INPUT} ${errors.roleId ? 'border-red-300' : ''}`}
                       disabled={loadingOptions || !formData.departmentId}
                     >
                       <option value="">
@@ -518,12 +575,12 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                     </select>
                     {errors.roleId && <p className="text-xs text-red-600">{errors.roleId}</p>}
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">Reports To</label>
+                  <div className="md:col-span-2">
+                    <DrawerFieldLabel label="Reports To" />
                     <select
                       value={formData.managerId || ''}
                       onChange={(e) => handleChange('managerId', e.target.value || '')}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all"
+                      className={DRAWER_FORM_INPUT}
                       disabled={loadingOptions || loadingReporting || !formData.roleId}
                     >
                       <option value="">
@@ -545,31 +602,76 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
                         );
                       })}
                     </select>
-                    <p className="text-[11px] text-slate-500">
-                      Shows members with a higher rank (lower rank number). Super Admin is always available if no one else qualifies yet.
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      Higher rank only. Super Admin stays available if no one else qualifies yet.
                     </p>
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">Location</label>
+                  <div>
+                    <DrawerFieldLabel label="Location" />
                     <input
                       type="text"
                       value={formData.location}
                       onChange={(e) => handleChange('location', e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all"
+                      className={DRAWER_FORM_INPUT}
                       placeholder="New York, USA"
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-semibold text-slate-700">Status</label>
+                  <div>
+                    <DrawerFieldLabel label="Status" />
                     <select
                       value={formData.status}
                       onChange={(e) => handleChange('status', e.target.value)}
-                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition-all"
+                      className={DRAWER_FORM_INPUT}
                     >
                       <option value="ACTIVE">Active</option>
                       <option value="INACTIVE">Inactive</option>
                     </select>
                   </div>
+                  </div>
+
+                  <MemberRoleAccessTabs tab={accessTab} onTabChange={setAccessTab}>
+                    {accessTab === 'hrms' ? (
+                      <PeopleAccessSection
+                        embedded
+                        crmRoleName={selectedRole?.roleName}
+                        value={
+                          peopleAccessTouched || selectedIsSuperAdmin
+                            ? formData.peopleAccess
+                            : peopleAccessFromRole(selectedRole)
+                        }
+                        disabled={isSubmitting}
+                        onChange={(peopleAccess) => {
+                          setPeopleAccessTouched(true);
+                          setFormData((prev) => ({ ...prev, peopleAccess }));
+                        }}
+                      />
+                    ) : !formData.roleId ? (
+                      <p className="text-sm text-slate-500">Select a department role to see these permissions.</p>
+                    ) : selectedIsSuperAdmin ? (
+                      <p className="text-sm text-slate-600">
+                        Super Admin always has full {accessTab === 'crm' ? 'CRM' : 'Recruitment'} access.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-slate-500">
+                          These ticks come from the selected department role. Adjust them later from Edit Member.
+                        </p>
+                        <PermissionPicker
+                          permissionsByModule={permissionsByModule}
+                          selectedIds={selectedPermissionIds}
+                          onToggle={() => undefined}
+                          onModuleSelectAll={() => undefined}
+                          disabled
+                          flush
+                          dense
+                          showDashboardLevel={accessTab === 'crm'}
+                          visibleGroups={
+                            accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS
+                          }
+                        />
+                      </div>
+                    )}
+                  </MemberRoleAccessTabs>
                 </div>
               </DrawerSectionCard>
 
@@ -587,17 +689,17 @@ export const AddMemberDrawer: React.FC<AddMemberDrawerProps> = ({ isOpen, onClos
 
                   {formData.generateCredentials && (
                     <div className="space-y-4 pl-7">
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-semibold text-slate-700">Login ID</label>
-                        <div className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-mono text-slate-600">
+                      <div>
+                        <DrawerFieldLabel label="Login ID" />
+                        <div className={`${DRAWER_FORM_INPUT} bg-slate-50 font-mono text-slate-600`}>
                           {loginIdPreview || 'Will be generated automatically'}
                         </div>
                       </div>
 
                       {selectedRole && modules.length > 0 && (
                         <div className="space-y-2">
-                          <label className="text-xs font-semibold text-slate-700">Portal Access</label>
-                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                          <DrawerFieldLabel label="Portal Access" />
+                          <div className="grid gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2">
                             {modules.map((module) => (
                               <div key={module} className="flex items-center gap-2 text-sm text-slate-700">
                                 <Check size={14} className="text-green-600" />

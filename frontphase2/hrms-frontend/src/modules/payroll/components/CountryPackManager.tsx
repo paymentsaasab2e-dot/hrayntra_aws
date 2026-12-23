@@ -5,6 +5,8 @@ import { Button, Input, Select, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
 import { Plus, Trash2, Upload, Globe2, FileText, RefreshCw } from 'lucide-react'
 import { api } from '@/shared/api'
+import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
+import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
 
 const BASE_ENGINES = [
   { code: 'IN', label: 'India engine (TDS / PF / ESI)' },
@@ -102,10 +104,12 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
     }
   }
 
-  const remove = async (id: string, packCode: string) => {
-    if (!window.confirm(`Delete custom country pack ${packCode}?`)) return
+  const remove = async (pack: any) => {
+    const packCode = pack.code
+    const key = pack.id || pack.code
+    if (!window.confirm(`Delete country pack ${packCode}?`)) return
     try {
-      await api.payroll.deleteCountryPack(id)
+      await api.payroll.deleteCountryPack(key)
       setMsg(`Deleted ${packCode}`)
       await load()
       onChanged?.()
@@ -132,6 +136,21 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
             Built-in packs stay as-is. New countries get default salary components from a base engine, then you edit them in Salary structures.
           </p>
           <label className="block text-xs font-semibold text-slate-600">
+            Country
+            <div className="mt-1">
+              <HrmsCountryPicker
+                value={name || code}
+                onChange={(countryName, option) => {
+                  setName(countryName)
+                  if (option) {
+                    setCode(option.code)
+                    setCurrency(option.currency)
+                  }
+                }}
+              />
+            </div>
+          </label>
+          <label className="block text-xs font-semibold text-slate-600">
             Country code
             <Input className="mt-1" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="GB" />
           </label>
@@ -141,7 +160,9 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
           </label>
           <label className="block text-xs font-semibold text-slate-600">
             Currency
-            <Input className="mt-1" value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+            <div className="mt-1">
+              <HrmsCurrencyPicker value={currency} onChange={setCurrency} />
+            </div>
           </label>
           <label className="block text-xs font-semibold text-slate-600">
             Clone salary components &amp; engine from
@@ -249,14 +270,10 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
                   <td className="px-3 py-3">{(p.defaultComponents || []).length} lines ready</td>
                   <td className="px-3 py-3">{(p.documents || []).length}</td>
                   <td className="px-4 py-3 text-right">
-                    {!p.builtin && p.id ? (
-                      <Button size="sm" variant="outline" className="text-rose-700 border-rose-200" onClick={() => remove(p.id, p.code)}>
-                        <Trash2 className="size-3.5" />
-                        Delete
-                      </Button>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
+                    <Button size="sm" variant="outline" className="text-rose-700 border-rose-200" onClick={() => remove(p)}>
+                      <Trash2 className="size-3.5" />
+                      Delete
+                    </Button>
                   </td>
                 </tr>
               ))}

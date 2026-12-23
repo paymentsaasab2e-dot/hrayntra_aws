@@ -42,26 +42,27 @@ function readHrmsToken(): string | null {
   return localStorage.getItem(HRMS_TOKEN_KEY);
 }
 
-async function apiFetch(endpoint: string, options: RequestInit = {}, retried = false) {
+async function apiFetch(endpoint: string, options: RequestInit & { timeoutMs?: number } = {}, retried = false) {
   const token = readHrmsToken();
+  const { timeoutMs: customTimeout, ...fetchOptions } = options;
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers as Record<string, string> | undefined),
+    ...(fetchOptions.headers as Record<string, string> | undefined),
   };
 
   const controller = new AbortController();
-  const timeoutMs = 10_000;
+  const timeoutMs = customTimeout || 10_000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
     const apiBase = resolveHrmsApiBase();
     response = await fetch(`${apiBase}${endpoint}`, {
-      ...options,
+      ...fetchOptions,
       headers,
-      signal: options.signal || controller.signal,
+      signal: fetchOptions.signal || controller.signal,
     });
   } catch {
     // Brief retry covers backend restarts / seed windows without wiping the session.
@@ -115,6 +116,8 @@ export const api = {
     getAll: () => apiFetch('/employees'),
     getById: (id: string) => apiFetch(`/employees/${id}`),
     create: (data: any) => apiFetch('/employees', { method: 'POST', body: JSON.stringify(data) }),
+    bulkCreate: (employees: any[]) =>
+      apiFetch('/employees/bulk', { method: 'POST', body: JSON.stringify({ employees }), timeoutMs: 120_000 }),
     update: (id: string, data: any) => apiFetch(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => apiFetch(`/employees/${id}`, { method: 'DELETE' }),
 
@@ -138,6 +141,8 @@ export const api = {
     getHistory: (employeeId: string) => apiFetch(`/employees/${employeeId}/history`),
     addHistoryMilestone: (employeeId: string, data: any) =>
       apiFetch(`/employees/${employeeId}/history`, { method: 'POST', body: JSON.stringify(data) }),
+    updateHistoryMilestone: (employeeId: string, historyId: string, data: any) =>
+      apiFetch(`/employees/${employeeId}/history/${historyId}`, { method: 'PUT', body: JSON.stringify(data) }),
     deleteHistoryMilestone: (employeeId: string, historyId: string) =>
       apiFetch(`/employees/${employeeId}/history/${historyId}`, { method: 'DELETE' }),
 
@@ -427,6 +432,12 @@ export const api = {
       apiFetch(`/attendance/requests/${id}/status`, { method: 'PATCH', body: JSON.stringify(data) }),
     updateLateApproval: (id: string, data: { status: 'APPROVED' | 'REJECTED'; remark?: string }) =>
       apiFetch(`/attendance/${id}/late-approval`, { method: 'PATCH', body: JSON.stringify(data) }),
+    correctRecord: (id: string, data: any) =>
+      apiFetch(`/attendance/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    createManual: (data: any) =>
+      apiFetch('/attendance/manual', { method: 'POST', body: JSON.stringify(data) }),
+    deleteRecord: (id: string) =>
+      apiFetch(`/attendance/${id}`, { method: 'DELETE' }),
     getMusterRoll: (params?: { year?: number; month?: number; department?: string; employeeId?: string }) => {
       const q = new URLSearchParams()
       if (params?.year) q.set('year', String(params.year))
@@ -823,10 +834,11 @@ export const api = {
   // ── Onboarding ──
   onboarding: {
     getAll: (status?: string) => apiFetch(`/onboarding${status ? `?status=${status}` : ''}`),
+    getPlacementCandidates: () => apiFetch('/onboarding/placement-candidates'),
     getById: (id: string) => apiFetch(`/onboarding/${id}`),
     create: (data: any) => apiFetch('/onboarding', { method: 'POST', body: JSON.stringify(data) }),
     bulkImport: (candidates: any[], source = 'BULK_IMPORT') =>
-      apiFetch('/onboarding/bulk', { method: 'POST', body: JSON.stringify({ candidates, source }) }),
+      apiFetch('/onboarding/bulk', { method: 'POST', body: JSON.stringify({ candidates, source }), timeoutMs: 120_000 }),
     update: (id: string, data: any) => apiFetch(`/onboarding/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     updateTask: (id: string, taskLabel: string, done: boolean) =>
       apiFetch(`/onboarding/${id}/task`, { method: 'PATCH', body: JSON.stringify({ taskLabel, done }) }),

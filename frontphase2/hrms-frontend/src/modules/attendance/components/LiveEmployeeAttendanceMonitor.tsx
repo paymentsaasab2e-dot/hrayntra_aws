@@ -483,7 +483,7 @@ export function LiveEmployeeAttendanceMonitor() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1050px] text-left text-xs">
             <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <tr className="border-b border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <th className="px-4 py-3.5">Employee</th>
                 <th className="px-4 py-3.5">Web Punch Option</th>
                 <th className="px-4 py-3.5">Current Status</th>
@@ -518,7 +518,7 @@ export function LiveEmployeeAttendanceMonitor() {
                   const isWfh = emp.liveStatus === 'WFH'
 
                   return (
-                    <tr key={emp.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={emp.id} className="hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors">
                       {/* Employee Column */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5">
@@ -784,8 +784,8 @@ export function LiveEmployeeAttendanceMonitor() {
           INSPECTION DRAWER / MODAL FOR SELECTED EMPLOYEE
          ========================================================================= */}
       {inspectEmployee && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full relative w-full max-w-lg bg-white shadow-2xl border border-slate-200 p-6 space-y-4 max-h-screen overflow-y-auto border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="size-10 rounded-full bg-purple-700 text-white font-bold flex items-center justify-center text-sm shadow-xs">

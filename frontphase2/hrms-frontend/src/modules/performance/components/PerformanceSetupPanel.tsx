@@ -66,7 +66,7 @@ export function PerformanceSetupPanel({ onNotify }: { onNotify: (type: 'success'
               <InfoTip id="templates" />
             </h3>
             <p className="text-ds-body-sm text-ds-neutral-500">
-              Start from Basic 3 (Performance / Behaviour / Attendance), edit the sample templates, or add your own segments with
+              Start from Basic 3 (Performance / Behaviour / Attendance), or add your own segments with
               weights. Weights lock into each review when a cycle starts.
             </p>
           </div>
@@ -171,22 +171,6 @@ export function PerformanceSetupPanel({ onNotify }: { onNotify: (type: 'success'
             <p className="text-ds-body-sm text-ds-neutral-500">The library that templates pick from. Employees are rated 1 to 5 on each item.</p>
           </div>
           <div className="flex gap-2">
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const res = await api.performance.seedLibrary()
-                  const d = res?.data || res
-                  return d?.itemsCreated || d?.templatesCreated
-                    ? `Added ${d.itemsCreated} item(s) and ${d.templatesCreated} template(s).`
-                    : 'The standard library is already loaded.'
-                })
-              }
-            >
-              Load standard library
-            </Button>
-            <InfoTip id="seedLibrary" className="self-center" />
             <Button variant="default" onClick={() => setItemForm({ item: null })}>
               Add item
             </Button>

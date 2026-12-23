@@ -59,27 +59,7 @@ export class AccrualEngineService {
     });
 
     if (plans.length === 0) {
-      // Auto-create standard corporate default plan if none exists
-      return prisma.leaveAccrualPlan.create({
-        data: {
-          tenantId,
-          code: 'LV-DEF-STD',
-          name: 'Standard Company Leave Plan',
-          frequency: AccrualFrequency.MONTHLY,
-          annualCasual: 6.0,
-          annualSick: 6.0,
-          annualEarned: 6.0,
-          carryForwardLimit: 15.0,
-          lapseUnusedCasual: true,
-          lapseUnusedSick: true,
-          enableEncashment: true,
-          maxEncashmentDays: 10.0,
-          minBalanceRetention: 15.0,
-          isDefault: true,
-          enableProRata: true,
-          proRataRounding: 'HALF_DAY',
-        },
-      });
+      return null;
     }
 
     // Score group matching:
@@ -271,6 +251,7 @@ export class AccrualEngineService {
         designation: emp.designation,
         department: emp.department,
       });
+      if (!plan) continue;
 
       // Check if already accrued for this period
       const existingPeriodAccrual = await prisma.leaveAccrualLedger.findFirst({
@@ -453,6 +434,7 @@ export class AccrualEngineService {
         designation: emp.designation,
         department: emp.department,
       });
+      if (!plan) continue;
 
       const currentBalance = emp.totalLeaves || 0;
       const limit = plan.carryForwardLimit ?? 15.0;
@@ -582,6 +564,10 @@ export class AccrualEngineService {
       });
     }
 
+    if (!plan) {
+      throw new Error('Create a leave accrual plan before requesting encashment');
+    }
+
     if (!plan.enableEncashment) {
       throw new Error(`Encashment is not enabled under plan "${plan.name}"`);
     }
@@ -680,28 +666,6 @@ export class AccrualEngineService {
       where: { tenantId },
       orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
     });
-    if (plans.length === 0) {
-      // Auto seed default corporate plan
-      const defaultPlan = await prisma.leaveAccrualPlan.create({
-        data: {
-          tenantId,
-          code: 'LV-DEF-STD',
-          name: 'Standard Corporate Leave Plan',
-          frequency: AccrualFrequency.MONTHLY,
-          annualCasual: 6.0,
-          annualSick: 6.0,
-          annualEarned: 6.0,
-          carryForwardLimit: 15.0,
-          lapseUnusedCasual: true,
-          lapseUnusedSick: true,
-          enableEncashment: true,
-          maxEncashmentDays: 10.0,
-          minBalanceRetention: 15.0,
-          isDefault: true,
-        },
-      });
-      return [defaultPlan];
-    }
     return plans;
   }
 

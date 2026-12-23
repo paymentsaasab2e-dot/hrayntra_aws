@@ -9,6 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { resolveHrmsChildEnv } from './resolveHrmsEnv.js';
+import { toStandardMongoUri } from '../utils/mongoSrvUri.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const phase2Root = path.resolve(__dirname, '../..');
@@ -36,11 +37,12 @@ export function isHrmsInlineEnabled() {
   return true;
 }
 
-function applyHrmsEnvOnce() {
+async function applyHrmsEnvOnce() {
   if (envApplied) return;
   envApplied = true;
   const childEnv = resolveHrmsChildEnv(process.env);
-  process.env.DATABASE_URL = childEnv.DATABASE_URL;
+  // Prefer a seed-list URI so People/HRMS Prisma does not re-hit flaky Atlas SRV DNS.
+  process.env.DATABASE_URL = await toStandardMongoUri(childEnv.DATABASE_URL);
   process.env.JWT_SECRET = childEnv.JWT_SECRET;
   process.env.HRMS_BRIDGE_SECRET = childEnv.HRMS_BRIDGE_SECRET;
   if (childEnv.RESEND_API_KEY) process.env.RESEND_API_KEY = childEnv.RESEND_API_KEY;
@@ -91,7 +93,7 @@ export async function ensureHrmsInline() {
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    applyHrmsEnvOnce();
+    await applyHrmsEnvOnce();
     const hrmsRoot = resolveHrmsRoot();
     if (!fs.existsSync(path.join(hrmsRoot, 'package.json'))) {
       throw new Error(

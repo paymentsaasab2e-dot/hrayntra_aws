@@ -548,4 +548,110 @@ export class EmployeeChangeService {
     await prisma.employmentHistory.delete({ where: { id: historyId } });
     return { success: true };
   }
+
+  /**
+   * HR correction of an existing career milestone.
+   */
+  static async updateEmploymentHistoryMilestone(
+    scope: OrgScopeContext,
+    employeeId: string,
+    historyId: string,
+    data: {
+      changeType?: EmploymentChangeType;
+      effectiveDate?: string | Date;
+      endDate?: string | Date | null;
+      designation?: string;
+      department?: string;
+      locationId?: string | null;
+      orgUnitId?: string | null;
+      reportsToUserId?: string | null;
+      remarks?: string | null;
+      updateActiveProfile?: boolean;
+    }
+  ) {
+    const tenantId = requireTenantId(scope);
+    const employee = await this.resolveEmployee(scope, employeeId);
+    const record = await prisma.employmentHistory.findFirst({
+      where: { id: historyId, employeeId: employee.id, tenantId },
+    });
+    if (!record) {
+      throw new Error('Employment history record not found');
+    }
+
+    let orgUnitName = record.orgUnitName;
+    if (data.orgUnitId !== undefined) {
+      if (data.orgUnitId) {
+        const ou = await prisma.orgUnit.findUnique({ where: { id: data.orgUnitId }, select: { name: true } });
+        orgUnitName = ou?.name || null;
+      } else {
+        orgUnitName = null;
+      }
+    }
+
+    let locationName = record.locationName;
+    if (data.locationId !== undefined) {
+      if (data.locationId) {
+        const loc = await prisma.workLocation.findUnique({ where: { id: data.locationId }, select: { name: true } });
+        locationName = loc?.name || null;
+      } else {
+        locationName = null;
+      }
+    }
+
+    let reportsToName = record.reportsToName;
+    if (data.reportsToUserId !== undefined) {
+      if (data.reportsToUserId) {
+        const mgrUser = await prisma.user.findUnique({
+          where: { id: data.reportsToUserId },
+          select: { displayName: true, email: true },
+        });
+        if (mgrUser) {
+          reportsToName = mgrUser.displayName || mgrUser.email || null;
+        } else {
+          const mgrEmp = await prisma.employee.findUnique({
+            where: { id: data.reportsToUserId },
+            select: { firstName: true, lastName: true, email: true },
+          });
+          reportsToName = mgrEmp
+            ? `${mgrEmp.firstName || ''} ${mgrEmp.lastName || ''}`.trim() || mgrEmp.email
+            : null;
+        }
+      } else {
+        reportsToName = null;
+      }
+    }
+
+    const updated = await prisma.employmentHistory.update({
+      where: { id: historyId },
+      data: {
+        changeType: data.changeType || undefined,
+        effectiveDate: data.effectiveDate ? new Date(data.effectiveDate) : undefined,
+        endDate: data.endDate !== undefined ? (data.endDate ? new Date(data.endDate) : null) : undefined,
+        designation: data.designation !== undefined ? data.designation : undefined,
+        department: data.department !== undefined ? data.department : undefined,
+        orgUnitId: data.orgUnitId !== undefined ? data.orgUnitId : undefined,
+        orgUnitName,
+        locationId: data.locationId !== undefined ? data.locationId : undefined,
+        locationName,
+        reportsToUserId: data.reportsToUserId !== undefined ? data.reportsToUserId : undefined,
+        reportsToName,
+        remarks: data.remarks !== undefined ? data.remarks : undefined,
+      },
+    });
+
+    if (data.updateActiveProfile) {
+      await prisma.employee.update({
+        where: { id: employee.id },
+        data: {
+          designation: updated.designation,
+          department: updated.department,
+          orgUnitId: updated.orgUnitId,
+          locationId: updated.locationId,
+          reportsToUserId: updated.reportsToUserId,
+        },
+      });
+    }
+
+    return updated;
+  }
 }

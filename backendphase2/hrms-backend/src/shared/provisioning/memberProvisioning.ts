@@ -44,6 +44,7 @@ export async function ensureOnboardingPipeline(input: {
   employeeId?: string | null;
   userId?: string | null;
   loginCreated?: boolean;
+  tenantId?: string | null;
 }) {
   const existing = await prisma.onboardingHire.findFirst({
     where: {
@@ -78,6 +79,7 @@ export async function ensureOnboardingPipeline(input: {
         email: input.email,
         employeeId: input.employeeId || existing.employeeId,
         userId: input.userId || existing.userId,
+        ...(input.tenantId ? { tenantId: input.tenantId } : {}),
         tasks,
         progress,
         status,
@@ -93,6 +95,7 @@ export async function ensureOnboardingPipeline(input: {
       email: input.email,
       employeeId: input.employeeId || null,
       userId: input.userId || null,
+      tenantId: input.tenantId || null,
       joinDate,
       progress,
       status,
@@ -158,6 +161,7 @@ export async function provisionOnboardingForEmployeeOnly(input: {
   department: string;
   email: string;
   employeeId: string;
+  tenantId?: string | null;
 }) {
   return ensureOnboardingPipeline({
     ...input,

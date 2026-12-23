@@ -55,15 +55,15 @@ export function CtcSimulatorModal({ open, profile, onClose, onApply }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/40 backdrop-blur-xs animate-in fade-in duration-200"
+      className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-3xl rounded-2xl bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border border-slate-200/90 overflow-hidden animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col"
+        className="h-full relative w-full max-w-3xl bg-white shadow-[0_25px_60px_-15px_rgba(15,23,42,0.3)] border border-slate-200/90 overflow-hidden max-h-screen flex flex-col border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-slate-50/70 px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between border-b border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 px-6 py-4 shrink-0">
           <div className="flex items-center gap-3">
             <div className="size-10 rounded-xl bg-indigo-50 border border-indigo-200/80 flex items-center justify-center text-indigo-600 shrink-0">
               <Calculator className="size-5" />
@@ -143,7 +143,7 @@ export function CtcSimulatorModal({ open, profile, onClose, onApply }: Props) {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/70 px-6 py-3.5 shrink-0">
+        <div className="flex items-center justify-between border-t border-slate-200/80 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 px-6 py-3.5 shrink-0">
           <div className="text-xs text-slate-500">
             Calculated via <span className="font-semibold text-slate-800">{profile.country} Statutory Rules</span>
           </div>

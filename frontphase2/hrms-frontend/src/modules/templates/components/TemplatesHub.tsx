@@ -7,7 +7,6 @@ import { useStore } from '@/store/StoreProvider'
 import {
   FileCode2,
   Plus,
-  Sparkles,
   Search,
   Copy,
   Trash2,
@@ -150,23 +149,6 @@ export function TemplatesHub() {
     loadTemplates()
   }, [loadTemplates])
 
-  const handleSeedStandards = async () => {
-    setIsLoading(true)
-    setFeedback(null)
-    try {
-      const res = await api.templates.seedStandards()
-      setFeedback({
-        type: 'success',
-        message: `Standard blueprints verified: ${res.data?.createdCount || 0} created, ${res.data?.totalStandardCount || 9} available.`,
-      })
-      await loadTemplates()
-    } catch (err: any) {
-      setFeedback({ type: 'error', message: err.message || 'Failed to seed templates' })
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
   const handleDeleteTemplate = async (template: HrTemplate) => {
     if (!window.confirm(`Are you sure you want to delete template "${template.name}"?`)) return
     try {
@@ -295,16 +277,6 @@ export function TemplatesHub() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
-            variant="outline"
-            size="sm"
-            onClick={handleSeedStandards}
-            disabled={isLoading}
-            className="gap-2 border-ds-neutral-300 text-ds-brand-navy hover:bg-ds-neutral-100"
-          >
-            <Sparkles className="size-4 text-amber-500" />
-            Seed Standard Indian Templates
-          </Button>
-          <Button
             variant="default"
             size="sm"
             onClick={() => setIsCreateOpen(true)}
@@ -404,19 +376,8 @@ export function TemplatesHub() {
           <p className="text-xs text-ds-neutral-500 mt-1 max-w-sm">
             {searchQuery
               ? 'Try modifying your search query or clear the filter.'
-              : 'Click "Seed Standard Indian Templates" to generate out-of-the-box corporate blueprints for CTC, Leaves, Shifts, and Checklists.'}
+              : 'Create a blueprint to add CTC, leave, shift, or checklist templates.'}
           </p>
-          {!searchQuery && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleSeedStandards}
-              className="mt-4 gap-2"
-            >
-              <Sparkles className="size-4 text-amber-500" />
-              Seed Standard Indian Templates
-            </Button>
-          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -547,9 +508,9 @@ export function TemplatesHub() {
 
       {/* Inspect / Payload Preview Modal */}
       {inspectedTemplate && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-2xl max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-2xl max-h-screen border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div>
                 <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
                   {inspectedTemplate.type}
@@ -605,8 +566,8 @@ export function TemplatesHub() {
 
       {/* Duplicate Modal */}
       {duplicatingTemplate && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl p-6">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-md border border-ds-neutral-200 bg-white shadow-2xl p-6 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
             <h3 className="text-base font-bold text-ds-brand-navy mb-1">
               Duplicate Blueprint
             </h3>
@@ -664,9 +625,9 @@ export function TemplatesHub() {
 
       {/* Apply to Employees Modal */}
       {applyingTemplate && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-lg max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-lg max-h-screen border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-teal-100 text-teal-800">
                   <Send className="size-4" />
@@ -790,9 +751,9 @@ export function TemplatesHub() {
 
       {/* Create Blueprint Modal */}
       {isCreateOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="flex flex-col w-full max-w-xl max-h-[85vh] rounded-2xl border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-ds-neutral-50/60">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full flex flex-col w-full max-w-xl max-h-screen border border-ds-neutral-200 bg-white shadow-2xl overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-ds-brand-navy text-white">
                   <Plus className="size-4" />

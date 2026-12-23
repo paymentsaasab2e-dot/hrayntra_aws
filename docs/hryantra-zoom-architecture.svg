@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="820" viewBox="0 0 1400 820">
+  <rect width="1400" height="820" fill="#ffffff"/>
+  <text x="700" y="48" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="#111827">HRyantra Zoom Integration Architecture</text>
+  <text x="700" y="78" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#6b7280">User-managed OAuth · Interview meeting creation · TLS 1.2+</text>
+
+  <!-- Browser -->
+  <rect x="60" y="140" width="220" height="120" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+  <text x="170" y="185" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#1e3a8a">Recruiter Browser</text>
+  <text x="170" y="210" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#1e40af">employers.hryantra.com</text>
+  <text x="170" y="232" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#374151">Settings ’ Connect Zoom</text>
+
+  <!-- Frontend -->
+  <rect x="360" y="140" width="220" height="120" rx="14" fill="#f0fdf4" stroke="#16a34a" stroke-width="2"/>
+  <text x="470" y="185" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#14532d">HRyantra Frontend</text>
+  <text x="470" y="210" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#166534">Next.js / React</text>
+  <text x="470" y="232" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#374151">HTTPS UI</text>
+
+  <!-- Backend -->
+  <rect x="660" y="140" width="260" height="120" rx="14" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+  <text x="790" y="180" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#9a3412">HRyantra Backend API</text>
+  <text x="790" y="205" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#c2410c">Node.js / Express</text>
+  <text x="790" y="227" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#374151">api2.hryantra.com · TLS 1.2+</text>
+
+  <!-- Zoom -->
+  <rect x="1010" y="140" width="320" height="120" rx="14" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+  <text x="1170" y="180" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" fill="#5b21b6">Zoom Platform</text>
+  <text x="1170" y="205" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#6d28d9">OAuth 2.0 + Meetings API</text>
+  <text x="1170" y="227" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#374151">zoom.us / api.zoom.us</text>
+
+  <!-- Arrows top -->
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#4b5563"/>
+    </marker>
+  </defs>
+  <line x1="280" y1="200" x2="360" y2="200" stroke="#4b5563" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="580" y1="200" x2="660" y2="200" stroke="#4b5563" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <line x1="920" y1="200" x2="1010" y2="200" stroke="#4b5563" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- MongoDB -->
+  <ellipse cx="790" cy="400" rx="130" ry="48" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+  <text x="790" y="390" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" fill="#065f46">MongoDB (Tenant DB)</text>
+  <text x="790" y="412" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#047857">Zoom tokens encrypted at rest</text>
+  <line x1="790" y1="260" x2="790" y2="352" stroke="#4b5563" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- Flow box -->
+  <rect x="60" y="500" width="1270" height="260" rx="16" fill="#f9fafb" stroke="#d1d5db" stroke-width="2"/>
+  <text x="90" y="540" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" fill="#111827">OAuth + Meeting flow</text>
+  <text x="90" y="580" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">1. User clicks Connect Zoom in HRyantra Settings</text>
+  <text x="90" y="610" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">2. Browser redirects to Zoom OAuth authorize (User-managed app)</text>
+  <text x="90" y="640" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">3. Zoom redirects to HRyantra callback: /api/v1/auth/zoom/callback</text>
+  <text x="90" y="670" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">4. Backend exchanges code for tokens and stores encrypted tokens in MongoDB</text>
+  <text x="90" y="700" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">5. When scheduling an interview, backend uses token to create a Zoom meeting and saves join URL</text>
+  <text x="90" y="730" font-family="Arial, Helvetica, sans-serif" font-size="14" fill="#374151">6. User can disconnect Zoom in Settings (tokens removed)</text>
+</svg>

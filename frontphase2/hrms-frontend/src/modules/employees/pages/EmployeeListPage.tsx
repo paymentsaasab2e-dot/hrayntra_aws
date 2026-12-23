@@ -12,11 +12,14 @@ import Link from 'next/link'
 import { 
   Trash2, UserPlus, Users, Network, PartyPopper, Search, 
   ChevronRight, UserCheck, UserX, ShieldCheck, Sparkles, Building2,
-  Mail, Phone
+  Mail, Phone, Upload
 } from 'lucide-react'
 import { Employee } from '../types'
 import { OrgChartView } from '../components/OrgChartView'
 import { CelebrationsDirectory } from '../components/CelebrationsDirectory'
+import { BulkImportModal } from '@/modules/onboarding/components/BulkImportModal'
+import { HrmsBulkBar, HrmsSelectCheckbox } from '@/shared/HrmsBulkBar'
+import { HrmsPopupShell } from '@/shared/HrmsPopupShell'
 
 import { useRouter } from 'next/navigation'
 
@@ -26,7 +29,7 @@ import { withEmbedQuery } from '@/shared/embedNav'
 
 export function EmployeeListPage() {
   const router = useRouter()
-  const { employees, addEmployee, deleteEmployee, hasAction } = useStore()
+  const { employees, addEmployee, deleteEmployee, hasAction, refreshEmployees } = useStore()
   const canCreate = hasAction('employees_create')
   const canDelete = hasAction('employees_delete')
   const [activeViewTab, setActiveViewTab] = React.useState<'directory' | 'org-chart' | 'celebrations'>('directory')
@@ -42,6 +45,9 @@ export function EmployeeListPage() {
   const [perPage, setPerPage] = React.useState(10)
 
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false)
+  const [isCsvImportOpen, setIsCsvImportOpen] = React.useState(false)
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
+  const [bulkDeleting, setBulkDeleting] = React.useState(false)
   const [formData, setFormData] = React.useState({
     employeeId: '',
     firstName: '',
@@ -105,7 +111,10 @@ export function EmployeeListPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      await addEmployee(formData)
+      await addEmployee({
+        ...formData,
+        locationId: formData.locationId || null,
+      })
       if (formData.allowWebPunch !== undefined && formData.employeeId) {
         await api.attendance.setWebPunchPermission({
           employeeId: formData.employeeId,
@@ -199,8 +208,49 @@ export function EmployeeListPage() {
     setSortDirection(direction)
   }
 
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedIds)
+    if (!ids.length) return
+    if (!window.confirm(`Delete ${ids.length} selected employee${ids.length === 1 ? '' : 's'}?`)) return
+    setBulkDeleting(true)
+    try {
+      for (const id of ids) await deleteEmployee(id)
+      setSelectedIds(new Set())
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to delete selected employees')
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
+
   // Compact, modern columns matching Attendance & Dashboard efficiency
   const columns: ColumnDef<Employee>[] = [
+    {
+      id: 'select',
+      header: (
+        <HrmsSelectCheckbox
+          label="Select all employees"
+          checked={sortedEmployees.length > 0 && sortedEmployees.every((row) => selectedIds.has(row.id))}
+          onChange={(checked) => setSelectedIds(checked ? new Set(sortedEmployees.map((row) => row.id)) : new Set())}
+        />
+      ),
+      className: 'w-10 pr-0',
+      headerClassName: 'w-10 pr-0',
+      cell: ({ row }) => (
+        <HrmsSelectCheckbox
+          label={`Select ${row.name || 'employee'}`}
+          checked={selectedIds.has(row.id)}
+          onChange={(checked) => {
+            setSelectedIds((prev) => {
+              const next = new Set(prev)
+              if (checked) next.add(row.id)
+              else next.delete(row.id)
+              return next
+            })
+          }}
+        />
+      ),
+    },
     {
       id: 'name',
       accessorKey: 'name',
@@ -394,6 +444,10 @@ export function EmployeeListPage() {
                 New joiner
               </Button>
             </Link>
+            <Button variant="outline" size="sm" className="h-9 px-3 text-xs font-semibold" onClick={() => setIsCsvImportOpen(true)}>
+              <Upload className="size-3.5 mr-1.5" />
+              Import CSV
+            </Button>
             <Button variant="outline" size="sm" className="h-9 px-3 text-xs font-semibold" onClick={() => setIsAddModalOpen(true)}>
               Quick add
             </Button>
@@ -555,26 +609,31 @@ export function EmployeeListPage() {
         </>
       )}
 
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-background/85 backdrop-blur-sm transition-all duration-200">
-          <div className="w-full max-w-lg bg-card border border-border rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 border-b border-border flex justify-between items-center bg-muted/40">
-              <h2 className="text-ds-title-sm font-semibold text-foreground">Add Employee</h2>
-              <button 
-                onClick={() => setIsAddModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground text-sm font-medium transition-colors cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+      <BulkImportModal
+        mode="employees"
+        open={isCsvImportOpen}
+        onClose={() => setIsCsvImportOpen(false)}
+        onImported={() => {
+          void refreshEmployees()
+        }}
+      />
+
+      <HrmsPopupShell
+        open={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        title="Add Employee"
+        subtitle="Create a roster record and optional portal access."
+        icon={UserPlus}
+        size="lg"
+      >
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-muted-foreground">Employee ID</label>
                   <input
                     type="text"
                     required
-                    placeholder="EMP-005"
+                    placeholder="Employee ID"
                     className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={formData.employeeId}
                     onChange={(e) => setFormData({ ...formData, employeeId: e.target.value })}
@@ -748,8 +807,22 @@ export function EmployeeListPage() {
                 </Button>
               </div>
             </form>
-          </div>
-        </div>
+      </HrmsPopupShell>
+      {canDelete && (
+        <HrmsBulkBar
+          count={selectedIds.size}
+          noun="employee"
+          deleting={bulkDeleting}
+          onDelete={handleBulkDelete}
+          onClear={() => setSelectedIds(new Set())}
+        />
+      )}
+      {!canDelete && selectedIds.size > 0 && (
+        <HrmsBulkBar
+          count={selectedIds.size}
+          noun="employee"
+          onClear={() => setSelectedIds(new Set())}
+        />
       )}
     </div>
   )

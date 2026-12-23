@@ -23,7 +23,7 @@ import {
 
 export type UserRole = 'Employee' | 'Manager' | 'HR' | 'Superadmin' | 'PlatformOwner'
 
-export const CURRENT_USER_ID = 'EMP-001'
+export const CURRENT_USER_ID = ''
 /** Persisted (server) notifications use Mongo ObjectIds; local toasts use NT-* ids. */
 const SERVER_NOTIFICATION_ID = /^[0-9a-fA-F]{24}$/
 const LATE_MARK_CUTOFF_MINUTES = 9 * 60 + 30
@@ -175,6 +175,8 @@ interface StoreContextValue {
 
   // Document Actions
   addDocument: (doc: Omit<Document, 'id' | 'uploadedAt' | 'uploadedBy' | 'status' | 'size' | 'url'>) => void
+  updateDocument: (id: string, data: Partial<Document>) => Promise<void>
+  deleteDocument: (id: string) => Promise<void>
   archiveDocument: (id: string) => void
   addPerformanceReview: (data: { employeeId: string; cycle: string; cycleType: PerformanceCycle }) => Promise<void>
   refreshPerformanceReview: (id: string) => Promise<void>
@@ -464,6 +466,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     status: employee.status === 'ACTIVE' ? 'Active' : employee.status === 'ON_LEAVE' ? 'On Leave' : 'Inactive',
     manager: employee.manager || 'Unassigned',
     hasLogin: Boolean(employee.user?.email || employee.userId),
+    phone: employee.phone || null,
+    joiningDate: employee.joiningDate || null,
+    dateOfBirth: employee.dateOfBirth || null,
+    reportsToUserId: employee.reportsToUserId || null,
     locationId: employee.locationId || employee.location?.id || null,
     locationName: employee.location?.name || null,
     orgUnitId: employee.orgUnitId || employee.orgUnit?.id || null,
@@ -1689,6 +1695,37 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [addNotification])
 
+  const updateDocument = React.useCallback(async (id: string, data: Partial<Document>) => {
+    try {
+      const res = await api.documents.update(id, data)
+      const next = res?.data || res
+      setDocuments(prev => prev.map(d => d.id === id ? {
+        ...d,
+        ...data,
+        name: next.name ?? data.name ?? d.name,
+        category: next.category ?? data.category ?? d.category,
+        type: next.type ?? data.type ?? d.type,
+        tags: next.tags ?? data.tags ?? d.tags,
+        status: next.status ?? data.status ?? d.status,
+      } : d))
+      addNotification('system', 'Document Updated', `Updated document ${data.name || id}.`, '/documents')
+    } catch (err) {
+      console.error(err)
+      throw err
+    }
+  }, [addNotification])
+
+  const deleteDocument = React.useCallback(async (id: string) => {
+    try {
+      await api.documents.delete(id)
+      setDocuments(prev => prev.filter(d => d.id !== id))
+      addNotification('system', 'Document Deleted', 'Document has been deleted.', '/documents')
+    } catch (err) {
+      console.error(err)
+      throw err
+    }
+  }, [addNotification])
+
   const addPerformanceReview = React.useCallback(async (data: { employeeId: string; cycle: string; cycleType: PerformanceCycle }) => {
     const res = await api.performance.create({
       employeeId: data.employeeId,
@@ -1800,7 +1837,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       submitSelfReview, submitManagerReview, submitReviewerReview, calibratePerformanceReview, acknowledgePerformanceReview,
       skipPerformanceStage, refreshPerformanceReviews,
       addAsset, updateAsset, deleteAsset, assignAsset, returnAsset,
-      addDocument, archiveDocument,
+      addDocument, updateDocument, deleteDocument, archiveDocument,
       addPerformanceReview, refreshPerformanceReview, deletePerformanceReview,
       notifications, markAsRead, markAllAsRead,
       currentUserRole, isAuthenticated, sessionReady,
