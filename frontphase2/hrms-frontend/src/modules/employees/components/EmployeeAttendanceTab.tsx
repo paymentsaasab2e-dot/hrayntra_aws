@@ -1,22 +1,51 @@
+'use client'
+
 import * as React from 'react'
 import { AttendanceLogsTable } from '../../attendance/components/AttendanceLogsTable'
 import { useStore } from '@/store/StoreProvider'
-import { SectionCard } from '@hryantra/ui'
-import { Laptop, ShieldCheck, CheckCircle2 } from 'lucide-react'
+import { SectionCard, Button, Input } from '@hryantra/ui'
+import { Laptop, Plus } from 'lucide-react'
 import { api } from '@/shared/api'
+import { AttendanceRecord, AttendanceStatus } from '../../attendance/types'
 
 interface EmployeeAttendanceTabProps {
   employeeId: string
 }
 
+const STATUS_TO_API: Record<AttendanceStatus, string> = {
+  Present: 'PRESENT',
+  Late: 'LATE',
+  'Half-day': 'HALFDAY',
+  Absent: 'ABSENT',
+  'On Leave': 'ABSENT',
+}
+
+function toLocalInput(iso?: string | null) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 export function EmployeeAttendanceTab({ employeeId }: EmployeeAttendanceTabProps) {
-  const { attendanceRecords, currentUserRole, hasAction } = useStore()
+  const { attendanceRecords, currentUserRole, hasAction, refreshAttendance } = useStore()
   const canEdit = currentUserRole === 'HR' || currentUserRole === 'Superadmin' || currentUserRole === 'Manager' || hasAction('employees_edit')
 
   const [webPunchAllowed, setWebPunchAllowed] = React.useState<boolean>(true)
   const [loading, setLoading] = React.useState<boolean>(true)
   const [updating, setUpdating] = React.useState<boolean>(false)
   const [toast, setToast] = React.useState<string | null>(null)
+  const [editorOpen, setEditorOpen] = React.useState(false)
+  const [editing, setEditing] = React.useState<AttendanceRecord | null>(null)
+  const [saving, setSaving] = React.useState(false)
+  const [form, setForm] = React.useState({
+    date: new Date().toISOString().slice(0, 10),
+    checkIn: '',
+    checkOut: '',
+    status: 'Present' as AttendanceStatus,
+    remark: '',
+  })
 
   React.useEffect(() => {
     let mounted = true
@@ -62,9 +91,68 @@ export function EmployeeAttendanceTab({ employeeId }: EmployeeAttendanceTabProps
     return attendanceRecords.filter(r => r.employeeId === employeeId)
   }, [attendanceRecords, employeeId])
 
+  const openCreate = () => {
+    setEditing(null)
+    setForm({
+      date: new Date().toISOString().slice(0, 10),
+      checkIn: '',
+      checkOut: '',
+      status: 'Present',
+      remark: '',
+    })
+    setEditorOpen(true)
+  }
+
+  const openEdit = (record: AttendanceRecord) => {
+    setEditing(record)
+    setForm({
+      date: record.date,
+      checkIn: toLocalInput(record.checkIn),
+      checkOut: toLocalInput(record.checkOut),
+      status: record.status,
+      remark: record.approvalRemark || '',
+    })
+    setEditorOpen(true)
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const payload = {
+        date: form.date,
+        checkInTime: form.checkIn ? new Date(form.checkIn).toISOString() : undefined,
+        checkOutTime: form.checkOut ? new Date(form.checkOut).toISOString() : null,
+        status: STATUS_TO_API[form.status] || 'PRESENT',
+        rejectionReason: form.remark || null,
+        punchMode: 'manual',
+      }
+      if (editing) {
+        await api.attendance.correctRecord(editing.id, payload)
+      } else {
+        await api.attendance.createManual({ employeeId, ...payload })
+      }
+      await refreshAttendance()
+      setEditorOpen(false)
+    } catch (err: any) {
+      alert(err?.message || 'Failed to save attendance record')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDelete = async (record: AttendanceRecord) => {
+    if (!confirm(`Delete attendance for ${record.date}?`)) return
+    try {
+      await api.attendance.deleteRecord(record.id)
+      await refreshAttendance()
+    } catch (err: any) {
+      alert(err?.message || 'Failed to delete attendance record')
+    }
+  }
+
   return (
     <div className="flex flex-col gap-5">
-      {/* Policy & Permissions Card */}
       <SectionCard title="Web Clock-In Access & Punch Policy">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-1">
           <div className="flex items-start gap-3">
@@ -123,9 +211,68 @@ export function EmployeeAttendanceTab({ employeeId }: EmployeeAttendanceTabProps
         </div>
       </SectionCard>
 
-      <SectionCard title="Attendance Logs">
-        <AttendanceLogsTable records={userLogs} />
+      <SectionCard
+        title="Attendance Logs"
+        titleAction={
+          canEdit ? (
+            <Button size="sm" onClick={openCreate} className="text-xs h-8">
+              <Plus className="size-3.5 mr-1" /> Add Record
+            </Button>
+          ) : undefined
+        }
+      >
+        <AttendanceLogsTable
+          records={userLogs}
+          onEdit={canEdit ? openEdit : undefined}
+          onDelete={canEdit ? handleDelete : undefined}
+        />
       </SectionCard>
+
+      {editorOpen && (
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-md bg-white shadow-xl flex flex-col overflow-hidden border-l border-indigo-100/70">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+              <h3 className="text-base font-bold text-slate-900">{editing ? 'Edit attendance' : 'Add attendance'}</h3>
+              <button type="button" className="text-slate-400 hover:text-slate-700" onClick={() => setEditorOpen(false)}>✕</button>
+            </div>
+            <form onSubmit={handleSave} className="flex flex-col gap-4 p-5 overflow-y-auto">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Date</label>
+                <Input type="date" required value={form.date} onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Check in</label>
+                <Input type="datetime-local" value={form.checkIn} onChange={(e) => setForm((p) => ({ ...p, checkIn: e.target.value }))} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Check out</label>
+                <Input type="datetime-local" value={form.checkOut} onChange={(e) => setForm((p) => ({ ...p, checkOut: e.target.value }))} />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Status</label>
+                <select
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  value={form.status}
+                  onChange={(e) => setForm((p) => ({ ...p, status: e.target.value as AttendanceStatus }))}
+                >
+                  <option value="Present">Present</option>
+                  <option value="Late">Late</option>
+                  <option value="Half-day">Half-day</option>
+                  <option value="Absent">Absent</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Remark</label>
+                <Input value={form.remark} onChange={(e) => setForm((p) => ({ ...p, remark: e.target.value }))} />
+              </div>
+              <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+                <Button type="button" variant="outline" onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button>
+                <Button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save record'}</Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

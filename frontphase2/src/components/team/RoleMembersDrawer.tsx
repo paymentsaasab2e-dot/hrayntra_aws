@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Search } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { Search, Users } from 'lucide-react';
 import { toast } from 'sonner';
-import { getRoleById, getRoles, updateTeamMember, getTeamMembers } from '../../lib/api/teamApi';
-import type { SystemRole, Role, TeamMember } from '../../types/team';
-import { PortalHost } from './PortalHost';
+import { getRoles, updateTeamMember, getTeamMembers } from '../../lib/api/teamApi';
+import type { SystemRole, Role } from '../../types/team';
 import { matchesQuickSearch, buildQuickSearchHaystack } from '../../lib/quickSearch';
+import { DrawerFormShell } from '../drawers/DrawerFormShell';
+import { DrawerSectionCard, DRAWER_FORM_INPUT, DRAWER_FORM_INPUT_WITH_ICON } from '../drawers/drawerFormUi';
 
 interface RoleMembersDrawerProps {
   isOpen: boolean;
@@ -90,143 +90,102 @@ export const RoleMembersDrawer: React.FC<RoleMembersDrawerProps> = ({ isOpen, ro
     );
   });
 
-  // Close on Escape
-  useEffect(() => {
-    const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [isOpen, onClose]);
-
   return (
-    <PortalHost open={isOpen}>
-      <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[60]"
-          />
+    <DrawerFormShell
+      isOpen={isOpen}
+      onClose={onClose}
+      title="Role Members"
+      subtitle={role.roleName}
+      headerIcon={Users}
+      guardUnsaved={false}
+      zBackdrop={200}
+      zPanel={210}
+    >
+      <DrawerSectionCard
+        title="Assigned members"
+        subtitle="Search and move members to another role"
+        icon={Users}
+        accent="blue"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search members..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className={DRAWER_FORM_INPUT_WITH_ICON}
+            />
+          </div>
 
-          {/* Drawer */}
-          <motion.div
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed right-0 top-0 h-full w-3/4 max-w-6xl bg-white shadow-2xl z-[70] flex flex-col"
-          >
-            {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50/50">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900">Role Members</h2>
-                <div className="mt-1">
-                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full ${roleColorMap[(role.color ?? '').toLowerCase()] || 'bg-gray-100 text-gray-600'}`}>
-                    {role.roleName}
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={onClose}
-                className="p-2 hover:bg-slate-200 rounded-full transition-colors text-slate-400 hover:text-slate-600"
-              >
-                <X size={20} />
-              </button>
+          {loading ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="size-8 animate-spin rounded-full border-4 border-blue-600/30 border-t-blue-600" />
             </div>
-
-            {/* Search */}
-            <div className="px-6 py-4 border-b border-slate-200">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
-                <input
-                  type="text"
-                  placeholder="Search members..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none"
-                />
-              </div>
+          ) : members.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 px-4 py-10 text-center">
+              <p className="text-sm text-slate-500">No members assigned to this role yet.</p>
             </div>
+          ) : (
+            <>
+              <p className="text-xs text-slate-500">
+                {filteredMembers.length} member{filteredMembers.length !== 1 ? 's' : ''} with this role
+              </p>
+              <div className="space-y-2">
+                {filteredMembers.map((member) => {
+                  const currentRoleId = member.role?.id || role.id;
 
-            {/* Content */}
-            <div className="flex-1 overflow-y-auto p-6">
-              {loading ? (
-                <div className="flex items-center justify-center py-12">
-                  <div className="size-8 border-4 border-blue-600/30 border-t-blue-600 rounded-full animate-spin" />
-                </div>
-              ) : members.length === 0 ? (
-                <div className="text-center py-12">
-                  <p className="text-slate-500">No members assigned to this role yet.</p>
-                </div>
-              ) : (
-                <>
-                  <div className="mb-4 text-sm text-slate-600">
-                    {filteredMembers.length} member{filteredMembers.length !== 1 ? 's' : ''} with this role
-                  </div>
-                  <div className="space-y-3">
-                    {filteredMembers.map((member) => {
-                      // Get member's current roleId from the member object
-                      const currentRoleId = member.role?.id || role.id;
-                      
-                      return (
-                        <div
-                          key={member.id}
-                          className="flex items-center gap-4 p-4 bg-slate-50 rounded-lg border border-slate-200"
-                        >
-                          <div className={`size-10 rounded-full flex items-center justify-center font-semibold text-sm ${roleColorMap[(role.color ?? '').toLowerCase()] || 'bg-gray-100 text-gray-600'}`}>
-                            {getInitials(member.firstName, member.lastName)}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="font-medium text-slate-900">
-                              {member.firstName} {member.lastName}
-                            </div>
-                            {member.designation && (
-                              <div className="text-xs text-slate-500">{member.designation}</div>
-                            )}
-                          </div>
-                          <div>
-                            {member.status === 'ACTIVE' ? (
-                              <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-green-100 text-green-700">Active</span>
-                            ) : (
-                              <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600">Inactive</span>
-                            )}
-                          </div>
-                          <div className="min-w-[180px]">
-                            <select
-                              value={currentRoleId}
-                              onChange={(e) => handleRoleChange(member.id, e.target.value)}
-                              disabled={updatingMember === member.id}
-                              className="w-full px-3 py-1.5 text-sm border border-slate-200 rounded-lg focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              {allRoles.map((r) => (
-                                <option key={r.id} value={r.id}>
-                                  {r.roleName}
-                                </option>
-                              ))}
-                            </select>
-                            {updatingMember === member.id && (
-                              <div className="mt-1 text-xs text-slate-500">Updating...</div>
-                            )}
-                          </div>
+                  return (
+                    <div
+                      key={member.id}
+                      className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center"
+                    >
+                      <div className={`flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${roleColorMap[(role.color ?? '').toLowerCase()] || 'bg-gray-100 text-gray-600'}`}>
+                        {getInitials(member.firstName, member.lastName)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-slate-900">
+                          {member.firstName} {member.lastName}
                         </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </div>
-          </motion.div>
-        </>
-      )}
-      </AnimatePresence>
-    </PortalHost>
+                        {member.designation ? (
+                          <div className="text-xs text-slate-500">{member.designation}</div>
+                        ) : null}
+                      </div>
+                      <span
+                        className={`self-start rounded-full px-2 py-0.5 text-xs font-medium sm:self-center ${
+                          member.status === 'ACTIVE'
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        {member.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+                      </span>
+                      <div className="w-full sm:w-52">
+                        <select
+                          value={currentRoleId}
+                          onChange={(e) => handleRoleChange(member.id, e.target.value)}
+                          disabled={updatingMember === member.id}
+                          className={`${DRAWER_FORM_INPUT} disabled:cursor-not-allowed disabled:opacity-50`}
+                        >
+                          {allRoles.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.roleName}
+                            </option>
+                          ))}
+                        </select>
+                        {updatingMember === member.id ? (
+                          <div className="mt-1 text-xs text-slate-500">Updating...</div>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </DrawerSectionCard>
+    </DrawerFormShell>
   );
 };

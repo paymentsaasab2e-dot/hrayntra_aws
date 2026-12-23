@@ -94,6 +94,8 @@ function TeamPageContent() {
     switch (activeTab) {
       case 'members':
         return 'Add Member';
+      case 'roles':
+        return 'Create Role';
       case 'departments':
         return 'Add Department';
       case 'targets':
@@ -123,6 +125,21 @@ function TeamPageContent() {
           onClick={() => setShowAddMemberDrawer(true)}
           className={btnClass}
           aria-haspopup="dialog"
+        >
+          <Plus size={16} className="text-white" strokeWidth={2.5} />
+          <span>{actionButtonLabel}</span>
+        </button>
+      );
+    }
+    if (activeTab === 'roles') {
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            const openAddRoleDrawer = (window as unknown as { openAddRoleDrawer?: () => void }).openAddRoleDrawer;
+            openAddRoleDrawer?.();
+          }}
+          className={btnClass}
         >
           <Plus size={16} className="text-white" strokeWidth={2.5} />
           <span>{actionButtonLabel}</span>

@@ -514,7 +514,7 @@ export function CelebrationsDirectory() {
             {wishes.slice(0, 6).map((wish) => (
               <div
                 key={wish.id}
-                className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-3 flex flex-col justify-between gap-2"
+                className="bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 border border-slate-200/80 rounded-xl p-3 flex flex-col justify-between gap-2"
               >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-800">
@@ -535,8 +535,8 @@ export function CelebrationsDirectory() {
 
       {/* ── Send Wishes Modal ── */}
       {selectedItemForWish && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-lg bg-white shadow-2xl border border-slate-200 overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col">
             {/* Modal Header */}
             <div className="px-6 py-4 bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">

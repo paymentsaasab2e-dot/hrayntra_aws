@@ -111,7 +111,17 @@ export class WorkforcePlanningService {
     });
 
     if (plans.length === 0) {
-      plans = await this.seedStandardHeadcountPlans(tenantId, fiscalYear);
+      return {
+        fiscalYear,
+        summary: {
+          totalApprovedHeadcount: 0,
+          totalActualHeadcount: 0,
+          totalInFlightRequisitions: 0,
+          totalRemainingCapacity: 0,
+          overallUtilizationPercent: 0,
+        },
+        departments: [],
+      };
     }
 
     // 2. Fetch active employee counts per department with compensation snapshot

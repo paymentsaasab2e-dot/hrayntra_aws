@@ -166,9 +166,9 @@ export function EmployeeChangeRequestDrawer({
 
   return (
     <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/40 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
+      <div className="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col slide-in-from-right max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] overflow-hidden">
         {/* Drawer Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-200 bg-slate-50/50">
+        <div className="flex items-center justify-between p-6 border-b border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
           <div>
             <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <FileEdit className="size-5 text-purple-600" />

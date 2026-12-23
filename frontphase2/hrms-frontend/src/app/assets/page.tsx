@@ -338,8 +338,8 @@ export default function AssetsRegistryPage() {
       )}
 
       {isAssetFormOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-ds-brand-navy/40 backdrop-blur-sm" onClick={() => setIsAssetFormOpen(false)}>
-          <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl mx-4 p-6" onClick={(event) => event.stopPropagation()}>
+        <div className="fixed inset-0 z-[60] flex justify-end bg-slate-900/25" onClick={() => setIsAssetFormOpen(false)}>
+          <div className="h-full bg-white shadow-xl w-full max-w-2xl p-6 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
             <h3 className="text-ds-heading-sm font-bold text-ds-brand-navy mb-4">{editingAsset ? 'Edit Asset' : 'Add Asset'}</h3>
             <form onSubmit={submitAssetForm} className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <input required className="border border-ds-neutral-300 rounded-lg px-3 py-2" placeholder="Asset name" value={assetForm.name} onChange={(e) => setAssetForm(prev => ({ ...prev, name: e.target.value }))} />

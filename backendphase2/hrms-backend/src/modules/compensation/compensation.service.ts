@@ -30,7 +30,6 @@ export class CompensationService {
   }
 
   static async listProfiles(tenantId: string, filters?: { country?: string }) {
-    await this.ensureDefaultProfiles(tenantId);
     const where: any = { tenantId };
     if (filters?.country) where.country = filters.country;
     return prisma.payrollComplianceProfile.findMany({
@@ -51,7 +50,6 @@ export class CompensationService {
     tenantId: string,
     input: { country?: string; region?: string; city?: string; locality?: string }
   ) {
-    await this.ensureDefaultProfiles(tenantId);
     const profiles = await prisma.payrollComplianceProfile.findMany({ where: { tenantId } });
     if (!profiles.length) return null;
 

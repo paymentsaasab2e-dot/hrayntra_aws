@@ -7,9 +7,11 @@ import { useStore } from '@/store/StoreProvider'
 interface AttendanceLogsTableProps {
   records: AttendanceRecord[]
   showEmployee?: boolean
+  onEdit?: (record: AttendanceRecord) => void
+  onDelete?: (record: AttendanceRecord) => void
 }
 
-export function AttendanceLogsTable({ records, showEmployee = false }: AttendanceLogsTableProps) {
+export function AttendanceLogsTable({ records, showEmployee = false, onEdit, onDelete }: AttendanceLogsTableProps) {
   const { employees } = useStore()
   const [page, setPage] = React.useState(1)
   const [perPage, setPerPage] = React.useState(10)
@@ -81,7 +83,34 @@ export function AttendanceLogsTable({ records, showEmployee = false }: Attendanc
           </span>
         )
       } as ColumnDef<AttendanceRecord>
-    ] : [])
+    ] : []),
+    ...((onEdit || onDelete) ? [{
+      id: 'actions',
+      header: '',
+      width: 120,
+      cell: ({ row }: { row: AttendanceRecord }) => (
+        <div className="flex justify-end gap-2">
+          {onEdit && (
+            <button
+              type="button"
+              className="text-xs font-semibold text-indigo-600 hover:underline"
+              onClick={(e) => { e.stopPropagation(); onEdit(row) }}
+            >
+              Edit
+            </button>
+          )}
+          {onDelete && (
+            <button
+              type="button"
+              className="text-xs font-semibold text-rose-600 hover:underline"
+              onClick={(e) => { e.stopPropagation(); onDelete(row) }}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      )
+    } as ColumnDef<AttendanceRecord>] : [])
   ]
 
   // Default sorting to newest first

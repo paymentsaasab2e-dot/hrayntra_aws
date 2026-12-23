@@ -7,10 +7,15 @@
  */
 import jwt from 'jsonwebtoken';
 import { MongoClient, ObjectId } from 'mongodb';
+import { prisma, getActiveTenantDbName, runWithTenantContext } from '../config/prisma.js';
 import { resolveHrmsChildEnv } from './resolveHrmsEnv.js';
+import { isTransientMongoDnsError, toStandardMongoUri } from '../utils/mongoSrvUri.js';
+import { normalizePeoplePermissions } from './peoplePermissions.js';
 
 let cachedClient = null;
 let cachedUri = null;
+
+const OID_KEYS = ['_id', 'tenantId', 'userId', 'orgUnitId', 'locationId'];
 
 function resolveJwtSecret(env = process.env) {
   return (
@@ -36,23 +41,187 @@ function baseClusterUrl() {
 
 function withDbName(mongoUrl, dbName) {
   if (!mongoUrl || !dbName) return mongoUrl || '';
+  const cleaned = String(mongoUrl).trim();
+  const qIndex = cleaned.indexOf('?');
+  const base = qIndex >= 0 ? cleaned.slice(0, qIndex) : cleaned;
+  const query = qIndex >= 0 ? cleaned.slice(qIndex) : '';
+  const schemeIdx = base.indexOf('://');
+  const pathStart = schemeIdx >= 0 ? base.indexOf('/', schemeIdx + 3) : base.indexOf('/');
+  const withDb =
+    pathStart >= 0 ? `${base.slice(0, pathStart)}/${dbName}` : `${base.replace(/\/$/, '')}/${dbName}`;
+  return `${withDb}${query}`;
+}
+
+function dbNameFromUri(uri) {
   try {
-    const parsed = new URL(mongoUrl);
-    parsed.pathname = `/${dbName}`;
-    return parsed.toString();
+    const cleaned = String(uri || '').trim().replace(/^"|"$/g, '');
+    const noQuery = cleaned.split('?')[0];
+    const parts = noQuery.split('/');
+    const name = parts[parts.length - 1];
+    return name && name !== '' && !name.includes('@') ? name : 'jobportal';
   } catch {
-    return mongoUrl;
+    return 'jobportal';
   }
 }
 
-async function getDb(tenantDbName) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withMongoRetry(fn, attempts = 4) {
+  let lastError;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientMongoDnsError(error) || attempt === attempts - 1) throw error;
+      await sleep(250 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
+function encodeOid(value) {
+  const raw = idStr(value);
+  if (raw && /^[a-fA-F0-9]{24}$/.test(raw)) return { $oid: raw };
+  return raw;
+}
+
+function encodeFilter(filter = {}) {
+  const out = { ...filter };
+  for (const key of OID_KEYS) {
+    if (out[key] != null && typeof out[key] !== 'object') out[key] = encodeOid(out[key]);
+  }
+  if (out.email instanceof RegExp) {
+    out.email = { $regex: out.email.source, $options: out.email.flags };
+  }
+  return out;
+}
+
+function decodeDoc(doc) {
+  if (!doc || typeof doc !== 'object') return doc;
+  const out = { ...doc };
+  for (const key of OID_KEYS) {
+    if (out[key] && typeof out[key] === 'object' && out[key].$oid) out[key] = out[key].$oid;
+  }
+  return out;
+}
+
+function encodeDate(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return { $date: value.toISOString() };
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value.replace(/^"+|"+$/g, ''));
+    if (!Number.isNaN(parsed.getTime())) return { $date: parsed.toISOString() };
+  }
+  if (value && typeof value === 'object' && value.$date) return value;
+  return value;
+}
+
+function encodeDoc(doc) {
+  const out = { ...doc };
+  for (const key of OID_KEYS) {
+    if (out[key] != null && typeof out[key] !== 'object') out[key] = encodeOid(out[key]);
+  }
+  for (const [key, value] of Object.entries(out)) {
+    if (value instanceof Date || (typeof value === 'string' && /At$|Date$/.test(key))) {
+      out[key] = encodeDate(value);
+    }
+  }
+  return out;
+}
+
+function readDateValue(value) {
+  if (value == null) return null;
+  if (value instanceof Date) return value;
+  if (typeof value === 'object' && value.$date) {
+    const parsed = new Date(typeof value.$date === 'string' ? value.$date : Number(value.$date));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  if (typeof value === 'string') {
+    const parsed = new Date(value.replace(/^"+|"+$/g, ''));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+}
+
+async function healStringDateFields(tenantDbName, collection, fields) {
+  await withTenantPrisma(tenantDbName, async () => {
+    if (typeof prisma?.$runCommandRaw !== 'function') return;
+    const result = await prisma.$runCommandRaw({
+      find: collection,
+      filter: {
+        $or: fields.map((field) => ({ [field]: { $type: 'string' } })),
+      },
+      projection: Object.fromEntries([['_id', 1], ...fields.map((field) => [field, 1])]),
+      limit: 500,
+    });
+    const rows = result?.cursor?.firstBatch || [];
+    for (const row of rows) {
+      const set = {};
+      for (const field of fields) {
+        if (typeof row[field] !== 'string') continue;
+        const parsed = readDateValue(row[field]) || new Date();
+        set[field] = { $date: parsed.toISOString() };
+      }
+      if (!Object.keys(set).length) continue;
+      await prisma.$runCommandRaw({
+        update: collection,
+        updates: [{ q: { _id: row._id }, u: { $set: set } }],
+      });
+    }
+  });
+}
+
+async function withTenantPrisma(tenantDbName, fn) {
+  const wanted = String(tenantDbName || '').trim();
+  const active = String(getActiveTenantDbName() || '').trim();
+  if (wanted && wanted !== active) {
+    return runWithTenantContext(wanted, fn);
+  }
+  return fn();
+}
+
+function prismaCollections() {
+  if (typeof prisma?.$runCommandRaw !== 'function') return null;
+  return {
+    async findOne(collection, filter) {
+      const result = await prisma.$runCommandRaw({
+        find: collection,
+        filter: encodeFilter(filter),
+        limit: 1,
+      });
+      return decodeDoc(result?.cursor?.firstBatch?.[0] || null);
+    },
+    async insertOne(collection, doc) {
+      const _id = doc._id || new ObjectId();
+      await prisma.$runCommandRaw({
+        insert: collection,
+        documents: [encodeDoc({ ...doc, _id })],
+      });
+      return { insertedId: idStr(_id) };
+    },
+    async updateOne(collection, filter, update) {
+      const next = { ...update };
+      if (next.$set) next.$set = encodeDoc(next.$set);
+      await prisma.$runCommandRaw({
+        update: collection,
+        updates: [{ q: encodeFilter(filter), u: next }],
+      });
+    },
+  };
+}
+
+async function getMongoDb(tenantDbName) {
   const base = baseClusterUrl();
   if (!base) throw new Error('Phase 2 DATABASE_URL not configured for HRMS bridge');
 
-  const uri = tenantDbName ? withDbName(base, tenantDbName) : base;
-  if (cachedClient && cachedUri === uri) {
-    const dbName = tenantDbName || dbNameFromUri(uri);
-    return cachedClient.db(dbName);
+  const standardBase = await toStandardMongoUri(base);
+  const uri = tenantDbName ? withDbName(standardBase, tenantDbName) : standardBase;
+  if (cachedClient && cachedUri === standardBase) {
+    return cachedClient.db(tenantDbName || dbNameFromUri(standardBase));
   }
 
   if (cachedClient) {
@@ -62,28 +231,55 @@ async function getDb(tenantDbName) {
       /* ignore */
     }
     cachedClient = null;
+    cachedUri = null;
   }
 
-  const client = new MongoClient(uri, {
+  const client = new MongoClient(standardBase, {
     maxPoolSize: 5,
     serverSelectionTimeoutMS: 12_000,
   });
   await client.connect();
   cachedClient = client;
-  cachedUri = uri;
+  cachedUri = standardBase;
   return client.db(tenantDbName || dbNameFromUri(uri));
 }
 
-function dbNameFromUri(uri) {
-  try {
-    const cleaned = String(uri || '').trim().replace(/^"|"$/g, '');
-    const noQuery = cleaned.split('?')[0];
-    const parts = noQuery.split('/');
-    const name = parts[parts.length - 1];
-    return name && name !== '' ? name : 'jobportal';
-  } catch {
-    return 'jobportal';
+function toNativeIds(doc = {}) {
+  const out = { ...doc };
+  for (const key of OID_KEYS) {
+    const raw = idStr(out[key]);
+    if (raw && /^[a-fA-F0-9]{24}$/.test(raw)) out[key] = new ObjectId(raw);
   }
+  return out;
+}
+
+async function getCollections(tenantDbName) {
+  const run = (fn) => withTenantPrisma(tenantDbName, fn);
+  const raw = prismaCollections();
+  if (raw) {
+    try {
+      await run(() => raw.findOne('Tenant', { slug: '__hrms_bridge_ping__' }));
+      return {
+        findOne: (collection, filter) => run(() => raw.findOne(collection, filter)),
+        insertOne: (collection, doc) => run(() => raw.insertOne(collection, doc)),
+        updateOne: (collection, filter, update) => run(() => raw.updateOne(collection, filter, update)),
+      };
+    } catch (error) {
+      if (isTransientMongoDnsError(error)) throw error;
+      console.warn('[hrms-bridge] Prisma tenant access failed, trying direct Mongo:', error?.message || error);
+    }
+  }
+
+  const db = await getMongoDb(tenantDbName);
+  return {
+    findOne: (collection, filter) => db.collection(collection).findOne(toNativeIds(filter)),
+    insertOne: (collection, doc) => db.collection(collection).insertOne(toNativeIds(doc)),
+    updateOne: (collection, filter, update) => {
+      const next = { ...update };
+      if (next.$set) next.$set = toNativeIds(next.$set);
+      return db.collection(collection).updateOne(toNativeIds(filter), next);
+    },
+  };
 }
 
 function idStr(value) {
@@ -94,7 +290,13 @@ function idStr(value) {
   return String(value);
 }
 
-function mapPhase2RoleToHrms(role, roleName) {
+function mapPhase2RoleToHrms(role, roleName, phase2User) {
+  const forced = String(phase2User?.forcedHrmsRole || phase2User?.peopleAccess?.hrmsRole || '')
+    .trim()
+    .toUpperCase();
+  if (forced === 'ADMIN' || forced === 'HR' || forced === 'MANAGER' || forced === 'EMPLOYEE') {
+    return forced;
+  }
   const raw = `${roleName || ''} ${role || ''}`.toLowerCase();
   // Only true platform operators — tenant "Super Admin" must stay on tenant HRMS pages.
   if (
@@ -161,17 +363,32 @@ function slugify(value) {
  * Ensure HRMS collections exist in the employer tenant DB (CRM-like storage).
  */
 async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayName) {
-  const db = await getDb(tenantDbName);
-  const tenants = db.collection('Tenant');
-  const users = db.collection('User');
-  const employees = db.collection('Employee');
+  await healStringDateFields(tenantDbName, 'User', ['createdAt', 'updatedAt']);
+  await healStringDateFields(tenantDbName, 'Employee', ['createdAt', 'updatedAt', 'joiningDate', 'dateOfBirth']);
+  await healStringDateFields(tenantDbName, 'Tenant', ['createdAt', 'updatedAt']);
+  const cols = await getCollections(tenantDbName);
+  const tenants = {
+    findOne: (filter) => cols.findOne('Tenant', filter),
+    insertOne: (doc) => cols.insertOne('Tenant', doc),
+  };
+  const users = {
+    findOne: (filter) => cols.findOne('User', filter),
+    insertOne: (doc) => cols.insertOne('User', doc),
+    updateOne: (filter, update) => cols.updateOne('User', filter, update),
+  };
+  const employees = {
+    findOne: (filter) => cols.findOne('Employee', filter),
+    insertOne: (doc) => cols.insertOne('Employee', doc),
+  };
 
   const email = String(phase2User.email).trim().toLowerCase();
   const roleName =
     phase2User.systemRole?.roleName ||
     (typeof phase2User.role === 'string' ? phase2User.role : phase2User.role?.name) ||
     '';
-  const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName);
+  const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName, phase2User);
+  const forcedPermissions = phase2User?.forcedHrmsPermissions || phase2User?.peopleAccess?.permissions || null;
+  const applyGrantedAccess = Boolean(phase2User?.forcedHrmsRole || phase2User?.peopleAccess?.enabled);
   const name =
     displayName ||
     phase2User.name ||
@@ -208,7 +425,9 @@ async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayNam
       role: hrmsRole,
       displayName: name,
       status: 'ACTIVE',
-      permissions: [],
+      permissions: applyGrantedAccess
+        ? normalizePeoplePermissions(hrmsRole, forcedPermissions)
+        : normalizePeoplePermissions(hrmsRole),
       tenantId,
       orgUnitId: null,
       phase2UserId: String(phase2User.id),
@@ -218,25 +437,22 @@ async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayNam
     const result = await users.insertOne(insert);
     user = { _id: result.insertedId, ...insert };
   } else {
-    await users.updateOne(
-      { _id: user._id },
-      {
-        $set: {
-          displayName: name,
-          role: hrmsRole,
-          status: 'ACTIVE',
-          tenantId,
-          phase2UserId: String(phase2User.id),
-          updatedAt: now,
-        },
-      },
-    );
-    user = {
-      ...user,
+    const patch = {
       displayName: name,
-      role: hrmsRole,
       status: 'ACTIVE',
       tenantId,
+      phase2UserId: String(phase2User.id),
+      updatedAt: now,
+    };
+    // Team grants own the People role/permissions. Legacy SSO keeps the existing HRMS user as-is.
+    if (applyGrantedAccess) {
+      patch.role = hrmsRole;
+      patch.permissions = normalizePeoplePermissions(hrmsRole, forcedPermissions);
+    }
+    await users.updateOne({ _id: user._id }, { $set: patch });
+    user = {
+      ...user,
+      ...patch,
     };
   }
 
@@ -296,7 +512,9 @@ export async function bridgeFromPhase2User(phase2User, { displayName, secret } =
   let tenantId = null;
 
   if (tenantDbName) {
-    const ensured = await ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, name);
+    const ensured = await withMongoRetry(() =>
+      ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, name),
+    );
     user = ensured.user;
     employee = ensured.employee;
     tenantId = ensured.tenantId;
@@ -306,14 +524,17 @@ export async function bridgeFromPhase2User(phase2User, { displayName, secret } =
       phase2User.systemRole?.roleName ||
       (typeof phase2User.role === 'string' ? phase2User.role : phase2User.role?.name) ||
       '';
-    const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName);
+    const hrmsRole = mapPhase2RoleToHrms(phase2User.role, roleName, phase2User);
     user = {
       _id: phase2User.id,
       email,
       role: hrmsRole,
       displayName: name,
       status: 'ACTIVE',
-      permissions: [],
+      permissions: normalizePeoplePermissions(
+        hrmsRole,
+        phase2User?.forcedHrmsPermissions || phase2User?.peopleAccess?.permissions,
+      ),
       tenantId: null,
       orgUnitId: null,
     };
@@ -354,10 +575,16 @@ export async function bridgeFromPhase2User(phase2User, { displayName, secret } =
   };
 }
 
-async function findActiveUser(db, email) {
-  const hrmsUsers = db.collection('User');
-  const hrmsEmployees = db.collection('Employee');
-  const phase2Users = db.collection('users');
+async function findActiveUser(cols, email) {
+  const hrmsUsers = {
+    findOne: (filter) => cols.findOne('User', filter),
+  };
+  const hrmsEmployees = {
+    findOne: (filter) => cols.findOne('Employee', filter),
+  };
+  const phase2Users = {
+    findOne: (filter) => cols.findOne('users', filter),
+  };
 
   let user = await hrmsUsers.findOne({ email, status: 'ACTIVE' });
   if (!user) {
@@ -437,8 +664,8 @@ export async function bridgeHrmsSessionInline({
     .toLowerCase();
   if (!normalizedEmail) throw new Error('Email required');
 
-  const db = await getDb(null);
-  const { user, employee } = await findActiveUser(db, normalizedEmail);
+  const cols = await withMongoRetry(() => getCollections(null));
+  const { user, employee } = await findActiveUser(cols, normalizedEmail);
   if (!user) {
     throw new Error(
       'No Phase 2 tenant user available for HRMS bridge — re-login to the employer workspace',
@@ -465,4 +692,28 @@ export async function bridgeHrmsSessionInline({
   );
 
   return { token, user: buildUserResponse(user, employee, null) };
+}
+
+export async function findHrmsUserByEmail(tenantDbName, email) {
+  const normalizedEmail = String(email || '')
+    .trim()
+    .toLowerCase();
+  if (!normalizedEmail) return null;
+  const cols = await getCollections(tenantDbName);
+  return cols.findOne('User', { email: normalizedEmail });
+}
+
+export async function setHrmsUserStatusByEmail(tenantDbName, email, status) {
+  const normalizedEmail = String(email || '')
+    .trim()
+    .toLowerCase();
+  if (!normalizedEmail) return;
+  const cols = await getCollections(tenantDbName);
+  const user = await cols.findOne('User', { email: normalizedEmail });
+  if (!user?._id) return;
+  await cols.updateOne(
+    'User',
+    { _id: user._id },
+    { $set: { status: status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE', updatedAt: new Date() } },
+  );
 }

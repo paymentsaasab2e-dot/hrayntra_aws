@@ -2405,6 +2405,9 @@ export default function RecruitmentAgencyDashboard() {
                         {leadColumnVisibility.isVisible('priority') ? (
                           <th>Priority</th>
                         ) : null}
+                        {leadColumnVisibility.isVisible('email') ? (
+                          <th>Email</th>
+                        ) : null}
                         {leadColumnVisibility.isVisible('phone') ? (
                           <th>Phone</th>
                         ) : null}
@@ -2665,6 +2668,16 @@ export default function RecruitmentAgencyDashboard() {
                                 {lead.priority ? <PriorityTag priority={lead.priority} /> : (
                                   <span className="text-[13.5px] text-slate-400">—</span>
                                 )}
+                              </td>
+                            ) : null}
+                            {leadColumnVisibility.isVisible('email') ? (
+                              <td className="text-[13.5px] text-slate-600">
+                                <span
+                                  className="block max-w-[14rem] truncate"
+                                  title={formatContactListDisplay(lead.emails, lead.email) || undefined}
+                                >
+                                  {formatContactListDisplay(lead.emails, lead.email) || '—'}
+                                </span>
                               </td>
                             ) : null}
                             {leadColumnVisibility.isVisible('phone') ? (

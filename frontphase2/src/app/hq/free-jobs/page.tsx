@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Briefcase, Loader2, RefreshCcw, Save } from 'lucide-react';
+import { Briefcase, Loader2, RefreshCcw, Save, Trash2 } from 'lucide-react';
 import {
   HqModulePageLayout,
   HQ_TABLE_BODY_SCROLL_CLASS,
@@ -12,6 +12,11 @@ import {
 import { HqPrimaryButton, HqSecondaryButton } from '@/components/hq/hqUi';
 import { HqFreeJobPacksPanel } from '@/components/hq/HqFreeJobPacksPanel';
 import {
+  DeleteTenantConfirmModal,
+  type DeleteTenantTarget,
+} from '@/components/hq/DeleteTenantConfirmModal';
+import {
+  apiHqDeleteTenant,
   apiHqListFreeJobTenants,
   apiHqSetFreeJobTenantQuota,
   type HqFreeJobTenantRow,
@@ -43,6 +48,8 @@ export default function HqFreeJobsPage() {
   const [status, setStatus] = useState('');
   const [query, setQuery] = useState('');
   const [busyEmail, setBusyEmail] = useState('');
+  const [deleteTenant, setDeleteTenant] = useState<DeleteTenantTarget | null>(null);
+  const [pendingDeleteEmail, setPendingDeleteEmail] = useState('');
   const [drafts, setDrafts] = useState<Record<string, DraftQuota>>({});
 
   const load = useCallback(async () => {
@@ -136,12 +143,43 @@ export default function HqFreeJobsPage() {
     }
   };
 
+  const confirmDeleteTenant = async () => {
+    if (!deleteTenant?.email) return;
+    setPendingDeleteEmail(deleteTenant.email);
+    setError('');
+    setStatus('');
+    try {
+      await apiHqDeleteTenant({ email: deleteTenant.email });
+      setTenants((prev) => prev.filter((row) => row.email !== deleteTenant.email));
+      setStats((prev) => ({ ...prev, total: Math.max(0, prev.total - 1) }));
+      setStatus(`${deleteTenant.name || deleteTenant.email} moved to Recycle Bin.`);
+      setDeleteTenant(null);
+      void load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to delete tenant');
+    } finally {
+      setPendingDeleteEmail('');
+    }
+  };
+
   return (
     <HqModulePageLayout
       title="Free Jobs"
       subtitle="Create Razorpay upgrade packs, then manage Free Jobs tenants and manual quota overrides."
       icon={<Briefcase className="h-5 w-5" />}
     >
+      <DeleteTenantConfirmModal
+        open={Boolean(deleteTenant)}
+        tenant={deleteTenant}
+        deleting={Boolean(deleteTenant && pendingDeleteEmail === deleteTenant.email)}
+        onClose={() => {
+          if (pendingDeleteEmail) return;
+          setDeleteTenant(null);
+        }}
+        onConfirm={() => {
+          void confirmDeleteTenant();
+        }}
+      />
       <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <HqFreeJobPacksPanel />
       </div>
@@ -191,7 +229,7 @@ export default function HqFreeJobsPage() {
                 <th>Workspace</th>
                 <th>Usage</th>
                 <th>Raise limit</th>
-                <th />
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -301,19 +339,36 @@ export default function HqFreeJobsPage() {
                         </div>
                       </td>
                       <td className="text-right">
-                        <HqPrimaryButton
-                          type="button"
-                          disabled={busy || !row.tenantDbName}
-                          onClick={() => void saveQuota(row)}
-                          className="!h-8 !px-3 !text-xs"
-                        >
-                          {busy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Save className="h-3.5 w-3.5" />
-                          )}
-                          Save
-                        </HqPrimaryButton>
+                        <div className="flex items-center justify-end gap-2">
+                          <HqPrimaryButton
+                            type="button"
+                            disabled={busy || Boolean(pendingDeleteEmail) || !row.tenantDbName}
+                            onClick={() => void saveQuota(row)}
+                            className="!h-8 !px-3 !text-xs"
+                          >
+                            {busy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Save className="h-3.5 w-3.5" />
+                            )}
+                            Save
+                          </HqPrimaryButton>
+                          <button
+                            type="button"
+                            disabled={Boolean(pendingDeleteEmail) || busy}
+                            onClick={() =>
+                              setDeleteTenant({
+                                email: row.email,
+                                dbName: row.tenantDbName || '',
+                                name: row.organizationName || row.name || row.email,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

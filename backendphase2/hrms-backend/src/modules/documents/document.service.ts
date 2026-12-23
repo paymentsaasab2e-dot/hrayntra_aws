@@ -83,8 +83,28 @@ export class DocumentService {
       where: { id, ...tenantWhereFromScope(scope) },
     });
     if (!existing) throw new Error('Document not found');
-    const { tenantId: _ignore, ...safe } = data;
-    return prisma.document.update({ where: { id }, data: safe });
+    const updateData: Record<string, unknown> = {};
+    if (data.name !== undefined) updateData.name = String(data.name).trim();
+    if (data.type !== undefined) updateData.type = String(data.type).trim();
+    if (data.category !== undefined) updateData.category = String(data.category).trim();
+    if (data.tags !== undefined) updateData.tags = Array.isArray(data.tags) ? data.tags : [];
+    if (data.status !== undefined) updateData.status = data.status;
+    if (data.url !== undefined) updateData.url = data.url;
+    if (data.size !== undefined) updateData.size = data.size;
+    if (data.employeeId !== undefined) {
+      if (!data.employeeId) {
+        updateData.employeeId = null;
+      } else if (!String(data.employeeId).match(/^[0-9a-fA-F]{24}$/)) {
+        const emp = await prisma.employee.findFirst({
+          where: { employeeId: data.employeeId, ...employeeWhereFromScope(scope) },
+        });
+        if (!emp) throw new Error('Employee not found in your company');
+        updateData.employeeId = emp.id;
+      } else {
+        updateData.employeeId = data.employeeId;
+      }
+    }
+    return prisma.document.update({ where: { id }, data: updateData });
   }
 
   static async archive(scope: OrgScopeContext, id: string) {

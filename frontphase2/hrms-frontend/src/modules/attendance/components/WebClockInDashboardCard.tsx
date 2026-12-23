@@ -329,6 +329,8 @@ export function WebClockInDashboardCard() {
                 <span className="text-emerald-700 font-semibold">
                   Accurate (±{Math.round(geoCoords.accuracy || 15)}m)
                 </span>
+              ) : geoError ? (
+                <span className="font-semibold text-rose-700">Denied</span>
               ) : (
                 <span className="text-slate-400">Verifying...</span>
               )}
@@ -338,7 +340,7 @@ export function WebClockInDashboardCard() {
               <Wifi className="size-3 text-purple-500 shrink-0" />
               <span>Network: </span>
               <span className="text-slate-700 font-semibold">
-                {policy?.webPunchValidation === 'ANYWHERE' ? 'Remote / WFH' : 'Office IP'}
+                {policy?.allowRemote || policy?.isWfhToday || policy?.webPunchValidation === 'ANYWHERE' ? 'Remote / WFH' : 'Office IP'}
               </span>
             </div>
           </div>

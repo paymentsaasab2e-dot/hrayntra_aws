@@ -585,7 +585,7 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
                   return (
                     <tr
                       key={row.id}
-                      className={`hover:bg-ds-neutral-50/60 transition-colors ${
+                      className={`hover:bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 transition-colors ${
                         isChecked ? 'bg-indigo-50/30' : ''
                       }`}
                     >
@@ -727,8 +727,8 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
 
       {/* ── Quick Cell Shift Override Modal / Popover ── */}
       {activeCellEdit && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="w-full max-w-sm max-h-[90vh] flex flex-col rounded-2xl border border-ds-neutral-200 bg-white p-5 shadow-2xl overflow-hidden space-y-4">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-sm max-h-screen flex flex-col border border-ds-neutral-200 bg-white p-5 shadow-2xl overflow-hidden space-y-4 border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             <div className="flex shrink-0 items-center justify-between border-b border-ds-neutral-100 pb-2.5">
               <div>
                 <h3 className="text-sm font-bold text-ds-brand-navy">Override Daily Shift</h3>

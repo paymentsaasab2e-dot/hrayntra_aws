@@ -166,6 +166,7 @@ export class UserService {
       employeeId: employeeRecord?.id || data.linkEmployeeRecordId || null,
       userId: user.id,
       loginCreated: true,
+      tenantId,
     });
 
     const created = await prisma.user.findUnique({
@@ -287,6 +288,7 @@ export class UserService {
         employeeId: employeeRecord.id,
         userId: id,
         loginCreated: true,
+        tenantId: actorTenantId,
       });
     }
 

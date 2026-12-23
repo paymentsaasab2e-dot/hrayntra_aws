@@ -7,6 +7,7 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get('/', OnboardingController.getAll);
+router.get('/placement-candidates', OnboardingController.getPlacementCandidates);
 router.get('/:id', OnboardingController.getById);
 
 // HR/Admin only

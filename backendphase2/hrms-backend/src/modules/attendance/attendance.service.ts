@@ -617,12 +617,18 @@ export class AttendanceService {
           rejectionMessage = `Web clock-in restricted to office network. Connected IP: ${clientIp}`;
         }
       } else if (validationMode === 'GPS_ONLY') {
-        if (!geofence.allowed && employee.location) {
+        if (!coords) {
+          isPunchAllowed = false;
+          rejectionMessage = 'GPS location is required for web clock-in. Allow location access and try again.';
+        } else if (!geofence.allowed && employee.location) {
           isPunchAllowed = false;
           rejectionMessage = `Outside office premises (${Math.round(geofence.distanceMeters || 0)}m from ${employee.location.name}, radius: ${employee.location.radiusMeters}m)`;
         }
       } else if (validationMode === 'BOTH') {
-        if (!isOfficeIp || (!geofence.allowed && employee.location)) {
+        if (!coords) {
+          isPunchAllowed = false;
+          rejectionMessage = 'Web clock-in requires GPS location and office network. Allow location access and try again.';
+        } else if (!isOfficeIp || (!geofence.allowed && employee.location)) {
           isPunchAllowed = false;
           rejectionMessage = `Web clock-in requires both office Wi-Fi IP and GPS proximity. (${clientIp}, distance: ${Math.round(geofence.distanceMeters || 0)}m)`;
         }
@@ -815,6 +821,27 @@ export class AttendanceService {
     // Auto-end any active break on check out
     const emp = record.employee as any;
     const tenantId = emp?.tenantId || emp?.orgUnit?.tenantId || emp?.user?.tenantId || 'default-tenant';
+
+    if (finalMode === 'WEB' && !coords && !skipGeofence) {
+      const rulesForPunch = await PolicyService.getActiveRules(tenantId);
+      const validationMode = rulesForPunch.attendance?.webPunchValidation || 'ANYWHERE';
+      const remoteAllowed = rulesForPunch.attendance?.allowRemotePunch === true;
+      const dateStr = getLocalDateString(punchOut);
+      const approvedRemoteToday = ((rulesForPunch as any).attendanceRequests || []).some(
+        (request: AttendanceRequestItem) =>
+          request.employeeId === record.employeeId &&
+          request.status === 'APPROVED' &&
+          (request.type === 'WFH' || request.type === 'ON_DUTY') &&
+          request.startDate <= dateStr &&
+          request.endDate >= dateStr
+      );
+      if (!remoteAllowed && !approvedRemoteToday && (validationMode === 'GPS_ONLY' || validationMode === 'BOTH')) {
+        const err: any = new Error('GPS location is required to clock out. Allow location access and try again.');
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
     await this.endBreak(tenantId, record.employeeId).catch(() => {});
 
     // Duration & status recalculation
@@ -2609,5 +2636,114 @@ export class AttendanceService {
     }
 
     return summary;
+  }
+
+  static async correctRecord(
+    scope: OrgScopeContext,
+    attendanceId: string,
+    data: {
+      date?: string;
+      checkInTime?: string | null;
+      checkOutTime?: string | null;
+      status?: string;
+      punchMode?: string;
+      rejectionReason?: string | null;
+    },
+  ) {
+    if (!scope?.tenantId) throw new Error('Tenant scope required');
+    if (!attendanceId || !/^[0-9a-fA-F]{24}$/.test(attendanceId)) {
+      throw new Error('Invalid attendance record id');
+    }
+
+    const record = await prisma.attendance.findFirst({
+      where: {
+        id: attendanceId,
+        employee: employeeWhereFromScope(scope),
+      },
+    });
+    if (!record) throw new Error('Attendance record not found');
+
+    const allowedStatus = ['PRESENT', 'ABSENT', 'LATE', 'HALFDAY'];
+    const nextStatus = data.status ? String(data.status).toUpperCase().replace('-', '') : undefined;
+    if (nextStatus && !allowedStatus.includes(nextStatus === 'HALFDAY' ? 'HALFDAY' : nextStatus)) {
+      throw new Error('Invalid attendance status');
+    }
+
+    const mappedStatus =
+      nextStatus === 'HALFDAY' || nextStatus === 'HALF_DAY' || String(data.status || '').toUpperCase() === 'HALF-DAY'
+        ? 'HALFDAY'
+        : nextStatus;
+
+    return prisma.attendance.update({
+      where: { id: attendanceId },
+      data: {
+        date: data.date ? new Date(data.date) : undefined,
+        checkInTime: data.checkInTime !== undefined ? (data.checkInTime ? new Date(data.checkInTime) : record.checkInTime) : undefined,
+        checkOutTime: data.checkOutTime !== undefined ? (data.checkOutTime ? new Date(data.checkOutTime) : null) : undefined,
+        status: mappedStatus as any,
+        punchMode: data.punchMode !== undefined ? data.punchMode : undefined,
+        rejectionReason: data.rejectionReason !== undefined ? data.rejectionReason : undefined,
+        isActive: data.checkOutTime ? false : undefined,
+      },
+    });
+  }
+
+  static async createManualRecord(
+    scope: OrgScopeContext,
+    data: {
+      employeeId: string;
+      date: string;
+      checkInTime?: string;
+      checkOutTime?: string | null;
+      status?: string;
+      punchMode?: string;
+    },
+  ) {
+    if (!scope?.tenantId) throw new Error('Tenant scope required');
+    if (!data?.employeeId) throw new Error('Employee ID is required');
+    if (!data?.date) throw new Error('Attendance date is required');
+
+    const employeeId = await this.resolveEmployeeId(data.employeeId);
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, ...employeeWhereFromScope(scope) },
+      select: { id: true },
+    });
+    if (!employee) throw new Error('Employee not found');
+
+    const statusRaw = String(data.status || 'PRESENT').toUpperCase().replace('-', '');
+    const status = statusRaw === 'HALFDAY' || statusRaw === 'HALF_DAY' ? 'HALFDAY' : statusRaw;
+    if (!['PRESENT', 'ABSENT', 'LATE', 'HALFDAY'].includes(status)) {
+      throw new Error('Invalid attendance status');
+    }
+
+    const date = new Date(data.date);
+    const checkInTime = data.checkInTime ? new Date(data.checkInTime) : new Date(`${data.date}T09:30:00`);
+    const checkOutTime = data.checkOutTime ? new Date(data.checkOutTime) : null;
+
+    return prisma.attendance.create({
+      data: {
+        employeeId,
+        date,
+        checkInTime,
+        checkOutTime,
+        status: status as any,
+        punchMode: data.punchMode || 'manual',
+        punchStatus: 'ACCEPTED',
+        isActive: !checkOutTime,
+      },
+    });
+  }
+
+  static async deleteRecord(scope: OrgScopeContext, attendanceId: string) {
+    if (!scope?.tenantId) throw new Error('Tenant scope required');
+    const record = await prisma.attendance.findFirst({
+      where: {
+        id: attendanceId,
+        employee: employeeWhereFromScope(scope),
+      },
+    });
+    if (!record) throw new Error('Attendance record not found');
+    await prisma.attendance.delete({ where: { id: attendanceId } });
+    return { success: true };
   }
 }

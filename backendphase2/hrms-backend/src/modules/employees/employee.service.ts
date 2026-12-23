@@ -1,5 +1,5 @@
 import prisma from '../../shared/prisma';
-import { provisionOnboardingForEmployeeOnly } from '../../shared/provisioning/memberProvisioning';
+import { nextEmployeeCode, provisionOnboardingForEmployeeOnly } from '../../shared/provisioning/memberProvisioning';
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId } from '../../shared/tenant/tenant-scope';
 
@@ -7,6 +7,16 @@ const MONGO_OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 
 function isMongoObjectId(value: string) {
   return MONGO_OBJECT_ID.test(String(value || '').trim());
+}
+
+/** Empty location from the Add Employee form means no site. Prisma rejects "". */
+function optionalObjectId(value: unknown, fieldLabel: string): string | null {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  if (!isMongoObjectId(raw)) {
+    throw new Error(`${fieldLabel} is invalid`);
+  }
+  return raw;
 }
 
 /** Prisma Mongo rejects non-ObjectId values on `@db.ObjectId` fields. */
@@ -103,9 +113,9 @@ export class EmployeeService {
         dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
         avatar: data.avatar || null,
         status: data.status || 'ACTIVE',
-        locationId: data.locationId,
-        orgUnitId: data.orgUnitId || null,
-        reportsToUserId: data.reportsToUserId || null,
+        locationId: optionalObjectId(data.locationId, 'Work location'),
+        orgUnitId: data.orgUnitId ? optionalObjectId(data.orgUnitId, 'Org unit') : null,
+        reportsToUserId: data.reportsToUserId ? optionalObjectId(data.reportsToUserId, 'Reporting manager') : null,
         totalLeaves: data.totalLeaves || 12,
         tenantId,
         ...(data.userId && { user: { connect: { id: data.userId } } }),
@@ -118,9 +128,47 @@ export class EmployeeService {
       department: employee.department,
       email: employee.email,
       employeeId: employee.id,
+      tenantId,
     });
 
     return employee;
+  }
+
+  static async bulkCreate(scope: OrgScopeContext, rows: any[]) {
+    const created: any[] = [];
+    const errors: Array<{ row: number; message: string }> = [];
+
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index] || {};
+      try {
+        const fullName = String(row.name || `${row.firstName || ''} ${row.lastName || ''}`).trim();
+        const nameParts = fullName.split(/\s+/).filter(Boolean);
+        const firstName = String(row.firstName || nameParts[0] || '').trim();
+        const lastName = String(row.lastName || nameParts.slice(1).join(' ') || firstName).trim();
+        const employeeId = String(row.employeeId || row.employeeCode || '').trim() || await nextEmployeeCode();
+        const employee = await this.create(scope, {
+          firstName,
+          lastName,
+          email: row.email,
+          employeeId,
+          designation: row.designation || row.role || 'Employee',
+          department: row.department || 'General',
+          joiningDate: row.joiningDate || row.joinDate || new Date().toISOString().slice(0, 10),
+          phone: row.phone || null,
+          status: 'ACTIVE',
+        });
+        created.push(employee);
+      } catch (error: any) {
+        errors.push({ row: index + 2, message: error?.message || 'Could not add employee' });
+      }
+    }
+
+    return {
+      created,
+      errors,
+      createdCount: created.length,
+      errorCount: errors.length,
+    };
   }
 
   static async update(scope: OrgScopeContext, id: string, data: any) {
@@ -139,19 +187,31 @@ export class EmployeeService {
       if (!ou) throw new Error('Org unit not found in your company');
     }
 
-    const { tenantId: _ignore, ...safe } = data;
+    const updateData: Record<string, unknown> = {};
+    if (data.firstName !== undefined) updateData.firstName = String(data.firstName).trim();
+    if (data.lastName !== undefined) updateData.lastName = String(data.lastName).trim();
+    if (data.email !== undefined) updateData.email = String(data.email).trim().toLowerCase();
+    if (data.phone !== undefined) updateData.phone = data.phone ? String(data.phone).trim() : null;
+    if (data.designation !== undefined) updateData.designation = String(data.designation).trim();
+    if (data.department !== undefined) updateData.department = String(data.department).trim();
+    if (data.status !== undefined) updateData.status = data.status;
+    if (data.joiningDate) updateData.joiningDate = new Date(data.joiningDate);
+    if (data.dateOfBirth !== undefined) updateData.dateOfBirth = data.dateOfBirth ? new Date(data.dateOfBirth) : null;
+    if (data.avatar !== undefined) updateData.avatar = data.avatar;
+    if (data.locationId !== undefined) updateData.locationId = optionalObjectId(data.locationId, 'Work location');
+    if (data.orgUnitId !== undefined) updateData.orgUnitId = data.orgUnitId ? optionalObjectId(data.orgUnitId, 'Org unit') : null;
+    if (data.reportsToUserId !== undefined) {
+      updateData.reportsToUserId = data.reportsToUserId ? optionalObjectId(data.reportsToUserId, 'Reporting manager') : null;
+    }
+    if (data.totalLeaves !== undefined) updateData.totalLeaves = data.totalLeaves;
+    if (data.probationEndDate !== undefined) {
+      updateData.probationEndDate = data.probationEndDate ? new Date(data.probationEndDate) : null;
+    }
+    if (data.customFields !== undefined) updateData.customFields = data.customFields;
+
     return prisma.employee.update({
       where: { id: existing.id },
-      data: {
-        ...safe,
-        joiningDate: data.joiningDate ? new Date(data.joiningDate) : undefined,
-        dateOfBirth: data.dateOfBirth !== undefined ? (data.dateOfBirth ? new Date(data.dateOfBirth) : null) : undefined,
-        avatar: data.avatar !== undefined ? data.avatar : undefined,
-        locationId: data.locationId,
-        orgUnitId: data.orgUnitId,
-        reportsToUserId: data.reportsToUserId,
-        totalLeaves: data.totalLeaves,
-      },
+      data: updateData,
     });
   }
 

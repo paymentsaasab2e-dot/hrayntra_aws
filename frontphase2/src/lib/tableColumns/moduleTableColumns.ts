@@ -126,6 +126,7 @@ export const LEAD_TABLE_COLUMNS: TableColumnDef[] = [
   { id: 'followUp', label: 'Last Follow-up' },
   extra('type', 'Lead type'),
   extra('priority', 'Priority'),
+  extra('email', 'Email'),
   extra('phone', 'Phone'),
   extra('industry', 'Industry'),
   extra('companySize', 'Company size'),

@@ -76,7 +76,32 @@ export interface TodayAttendanceStatus {
     officeIpAllowlist: string[]
     maxLocationAccuracyMeters: number
     allowedDepartments: string[]
+    allowRemote?: boolean
+    isWfhToday?: boolean
   }
+}
+
+const PUNCH_MODES = new Set(['ANYWHERE', 'GPS_ONLY', 'IP_ONLY', 'BOTH'])
+
+export function normalizeWebPunchPolicy(raw: any): TodayAttendanceStatus['webPunchPolicy'] {
+  if (!raw || typeof raw !== 'object') return undefined
+  const mode = String(raw.webPunchValidation || raw.validationMode || 'ANYWHERE').toUpperCase()
+  return {
+    allowWebPunch: raw.allowWebPunch ?? raw.allowed ?? true,
+    webPunchValidation: (PUNCH_MODES.has(mode) ? mode : 'ANYWHERE') as 'ANYWHERE' | 'GPS_ONLY' | 'IP_ONLY' | 'BOTH',
+    officeIpAllowlist: raw.officeIpAllowlist || raw.officeIps || [],
+    maxLocationAccuracyMeters: Number(raw.maxLocationAccuracyMeters) || 500,
+    allowedDepartments: raw.allowedDepartments || raw.allowedWebPunchDepartments || [],
+    allowRemote: raw.allowRemote === true || raw.allowRemotePunch === true,
+    isWfhToday: raw.isWfhToday === true,
+  }
+}
+
+export function webPunchRequiresGps(status: TodayAttendanceStatus | null | undefined) {
+  const policy = status?.webPunchPolicy
+  if (!policy) return false
+  if (policy.allowRemote || policy.isWfhToday || status?.onLeave) return false
+  return policy.webPunchValidation === 'GPS_ONLY' || policy.webPunchValidation === 'BOTH'
 }
 
 export function formatSecondsToHms(totalSeconds: number): string {
@@ -110,7 +135,10 @@ export function useWebClockIn() {
       const targetId = empId || activeEmployeeId
       const res = await api.attendance.getTodayStatus(targetId)
       if (res && res.success) {
-        setStatus(res)
+        setStatus({
+          ...res,
+          webPunchPolicy: normalizeWebPunchPolicy(res.webPunchPolicy),
+        })
         setWorkedSeconds(res.totalWorkedSeconds || 0)
         if (res.currentBreak) {
           setBreakSeconds(res.currentBreak.elapsedSeconds || 0)
@@ -186,6 +214,10 @@ export function useWebClockIn() {
         coords = await refreshLocation()
       }
 
+      if (!coords && webPunchRequiresGps(status)) {
+        throw new Error('GPS location is required to clock in. Allow location access for this site, then tap Refresh GPS.')
+      }
+
       const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Web Browser'
 
       const res = await api.attendance.checkIn({
@@ -228,6 +260,10 @@ export function useWebClockIn() {
       let coords = geoCoords
       if (!coords) {
         coords = await refreshLocation()
+      }
+
+      if (!coords && webPunchRequiresGps(status)) {
+        throw new Error('GPS location is required to clock out. Allow location access for this site, then tap Refresh GPS.')
       }
 
       const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Web Browser'

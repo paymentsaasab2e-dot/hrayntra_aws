@@ -11,6 +11,10 @@ export type Employee = {
   manager: string
   avatarUrl?: string
   hasLogin?: boolean
+  phone?: string | null
+  joiningDate?: string | null
+  dateOfBirth?: string | null
+  reportsToUserId?: string | null
   locationId?: string | null
   locationName?: string | null
   orgUnitId?: string | null

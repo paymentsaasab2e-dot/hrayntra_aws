@@ -13,7 +13,8 @@ import { AddRoleDrawer } from '../AddRoleDrawer';
 import { EditRoleDrawer } from '../EditRoleDrawer';
 import { RoleMembersDrawer } from '../RoleMembersDrawer';
 import { RoleDetailDrawer } from '../RoleDetailDrawer';
-import { mergePermissionMaps, RBAC_CATALOG_TOTAL, formatModuleLabel } from '../permissionCatalog';
+import { mergePermissionMaps, RBAC_CATALOG_TOTAL } from '../permissionCatalog';
+import { isSuperAdminRoleName } from '../../../lib/peoplePermissions';
 import { PH2_TABLE_CARD_CLASS, PH2_TABLE_BODY_SCROLL_CLASS, PH2_TABLE_CLASS } from '../../../components/layout/Ph2ModulePageLayout';
 import { TableSkeleton } from '../../../components/ui/Skeleton';
 
@@ -39,18 +40,11 @@ function isSalesHeadRoleName(name?: string | null): boolean {
   return /sales\s*(hod|head)/i.test(String(name || '').trim());
 }
 
-function roleHasPermission(role: SystemRole, permissionName: string): boolean {
-  return Boolean(
-    role.rolePermissions?.some(
-      (rp) => rp.permission?.permissionName === permissionName,
-    ),
-  );
-}
-
 const ROLES_TABLE_HEAD_ROW =
-  'bg-gradient-to-r from-slate-50/95 via-indigo-50/50 to-violet-50/40 border-b border-indigo-100/50 text-indigo-950/70 uppercase text-xs font-bold tracking-[0.06em]';
+  'border-b border-indigo-100/50 bg-gradient-to-r from-slate-50 via-indigo-50 to-violet-50 text-indigo-950/70 uppercase text-xs font-bold tracking-[0.06em]';
 
-const ROLES_TH = 'px-3 py-2.5 text-left first:pl-4 sm:px-4 sm:first:pl-6 sm:py-3';
+const ROLES_TH =
+  'sticky top-0 z-10 bg-slate-50 px-3 py-2.5 text-left first:pl-4 sm:px-4 sm:first:pl-6 sm:py-3';
 
 const ROLES_TR =
   'transition-colors duration-200 even:bg-slate-50/35 hover:bg-indigo-50/45';
@@ -90,19 +84,15 @@ export const RolesTab: React.FC = () => {
     toast.error((error as any)?.message || 'Failed to load roles');
   }, [error]);
 
-  // Get modules covered by a role
-  const getModulesForRole = (role: SystemRole): string[] => {
-    if (!role.rolePermissions) return [];
-    const modules = new Set<string>();
-    role.rolePermissions.forEach((rp) => {
-      if (rp.permission?.module) {
-        modules.add(rp.permission.module);
-      }
-    });
-    return Array.from(modules).sort();
-  };
+  useEffect(() => {
+    (window as unknown as { openAddRoleDrawer?: () => void }).openAddRoleDrawer = () => {
+      setShowAddDrawer(true);
+    };
+    return () => {
+      delete (window as unknown as { openAddRoleDrawer?: () => void }).openAddRoleDrawer;
+    };
+  }, []);
 
-  // Get permission count for a role
   const getPermissionCount = (role: SystemRole): number => {
     return role.rolePermissions?.length || 0;
   };
@@ -115,6 +105,7 @@ export const RolesTab: React.FC = () => {
         role.roleName,
         role.description || '',
         isSalesHeadRoleName(role.roleName) ? 'sales head' : '',
+        role.peopleAccess?.enabled ? `people ${role.peopleAccess.hrmsRole || ''}` : 'people off',
       ]
         .join(' ')
         .toLowerCase();
@@ -169,18 +160,6 @@ export const RolesTab: React.FC = () => {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="shrink-0 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-sm text-indigo-950">
-        <p className="font-semibold">Role-based access (RBAC)</p>
-        <p className="mt-1 text-xs text-indigo-800/90">
-          {RBAC_CATALOG_TOTAL} permissions across {Object.keys(permissions).length || '…'} modules. Super Admin
-          receives every permission automatically. Click a role to view its full permission list.
-        </p>
-        <p className="mt-2 text-xs text-violet-800/90">
-          <span className="font-semibold">Sales Head</span> users are assigned the{' '}
-          <span className="font-semibold">Sales HOD</span> role — search &quot;sales&quot; below to find it. Enable{' '}
-          <span className="font-semibold">Clients Handoff</span> on that role for the client handoff button.
-        </p>
-      </div>
       <div className="relative max-w-sm shrink-0">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
         <input
@@ -212,7 +191,7 @@ export const RolesTab: React.FC = () => {
               </div>
             ) : (
               <table className={PH2_TABLE_CLASS}>
-                <thead>
+                <thead className="sticky top-0 z-20">
                   <tr className={ROLES_TABLE_HEAD_ROW}>
                     <th className={ROLES_TH}>Role</th>
                     <th className={ROLES_TH}>Color</th>
@@ -223,12 +202,10 @@ export const RolesTab: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100/80">
                   {filteredRoles.map((role) => {
-                    const modules = getModulesForRole(role);
                     const permCount = getPermissionCount(role);
                     const memberCount = role._count?.users || 0;
-                    const isSuperAdmin = role.roleName === 'Super Admin';
+                    const isSuperAdmin = isSuperAdminRoleName(role.roleName);
                     const displayPermCount = isSuperAdmin ? RBAC_CATALOG_TOTAL : permCount;
-                    const hasHandoff = roleHasPermission(role, 'clients_handoff');
                     const salesHeadRole = isSalesHeadRoleName(role.roleName);
 
                     return (
@@ -247,6 +224,13 @@ export const RolesTab: React.FC = () => {
                                   Sales Head team role
                                 </div>
                               ) : null}
+                              {isSuperAdmin || role.peopleAccess?.enabled ? (
+                                <div className="mt-0.5 text-[10px] font-medium text-emerald-700">
+                                  People: {isSuperAdmin ? 'ADMIN' : role.peopleAccess?.hrmsRole || 'HRMS'}
+                                </div>
+                              ) : (
+                                <div className="mt-0.5 text-[10px] text-slate-400">People: off</div>
+                              )}
                               {role.description ? (
                                 <div className="mt-0.5 text-[10px] text-slate-500">{role.description}</div>
                               ) : null}
@@ -269,34 +253,11 @@ export const RolesTab: React.FC = () => {
                             {memberCount}
                           </button>
                         </td>
-                        <td className="px-3 py-3 sm:px-4 sm:py-3.5">
-                          <div className="space-y-2">
-                            <div className="text-xs font-semibold text-slate-900">
-                              {displayPermCount} / {RBAC_CATALOG_TOTAL} permission{displayPermCount !== 1 ? 's' : ''}
-                            </div>
-                            {modules.length > 0 ? (
-                              <div className="flex flex-wrap gap-1.5">
-                                {hasHandoff ? (
-                                  <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800 ring-1 ring-violet-200/80">
-                                    Client handoff
-                                  </span>
-                                ) : null}
-                                {modules.map((module) => (
-                                  <span
-                                    key={module}
-                                    className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200/80"
-                                  >
-                                    {formatModuleLabel(module)}
-                                  </span>
-                                ))}
-                              </div>
-                            ) : null}
-                            {salesHeadRole && !hasHandoff ? (
-                              <p className="text-[10px] font-medium text-amber-700">
-                                Enable Clients Handoff so Sales Head can use the handoff button on Clients.
-                              </p>
-                            ) : null}
-                          </div>
+                        <td className="whitespace-nowrap px-3 py-3 sm:px-4 sm:py-3.5">
+                          <span className="text-xs font-semibold tabular-nums text-slate-900">
+                            {displayPermCount} / {RBAC_CATALOG_TOTAL}
+                          </span>
+                          <span className="ml-1 text-[10px] text-slate-500">permissions</span>
                         </td>
                         <td className="px-3 py-3 text-right sm:px-4 sm:py-3.5" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center justify-end gap-0.5 rounded-2xl bg-slate-100/70 p-1 ring-1 ring-slate-200/60">

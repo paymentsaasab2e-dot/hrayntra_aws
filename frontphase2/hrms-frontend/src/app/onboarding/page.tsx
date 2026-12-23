@@ -31,9 +31,11 @@ import {
   SlidersHorizontal,
   Eye,
   Pencil,
-  UserCheck
+  UserCheck,
+  RefreshCw
 } from 'lucide-react'
 import { api } from '@/shared/api'
+import { HrmsBulkBar, HrmsSelectCheckbox } from '@/shared/HrmsBulkBar'
 import { OnboardingDrawer } from '@/modules/onboarding/components/OnboardingDrawer'
 import { BulkImportModal } from '@/modules/onboarding/components/BulkImportModal'
 import { GraduationConfirmModal } from '@/modules/onboarding/components/GraduationConfirmModal'
@@ -55,82 +57,6 @@ function getInitials(name: string) {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
 }
-
-// Fallback template data if backend is starting
-const DEFAULT_TEMPLATES = [
-  {
-    id: 'tpl_india_std',
-    name: 'India — Standard CTC',
-    country: 'India',
-    flag: '🇮🇳',
-    currencyCode: 'INR',
-    anchorType: 'ANNUAL_CTC',
-    isDefault: true,
-    earningsSummary: 'Basic 40% · HRA 40% of Basic · Conveyance ₹1,600 · Special Allowance (Balancing)',
-    statutorySummary: 'EPF 12% EE / 12% ER (capped ₹1,800) · TDS 10% (Est.) · Gratuity Accrual',
-    autoMatchRule: 'Auto-applied when candidate country is India',
-    components: [
-      { code: 'BASIC', name: 'Basic Salary', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 40, order: 1 },
-      { code: 'HRA', name: 'House Rent Allowance', section: 'EARNING', calcType: 'PERCENT_OF_COMPONENT', value: 40, baseRef: 'BASIC', order: 2 },
-      { code: 'CONVEYANCE', name: 'Conveyance', section: 'EARNING', calcType: 'FIXED', value: 1600, order: 3 },
-      { code: 'SPECIAL', name: 'Special Allowance', section: 'EARNING', calcType: 'BALANCE_OF_GROSS', value: 0, order: 4 },
-      { code: 'PF_EE', name: 'Employee PF', section: 'DEDUCTION', calcType: 'PERCENT_OF_COMPONENT', value: 12, baseRef: 'BASIC', cap: 1800, order: 5 },
-      { code: 'PF_ER', name: 'Employer PF', section: 'EMPLOYER_CONTRIBUTION', calcType: 'PERCENT_OF_COMPONENT', value: 12, baseRef: 'BASIC', cap: 1800, order: 6 },
-      { code: 'TDS', name: 'TDS (estimated)', section: 'DEDUCTION', calcType: 'PERCENT_OF_GROSS', value: 10, order: 7 }
-    ]
-  },
-  {
-    id: 'tpl_uae_std',
-    name: 'UAE — Standard Package',
-    country: 'UAE',
-    flag: '🇦🇪',
-    currencyCode: 'AED',
-    anchorType: 'ANNUAL_CTC',
-    isDefault: true,
-    earningsSummary: 'Basic 60% · Housing 25% of Basic · Other Allowance (Balancing)',
-    statutorySummary: 'GPSSA 5% EE / 12.5% ER (GCC Nationals) · End of Service Gratuity',
-    autoMatchRule: 'Auto-applied when candidate country is UAE',
-    components: [
-      { code: 'BASIC', name: 'Basic Salary', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 60, order: 1 },
-      { code: 'HOUSING', name: 'Housing Allowance', section: 'EARNING', calcType: 'PERCENT_OF_COMPONENT', value: 25, baseRef: 'BASIC', order: 2 },
-      { code: 'SPECIAL', name: 'Other Allowance', section: 'EARNING', calcType: 'BALANCE_OF_GROSS', value: 0, order: 3 },
-      { code: 'GPSSA_EE', name: 'GPSSA Employee', section: 'DEDUCTION', calcType: 'PERCENT_OF_COMPONENT', value: 5, baseRef: 'BASIC', order: 4 },
-      { code: 'GPSSA_ER', name: 'GPSSA Employer', section: 'EMPLOYER_CONTRIBUTION', calcType: 'PERCENT_OF_COMPONENT', value: 12.5, baseRef: 'BASIC', order: 5 }
-    ]
-  },
-  {
-    id: 'tpl_na_std',
-    name: 'North America / US Standard',
-    country: 'United States',
-    flag: '🇺🇸',
-    currencyCode: 'USD',
-    anchorType: 'ANNUAL_CTC',
-    isDefault: false,
-    earningsSummary: 'Base Salary 85% · Healthcare & Dental 10% · 401(k) Match 5%',
-    statutorySummary: 'Federal & State W-4 Withholding · FICA · 401(k) Matching',
-    autoMatchRule: 'Auto-applied when candidate country is United States / Canada',
-    components: [
-      { code: 'BASIC', name: 'Base Salary', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 85, order: 1 },
-      { code: 'HEALTH', name: 'Healthcare & Dental', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 10, order: 2 },
-      { code: 'MATCH401K', name: '401(k) Employer Match', section: 'EMPLOYER_CONTRIBUTION', calcType: 'PERCENT_OF_ANCHOR', value: 5, order: 3 }
-    ]
-  },
-  {
-    id: 'tpl_global_contr',
-    name: 'Global Remote Contractor',
-    country: 'Global',
-    flag: '🌐',
-    currencyCode: 'USD',
-    anchorType: 'ANNUAL_CTC',
-    isDefault: false,
-    earningsSummary: 'Direct Professional Fee 100% · Flat Monthly Net-15 Invoicing',
-    statutorySummary: 'Zero Local Withholding (Self-filed via W-8BEN / W-9)',
-    autoMatchRule: 'Applied for International remote contractors & freelancers',
-    components: [
-      { code: 'FEE', name: 'Gross Professional Fee', section: 'EARNING', calcType: 'PERCENT_OF_ANCHOR', value: 100, order: 1 }
-    ]
-  }
-]
 
 // Standard Ingestion Sources Matrix
 const INTAKE_CHANNELS = [
@@ -155,7 +81,7 @@ const INTAKE_CHANNELS = [
     schema: 'name, email, role, department, country, city, CTC, joindate',
     automation: 'Bulk pipeline ingestion with automatic regional CTC matching',
     status: 'Batch File Ready',
-    actionLabel: 'Launch CSV Importer',
+    actionLabel: 'Launch CSV / Excel Importer',
     actionType: 'open_bulk',
   },
   {
@@ -223,7 +149,7 @@ export default function OnboardingPage() {
   const [graduationSuccessData, setGraduationSuccessData] = React.useState<any | null>(null)
 
   // View state & filters
-  const [activeTab, setActiveTab] = React.useState<'pipelines' | 'preboarding' | 'templates' | 'sources'>('preboarding')
+  const [activeTab, setActiveTab] = React.useState<'pipelines' | 'preboarding' | 'templates' | 'sources'>('pipelines')
   const [searchQuery, setSearchQuery] = React.useState('')
   const [statusFilter, setStatusFilter] = React.useState<'all' | 'in_progress' | 'graduated'>('all')
   const [feedback, setFeedback] = React.useState<{ type: 'success' | 'error'; message: string } | null>(null)
@@ -237,127 +163,20 @@ export default function OnboardingPage() {
     }
   }, [searchParams])
 
-  // Preboarding & ATS Discussions Pipeline (India Policies & Statutory BGV)
-  const [preboardingList, setPreboardingList] = React.useState<PreboardingCandidateData[]>([
-    {
-      id: 'pre_01',
-      name: 'Rohan Deshmukh',
-      email: 'rohan.deshmukh@gmail.com',
-      phone: '+91 98201 44521',
-      role: 'Staff DevOps & Cloud Engineer',
-      department: 'Engineering',
-      source: 'Greenhouse ATS',
-      atsCandidateId: 'GH-8942',
-      stage: 'READY_TO_JOIN',
-      stageLabel: 'Ready to Join · ₹26 LPA',
-      offerPackage: '₹26,00,000 Annual CTC (26 LPA)',
-      annualCtc: 2600000,
-      country: 'India',
-      city: 'Bengaluru',
-      targetJoinDate: '2026-12-01',
-      noticePeriodDays: 30,
-      panAadhaarStatus: 'VERIFIED',
-      panNumber: 'ABCDE1234F',
-      relievingLetterStatus: 'VERIFIED',
-      uanNumber: '100982341234',
-      educationStatus: 'VERIFIED',
-      bankDetailsStatus: 'VERIFIED',
-      bgvStatus: 'VERIFIED',
-      docsSubmitted: 4,
-      docsTotal: 4,
-      discussionNotes: 'Accepted formal offer letter. Relieving notice expires Nov 28. Hardware setup ready.',
-    },
-    {
-      id: 'pre_02',
-      name: 'Ananya Roy',
-      email: 'ananya.roy@outlook.com',
-      phone: '+91 99104 88219',
-      role: 'Lead Product Designer',
-      department: 'Product',
-      source: 'Lever ATS Sync',
-      atsCandidateId: 'LEV-502',
-      stage: 'DOCS_COLLECTION',
-      stageLabel: 'Docs In-Review · ₹21 LPA',
-      offerPackage: '₹21,00,000 Annual CTC (21 LPA)',
-      annualCtc: 2100000,
-      country: 'India',
-      city: 'Mumbai',
-      targetJoinDate: '2026-12-10',
-      noticePeriodDays: 30,
-      panAadhaarStatus: 'VERIFIED',
-      panNumber: 'BNMKL9876Q',
-      relievingLetterStatus: 'IN_PROGRESS',
-      uanNumber: '101238992111',
-      educationStatus: 'VERIFIED',
-      bankDetailsStatus: 'IN_PROGRESS',
-      bgvStatus: 'IN_PROGRESS',
-      docsSubmitted: 2,
-      docsTotal: 4,
-      discussionNotes: 'CTC negotiation completed at ₹21L. Pending verification of previous payslips and cancelled cheque.',
-    },
-    {
-      id: 'pre_03',
-      name: 'Pooja Kulkarni',
-      email: 'pooja.kulkarni@techcorp.in',
-      phone: '+91 98451 99012',
-      role: 'Senior QA Automation Engineer',
-      department: 'Engineering',
-      source: 'Ashby Recruiting API',
-      atsCandidateId: 'ASH-309',
-      stage: 'OFFER_ACCEPTED',
-      stageLabel: 'Offer Accepted · 30d Notice',
-      offerPackage: '₹18,50,000 Annual CTC (18.5 LPA)',
-      annualCtc: 1850000,
-      country: 'India',
-      city: 'Pune',
-      targetJoinDate: '2026-12-05',
-      noticePeriodDays: 30,
-      panAadhaarStatus: 'VERIFIED',
-      panNumber: 'PLKJH6543M',
-      relievingLetterStatus: 'IN_PROGRESS',
-      uanNumber: '100456123789',
-      educationStatus: 'VERIFIED',
-      bankDetailsStatus: 'VERIFIED',
-      bgvStatus: 'IN_PROGRESS',
-      docsSubmitted: 3,
-      docsTotal: 4,
-      discussionNotes: 'Offer accepted. Serving 30-day notice. Relieving letter to be submitted on last working day.',
-    },
-    {
-      id: 'pre_04',
-      name: 'Vikramaditya Rao',
-      email: 'vikram.rao@enterprise.com',
-      phone: '+91 98110 33445',
-      role: 'Director of Enterprise Sales',
-      department: 'Sales',
-      source: 'Internal Referral',
-      atsCandidateId: 'REF-204',
-      stage: 'OFFER_RELEASED',
-      stageLabel: 'Offer Letter Released · ₹35 LPA',
-      offerPackage: '₹35,00,000 Annual CTC (35 LPA)',
-      annualCtc: 3500000,
-      country: 'India',
-      city: 'Gurugram',
-      targetJoinDate: '2026-12-20',
-      noticePeriodDays: 60,
-      panAadhaarStatus: 'VERIFIED',
-      panNumber: 'ZXCVB9012R',
-      relievingLetterStatus: 'NOT_INITIATED',
-      uanNumber: '100889977665',
-      educationStatus: 'VERIFIED',
-      bankDetailsStatus: 'NOT_INITIATED',
-      bgvStatus: 'IN_PROGRESS',
-      docsSubmitted: 2,
-      docsTotal: 4,
-      discussionNotes: 'Offer letter dispatched via Greenhouse. Awaiting counter-signature and notice buy-out confirmation.',
-    },
-  ])
+  // Preboarding candidates synced from tenant Recruitment Placements + any manual additions.
+  const [preboardingList, setPreboardingList] = React.useState<PreboardingCandidateData[]>([])
+  const [loadingPreboarding, setLoadingPreboarding] = React.useState(false)
   const [promotingId, setPromotingId] = React.useState<string | null>(null)
 
   // Live salary profiles from backend
   const [salaryProfiles, setSalaryProfiles] = React.useState<any[]>([])
   const [simulatingProfile, setSimulatingProfile] = React.useState<any | null>(null)
   const [inspectingTemplate, setInspectingTemplate] = React.useState<any | null>(null)
+  const [selectedHireIds, setSelectedHireIds] = React.useState<Set<string>>(new Set())
+  const [selectedPreboardIds, setSelectedPreboardIds] = React.useState<Set<string>>(new Set())
+  const [selectedTemplateIds, setSelectedTemplateIds] = React.useState<Set<string>>(new Set())
+  const [selectedChannelIds, setSelectedChannelIds] = React.useState<Set<string>>(new Set())
+  const [bulkDeleting, setBulkDeleting] = React.useState(false)
 
   const loadOnboarding = React.useCallback(async () => {
     try {
@@ -370,52 +189,98 @@ export default function OnboardingPage() {
     }
   }, [])
 
+  const loadPlacementCandidates = React.useCallback(async () => {
+    setLoadingPreboarding(true)
+    try {
+      const res = await api.onboarding.getPlacementCandidates()
+      const data: PreboardingCandidateData[] = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : []
+      setPreboardingList((prev) => {
+        // Keep any unsaved manual entries added during this session alongside live tenant placements.
+        const placementKeys = new Set(data.map((d) => String(d.id || d.email || '').toLowerCase()).filter(Boolean))
+        const manualEntries = prev.filter((item) => {
+          if (item.placementId || String(item.id || '').startsWith('plc_')) return false
+          const key = String(item.id || item.email || '').toLowerCase()
+          return key && !placementKeys.has(key)
+        })
+        return [...manualEntries, ...data]
+      })
+    } catch (error) {
+      console.error('Failed to load placement candidates:', error)
+    } finally {
+      setLoadingPreboarding(false)
+    }
+  }, [])
+
   const loadProfiles = React.useCallback(async () => {
     try {
       const res = await api.compensation.listProfiles()
       const data = Array.isArray(res?.data) ? res.data : []
-      if (data.length > 0) {
-        setSalaryProfiles(data)
-      } else {
-        setSalaryProfiles(DEFAULT_TEMPLATES)
-      }
+      setSalaryProfiles(data)
     } catch {
-      setSalaryProfiles(DEFAULT_TEMPLATES)
+      setSalaryProfiles([])
     }
   }, [])
 
   React.useEffect(() => {
     loadOnboarding()
+    loadPlacementCandidates()
     loadProfiles()
-  }, [loadOnboarding, loadProfiles])
+  }, [loadOnboarding, loadPlacementCandidates, loadProfiles])
 
   const handleSaved = async () => {
-    await loadOnboarding()
+    setActiveTab('pipelines')
+    await Promise.all([loadOnboarding(), loadPlacementCandidates()])
     await refreshEmployees()
+  }
+
+  const formatPackageLabel = (amount?: number, currency?: string) => {
+    const val = Number(amount || 0)
+    if (!Number.isFinite(val) || val <= 0) return 'Package TBD'
+    const cur = String(currency || 'INR').toUpperCase()
+    if (cur === 'INR') return `₹${(val / 100000).toFixed(1)} LPA`
+    return `${cur} ${val.toLocaleString('en-US')}`
   }
 
   const handlePromoteCandidate = async (candidate: PreboardingCandidateData) => {
     setPromotingId(candidate.id || '')
     try {
-      await api.onboarding.create({
+      const matchedProfile =
+        salaryProfiles.find(
+          (p) =>
+            String(p?.country || '').trim().toLowerCase() ===
+            String(candidate.country || '').trim().toLowerCase(),
+        ) || salaryProfiles[0]
+
+      const payload: any = {
         name: candidate.name,
         email: candidate.email,
         phone: candidate.phone,
         role: candidate.role,
         department: candidate.department,
         country: candidate.country || 'India',
-        city: candidate.city || 'Bengaluru',
+        city: candidate.city || '',
         joinDate: candidate.targetJoinDate,
-        source: 'PREBOARDING',
-        compensation: {
-          anchorValue: candidate.annualCtc,
-        },
-      })
+        source: 'EXTERNAL_ATS',
+      }
+
+      if (matchedProfile?.id && Number(candidate.annualCtc || 0) > 0) {
+        payload.compensation = {
+          complianceProfileId: matchedProfile.id,
+          anchorType: matchedProfile.anchorType || 'ANNUAL_CTC',
+          anchorValue: Number(candidate.annualCtc),
+        }
+      }
+
+      await api.onboarding.create(payload)
       setPreboardingList((prev) => prev.filter((c) => c.id !== candidate.id))
-      await loadOnboarding()
+      await Promise.all([loadOnboarding(), loadPlacementCandidates()])
+      const pkgText = formatPackageLabel(candidate.annualCtc, candidate.currency)
       setFeedback({
         type: 'success',
-        message: `${candidate.name} promoted to active Day-1 Onboarding with agreed CTC of ₹${(candidate.annualCtc / 100000).toFixed(1)} LPA!`,
+        message:
+          pkgText !== 'Package TBD'
+            ? `${candidate.name} promoted to active Day-1 Onboarding with agreed package of ${pkgText}!`
+            : `${candidate.name} promoted to active Day-1 Onboarding!`,
       })
       setActiveTab('pipelines')
     } catch (err: any) {
@@ -551,19 +416,69 @@ export default function OnboardingPage() {
 
   // Filtered salary profiles
   const displayProfiles = React.useMemo(() => {
-    const list = salaryProfiles.length > 0 ? salaryProfiles : DEFAULT_TEMPLATES
-    return list.map(p => {
-      const def = DEFAULT_TEMPLATES.find(d => d.country === p.country || d.name === p.name)
-      return {
-        ...def,
-        ...p,
-        flag: def?.flag || (p.country === 'India' ? '🇮🇳' : p.country === 'UAE' ? '🇦🇪' : '🌐'),
-        earningsSummary: def?.earningsSummary || 'Basic 40% · HRA 40% · Conveyance ₹1,600 · Special Allowance',
-        statutorySummary: def?.statutorySummary || 'Statutory EPF / GPSSA & Withholding Deductions',
-        autoMatchRule: def?.autoMatchRule || `Auto-applied when candidate country is ${p.country}`,
-      }
-    })
+    return salaryProfiles.map(p => ({
+      ...p,
+      flag: p.country === 'India' ? '🇮🇳' : p.country === 'UAE' ? '🇦🇪' : '🌐',
+      earningsSummary: p.earningsSummary || p.name,
+      statutorySummary: p.statutorySummary || '',
+      autoMatchRule: p.autoMatchRule || (p.country ? `Applied when candidate country is ${p.country}` : ''),
+    }))
   }, [salaryProfiles])
+
+  const hireKey = (row: any) => String(row.id || row.email || '')
+  const preboardKey = (row: PreboardingCandidateData) => String(row.id || row.email || '')
+
+  const toggleSet = (setter: React.Dispatch<React.SetStateAction<Set<string>>>, id: string, checked: boolean) => {
+    setter((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }
+
+  const handleBulkDeleteHires = async () => {
+    const ids = Array.from(selectedHireIds).filter(Boolean)
+    if (!ids.length) return
+    if (!window.confirm(`Delete ${ids.length} selected candidate${ids.length === 1 ? '' : 's'}?`)) return
+    setBulkDeleting(true)
+    try {
+      for (const id of ids) await api.onboarding.delete(id)
+      setSelectedHireIds(new Set())
+      await loadOnboarding()
+      setFeedback({ type: 'success', message: `${ids.length} candidate${ids.length === 1 ? '' : 's'} deleted.` })
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Failed to delete selected candidates' })
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
+
+  const handleBulkDeletePreboarding = () => {
+    const ids = Array.from(selectedPreboardIds)
+    if (!ids.length) return
+    if (!window.confirm(`Delete ${ids.length} selected preboarding candidate${ids.length === 1 ? '' : 's'}?`)) return
+    setPreboardingList((prev) => prev.filter((row) => !selectedPreboardIds.has(preboardKey(row))))
+    setSelectedPreboardIds(new Set())
+    setFeedback({ type: 'success', message: `${ids.length} preboarding candidate${ids.length === 1 ? '' : 's'} removed.` })
+  }
+
+  const handleBulkDeleteTemplates = async () => {
+    const ids = Array.from(selectedTemplateIds).filter(Boolean)
+    if (!ids.length) return
+    if (!window.confirm(`Delete ${ids.length} selected salary template${ids.length === 1 ? '' : 's'}?`)) return
+    setBulkDeleting(true)
+    try {
+      for (const id of ids) await api.compensation.deleteProfile(id)
+      setSelectedTemplateIds(new Set())
+      await loadProfiles()
+      setFeedback({ type: 'success', message: `${ids.length} salary template${ids.length === 1 ? '' : 's'} deleted.` })
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err?.message || 'Failed to delete selected templates' })
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
 
   return (
     <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-4 py-4 md:px-6 md:py-5 pb-12">
@@ -602,7 +517,7 @@ export default function OnboardingPage() {
             className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-200"
           >
             <Upload className="size-3.5 mr-1 text-indigo-600" />
-            Bulk Import CSV
+            Bulk Import CSV / Excel
           </Button>
           <Button
             variant="default"
@@ -783,7 +698,7 @@ export default function OnboardingPage() {
               title={onboardingHires.length === 0 ? "No onboarding pipelines yet" : "No matching candidates"}
               description={
                 onboardingHires.length === 0
-                  ? "Start by adding a single candidate or importing a CSV roster. CTC and salary breakdowns will automatically resolve via your regional templates."
+                  ? "Start by adding a single candidate or importing a CSV or Excel file of candidates."
                   : "Try adjusting your search query or status filter to see other candidate records."
               }
               action={
@@ -793,7 +708,7 @@ export default function OnboardingPage() {
                       <UserPlus className="size-4 mr-1.5" /> Initiate Onboarding
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => setBulkOpen(true)}>
-                      <Upload className="size-4 mr-1.5" /> Bulk Import CSV
+                      <Upload className="size-4 mr-1.5" /> Bulk Import CSV / Excel
                     </Button>
                   </div>
                 ) : (
@@ -813,19 +728,21 @@ export default function OnboardingPage() {
                   {
                     id: 'select',
                     header: (
-                      <input
-                        type="checkbox"
-                        aria-label="Select all candidates"
-                        className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                      <HrmsSelectCheckbox
+                        label="Select all candidates"
+                        checked={filteredHires.length > 0 && filteredHires.every((row) => selectedHireIds.has(hireKey(row)))}
+                        onChange={(checked) => {
+                          setSelectedHireIds(checked ? new Set(filteredHires.map(hireKey).filter(Boolean)) : new Set())
+                        }}
                       />
                     ),
                     className: 'w-10 pr-0',
                     headerClassName: 'w-10 pr-0',
-                    cell: () => (
-                      <input
-                        type="checkbox"
-                        aria-label="Select candidate"
-                        className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                    cell: ({ row }) => (
+                      <HrmsSelectCheckbox
+                        label="Select candidate"
+                        checked={selectedHireIds.has(hireKey(row))}
+                        onChange={(checked) => toggleSet(setSelectedHireIds, hireKey(row), checked)}
                       />
                     ),
                   },
@@ -1005,6 +922,16 @@ export default function OnboardingPage() {
             </div>
             <div className="flex items-center gap-2">
               <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void loadPlacementCandidates()}
+                disabled={loadingPreboarding}
+                className="text-xs h-8 text-slate-700 border-slate-200 hover:bg-slate-100"
+              >
+                <RefreshCw className={`size-3.5 mr-1.5 text-slate-500 ${loadingPreboarding ? 'animate-spin' : ''}`} />
+                {loadingPreboarding ? 'Syncing…' : 'Sync Placements'}
+              </Button>
+              <Button
                 variant="default"
                 size="sm"
                 onClick={() => setAddPreboardingOpen(true)}
@@ -1025,11 +952,16 @@ export default function OnboardingPage() {
             </div>
           </div>
 
-          {preboardingList.length === 0 ? (
+          {loadingPreboarding && preboardingList.length === 0 ? (
+            <div className="py-16 text-center text-xs text-slate-500">
+              <RefreshCw className="size-7 mx-auto text-cyan-500 mb-2 animate-spin" />
+              <p className="font-semibold text-slate-800">Loading placed candidates for this tenant…</p>
+            </div>
+          ) : preboardingList.length === 0 ? (
             <div className="py-16 text-center text-xs text-slate-500">
               <Sparkles className="size-8 mx-auto text-cyan-400 mb-2" />
-              <p className="font-semibold text-slate-800">All preboarding candidates have been promoted to active pipelines</p>
-              <p className="text-slate-400 mt-0.5">Sync new candidates from Greenhouse, Lever, Ashby, or add via manual intake.</p>
+              <p className="font-semibold text-slate-800">No placed candidates pending onboarding</p>
+              <p className="text-slate-400 mt-0.5">Candidates moved to Placements in Recruitment for this tenant appear here automatically, or add one manually.</p>
             </div>
           ) : (
             <div className="w-full overflow-x-auto">
@@ -1040,19 +972,21 @@ export default function OnboardingPage() {
                   {
                     id: 'select',
                     header: (
-                      <input
-                        type="checkbox"
-                        aria-label="Select all candidates"
-                        className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                      <HrmsSelectCheckbox
+                        label="Select all candidates"
+                        checked={preboardingList.length > 0 && preboardingList.every((row) => selectedPreboardIds.has(preboardKey(row)))}
+                        onChange={(checked) => {
+                          setSelectedPreboardIds(checked ? new Set(preboardingList.map(preboardKey).filter(Boolean)) : new Set())
+                        }}
                       />
                     ),
                     className: 'w-10 pr-0',
                     headerClassName: 'w-10 pr-0',
-                    cell: () => (
-                      <input
-                        type="checkbox"
-                        aria-label="Select candidate"
-                        className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                    cell: ({ row }) => (
+                      <HrmsSelectCheckbox
+                        label="Select candidate"
+                        checked={selectedPreboardIds.has(preboardKey(row))}
+                        onChange={(checked) => toggleSet(setSelectedPreboardIds, preboardKey(row), checked)}
                       />
                     ),
                   },
@@ -1122,10 +1056,12 @@ export default function OnboardingPage() {
                             {row.stageLabel || row.stage}
                           </span>
                           <span className="text-xs font-bold font-mono text-slate-800">
-                            ₹{(row.annualCtc / 100000).toFixed(1)} LPA
-                            <span className="text-[10px] font-normal text-slate-400 ml-1">
-                              (₹{row.annualCtc?.toLocaleString('en-IN')})
-                            </span>
+                            {formatPackageLabel(row.annualCtc, row.currency)}
+                            {Number(row.annualCtc || 0) > 0 && String(row.currency || 'INR').toUpperCase() === 'INR' ? (
+                              <span className="text-[10px] font-normal text-slate-400 ml-1">
+                                (₹{Number(row.annualCtc).toLocaleString('en-IN')})
+                              </span>
+                            ) : null}
                           </span>
                         </div>
                       )
@@ -1265,8 +1201,8 @@ export default function OnboardingPage() {
                         <button
                           type="button"
                           onClick={() => {
-                            const match = salaryProfiles.find(p => p.country === row.country) || salaryProfiles[0] || DEFAULT_TEMPLATES[0]
-                            setSimulatingProfile(match)
+                            const match = salaryProfiles.find(p => p.country === row.country) || salaryProfiles[0]
+                            if (match) setSimulatingProfile(match)
                           }}
                           className="size-7 rounded-lg flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 transition-colors shadow-2xs"
                           title="Simulate CTC & Take-Home Breakdown"
@@ -1323,20 +1259,21 @@ export default function OnboardingPage() {
                 {
                   id: 'select',
                   header: (
-                    <input
-                      type="checkbox"
-                      aria-label="Select all templates"
-                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
-                      />
-                    
+                    <HrmsSelectCheckbox
+                      label="Select all templates"
+                      checked={displayProfiles.length > 0 && displayProfiles.every((row) => selectedTemplateIds.has(String(row.id)))}
+                      onChange={(checked) => {
+                        setSelectedTemplateIds(checked ? new Set(displayProfiles.map((row) => String(row.id)).filter(Boolean)) : new Set())
+                      }}
+                    />
                   ),
                   className: 'w-10 pr-0',
                   headerClassName: 'w-10 pr-0',
-                  cell: () => (
-                    <input
-                      type="checkbox"
-                      aria-label="Select template"
-                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                  cell: ({ row }) => (
+                    <HrmsSelectCheckbox
+                      label="Select template"
+                      checked={selectedTemplateIds.has(String(row.id))}
+                      onChange={(checked) => toggleSet(setSelectedTemplateIds, String(row.id), checked)}
                     />
                   ),
                 },
@@ -1370,7 +1307,7 @@ export default function OnboardingPage() {
                   header: 'Currency',
                   cell: ({ row }) => (
                     <span className="font-mono text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200/70 px-2 py-0.5 rounded">
-                      {row.currencyCode} ({row.currencyCode === 'INR' ? '₹' : row.currencyCode === 'AED' ? 'د.إ' : '$'})
+                      {row.currencyCode}
                     </span>
                   )
                 },
@@ -1388,13 +1325,7 @@ export default function OnboardingPage() {
                   header: 'Earnings Formula',
                   cell: ({ row }) => (
                     <span className="text-[13px] text-slate-600 font-normal">
-                      {row.country === 'India'
-                        ? 'Basic 40% · HRA 40% · Conveyance'
-                        : row.country === 'UAE'
-                          ? 'Basic 60% · Housing 25% · Utility'
-                          : row.country === 'United States'
-                            ? 'Base 85% · Healthcare 10%'
-                            : '100% Direct Retainer'}
+                      {row.earningsSummary || '—'}
                     </span>
                   )
                 },
@@ -1403,13 +1334,7 @@ export default function OnboardingPage() {
                   header: 'Statutory Rules',
                   cell: ({ row }) => (
                     <span className="text-[13px] text-slate-600 font-normal">
-                      {row.country === 'India'
-                        ? 'EPF 12% · Gratuity · TDS'
-                        : row.country === 'UAE'
-                          ? 'GPSSA 5% EE / 12.5% ER · EOSB'
-                          : row.country === 'United States'
-                            ? 'FICA 7.65% · W-4'
-                            : 'W-8BEN Compliant (0% Local)'}
+                      {row.statutorySummary || '—'}
                     </span>
                   )
                 },
@@ -1488,20 +1413,21 @@ export default function OnboardingPage() {
                 {
                   id: 'select',
                   header: (
-                    <input
-                      type="checkbox"
-                      aria-label="Select all channels"
-                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
-                      />
-                    
+                    <HrmsSelectCheckbox
+                      label="Select all channels"
+                      checked={INTAKE_CHANNELS.length > 0 && INTAKE_CHANNELS.every((row) => selectedChannelIds.has(row.id))}
+                      onChange={(checked) => {
+                        setSelectedChannelIds(checked ? new Set(INTAKE_CHANNELS.map((row) => row.id)) : new Set())
+                      }}
+                    />
                   ),
                   className: 'w-10 pr-0',
                   headerClassName: 'w-10 pr-0',
-                  cell: () => (
-                    <input
-                      type="checkbox"
-                      aria-label="Select channel"
-                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-0 focus:ring-offset-0 cursor-pointer"
+                  cell: ({ row }) => (
+                    <HrmsSelectCheckbox
+                      label="Select channel"
+                      checked={selectedChannelIds.has(row.id)}
+                      onChange={(checked) => toggleSet(setSelectedChannelIds, row.id, checked)}
                     />
                   ),
                 },
@@ -1642,7 +1568,7 @@ export default function OnboardingPage() {
         onSave={handleSaveUpdatedCandidate}
         onCopyUploadLink={handleCopyUploadLink}
       />
-      <BulkImportModal open={bulkOpen} onClose={() => setBulkOpen(false)} onImported={handleSaved} />
+      <BulkImportModal mode="candidates" open={bulkOpen} onClose={() => setBulkOpen(false)} onImported={handleSaved} />
       <GraduationConfirmModal
         open={Boolean(graduationConfirmHire)}
         hire={graduationConfirmHire}
@@ -1671,6 +1597,39 @@ export default function OnboardingPage() {
           setDrawerOpen(true)
         }}
       />
+      {activeTab === 'pipelines' && (
+        <HrmsBulkBar
+          count={selectedHireIds.size}
+          noun="candidate"
+          deleting={bulkDeleting}
+          onDelete={handleBulkDeleteHires}
+          onClear={() => setSelectedHireIds(new Set())}
+        />
+      )}
+      {activeTab === 'preboarding' && (
+        <HrmsBulkBar
+          count={selectedPreboardIds.size}
+          noun="candidate"
+          onDelete={handleBulkDeletePreboarding}
+          onClear={() => setSelectedPreboardIds(new Set())}
+        />
+      )}
+      {activeTab === 'templates' && (
+        <HrmsBulkBar
+          count={selectedTemplateIds.size}
+          noun="template"
+          deleting={bulkDeleting}
+          onDelete={handleBulkDeleteTemplates}
+          onClear={() => setSelectedTemplateIds(new Set())}
+        />
+      )}
+      {activeTab === 'sources' && (
+        <HrmsBulkBar
+          count={selectedChannelIds.size}
+          noun="channel"
+          onClear={() => setSelectedChannelIds(new Set())}
+        />
+      )}
     </div>
   )
 }

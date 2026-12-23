@@ -60,11 +60,11 @@ export function GraduationConfirmModal({ open, hire, onClose, onConfirm }: Props
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
+      className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl bg-white shadow-2xl p-6 md:p-7 animate-in zoom-in-95 duration-150"
+        className="h-full relative w-full max-w-lg bg-white p-6 md:p-7 max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button

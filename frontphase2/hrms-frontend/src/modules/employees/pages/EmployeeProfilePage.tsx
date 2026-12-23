@@ -73,8 +73,8 @@ export function EmployeeProfilePage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const id = params.id as string
-  const { employees, currentUserRole, updateEmployee, hasAction, sessionReady } = useStore()
-  const canEditCompensation = currentUserRole === 'HR' || currentUserRole === 'Superadmin'
+  const { employees, currentUserRole, updateEmployee, hasAction, sessionReady, refreshEmployees } = useStore()
+  const canEditCompensation = currentUserRole === 'HR' || currentUserRole === 'Superadmin' || currentUserRole === 'Manager' || hasAction('employees_edit')
   const canEdit = hasAction('employees_edit') || canEditCompensation
 
   const [activeTab, setActiveTab] = React.useState<TabType>(() => parseTab(searchParams.get('tab')))
@@ -85,6 +85,7 @@ export function EmployeeProfilePage() {
   const [profileLoading, setProfileLoading] = React.useState(true)
   const [fetchedEmployee, setFetchedEmployee] = React.useState<Employee | null>(null)
   const [workLocations, setWorkLocations] = React.useState<{ id: string; name: string }[]>([])
+  const [orgUnits, setOrgUnits] = React.useState<{ id: string; name: string }[]>([])
   const [customFieldDefs, setCustomFieldDefs] = React.useState<CustomFieldDefinitionItem[]>([])
   const [customFieldValues, setCustomFieldValues] = React.useState<Record<string, any>>({})
   const [editForm, setEditForm] = React.useState({
@@ -95,6 +96,10 @@ export function EmployeeProfilePage() {
     designation: '',
     department: '',
     locationId: '',
+    orgUnitId: '',
+    reportsToUserId: '',
+    joiningDate: '',
+    dateOfBirth: '',
     status: 'ACTIVE',
     allowWebPunch: true,
   })
@@ -154,6 +159,10 @@ export function EmployeeProfilePage() {
                 : 'Inactive',
           manager: raw.manager || 'Unassigned',
           hasLogin: Boolean(raw.user?.email || raw.userId),
+          phone: raw.phone || null,
+          joiningDate: raw.joiningDate || null,
+          dateOfBirth: raw.dateOfBirth || null,
+          reportsToUserId: raw.reportsToUserId || null,
           locationId: raw.locationId || raw.location?.id || null,
           locationName: raw.location?.name || null,
           orgUnitId: raw.orgUnitId || raw.orgUnit?.id || null,
@@ -251,14 +260,35 @@ export function EmployeeProfilePage() {
       }
     } catch {}
 
+    let phone = employee.phone || ''
+    let joiningDate = employee.joiningDate ? String(employee.joiningDate).slice(0, 10) : ''
+    let dateOfBirth = employee.dateOfBirth ? String(employee.dateOfBirth).slice(0, 10) : ''
+    let reportsToUserId = employee.reportsToUserId || ''
+    let orgUnitId = employee.orgUnitId || ''
+    try {
+      const detail = await api.employees.getById(employee.recordId || employee.id)
+      const raw = detail?.data || detail
+      if (raw) {
+        phone = raw.phone || phone
+        joiningDate = raw.joiningDate ? String(raw.joiningDate).slice(0, 10) : joiningDate
+        dateOfBirth = raw.dateOfBirth ? String(raw.dateOfBirth).slice(0, 10) : dateOfBirth
+        reportsToUserId = raw.reportsToUserId || reportsToUserId
+        orgUnitId = raw.orgUnitId || raw.orgUnit?.id || orgUnitId
+      }
+    } catch {}
+
     setEditForm({
-      firstName: parts[0] || '',
-      lastName: parts.slice(1).join(' ') || '',
+      firstName: employee.firstName || parts[0] || '',
+      lastName: employee.lastName || parts.slice(1).join(' ') || '',
       email: employee.email || '',
-      phone: '',
+      phone,
       designation: employee.designation || '',
       department: employee.department || '',
       locationId: employee.locationId || '',
+      orgUnitId,
+      reportsToUserId,
+      joiningDate,
+      dateOfBirth,
       status: employee.status === 'Active' ? 'ACTIVE' : employee.status === 'On Leave' ? 'ON_LEAVE' : 'INACTIVE',
       allowWebPunch,
     })
@@ -267,15 +297,18 @@ export function EmployeeProfilePage() {
     setIsEditOpen(true)
 
     try {
-      const [locRes, defsRes] = await Promise.all([
+      const [locRes, defsRes, orgRes] = await Promise.all([
         api.locations.getAll(true),
         api.customFields.list(false),
+        api.orgUnits.getTree(),
       ])
       const rows = Array.isArray(locRes?.data) ? locRes.data : []
       setWorkLocations(rows.map((loc: any) => ({ id: loc.id, name: loc.name })))
       if (Array.isArray(defsRes?.data)) {
         setCustomFieldDefs(defsRes.data)
       }
+      const units = Array.isArray(orgRes?.data) ? orgRes.data : []
+      setOrgUnits(units.map((u: any) => ({ id: u.id, name: u.name })))
     } catch {
       setWorkLocations([])
     }
@@ -294,6 +327,10 @@ export function EmployeeProfilePage() {
         designation: editForm.designation.trim(),
         department: editForm.department.trim(),
         locationId: editForm.locationId || null,
+        orgUnitId: editForm.orgUnitId || null,
+        reportsToUserId: editForm.reportsToUserId || null,
+        joiningDate: editForm.joiningDate || undefined,
+        dateOfBirth: editForm.dateOfBirth || null,
         status: editForm.status,
         customFields: customFieldValues,
       })
@@ -307,6 +344,7 @@ export function EmployeeProfilePage() {
       // Directly update custom fields on employee
       const empDbId = employee.recordId || employee.id
       await api.customFields.updateEmployeeValues(empDbId, customFieldValues).catch(() => {})
+      await refreshEmployees().catch(() => {})
 
       setIsEditOpen(false)
     } catch (err) {
@@ -574,7 +612,7 @@ export function EmployeeProfilePage() {
         )}
         {activeTab === 'history' && <EmployeeCareerHistoryTab employee={employee} />}
         {activeTab === 'compensation' && (
-          <EmployeeCompensationTab employeeId={employee.id} canEdit={canEditCompensation} />
+          <EmployeeCompensationTab employeeId={employee.id} canEdit={canEdit} />
         )}
         {activeTab === 'beneficiaries' && <EmployeeBeneficiariesTab employee={employee} />}
         {activeTab === 'tasks' && <EmployeeTasksTab employeeId={employee.id} />}
@@ -597,8 +635,8 @@ export function EmployeeProfilePage() {
       />
 
       {isEditOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-2xl bg-white shadow-xl max-h-screen flex flex-col overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <h3 className="text-base font-bold text-slate-900">Edit employee</h3>
               <button type="button" className="text-slate-400 hover:text-slate-700" onClick={() => setIsEditOpen(false)}>
@@ -631,6 +669,31 @@ export function EmployeeProfilePage() {
                   required
                   value={editForm.email}
                   onChange={(e) => setEditForm((p) => ({ ...p, email: e.target.value }))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-500">Phone</label>
+                  <Input
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-500">Joining date</label>
+                  <Input
+                    type="date"
+                    value={editForm.joiningDate}
+                    onChange={(e) => setEditForm((p) => ({ ...p, joiningDate: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">Date of birth</label>
+                <Input
+                  type="date"
+                  value={editForm.dateOfBirth}
+                  onChange={(e) => setEditForm((p) => ({ ...p, dateOfBirth: e.target.value }))}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -677,6 +740,40 @@ export function EmployeeProfilePage() {
                         {loc.name}
                       </option>
                     ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-500">Organization unit</label>
+                  <select
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    value={editForm.orgUnitId}
+                    onChange={(e) => setEditForm((p) => ({ ...p, orgUnitId: e.target.value }))}
+                  >
+                    <option value="">None</option>
+                    {orgUnits.map((unit) => (
+                      <option key={unit.id} value={unit.id}>
+                        {unit.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-500">Reporting manager</label>
+                  <select
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                    value={editForm.reportsToUserId}
+                    onChange={(e) => setEditForm((p) => ({ ...p, reportsToUserId: e.target.value }))}
+                  >
+                    <option value="">Unassigned</option>
+                    {employees
+                      .filter((emp) => emp.id !== employee.id && emp.recordId)
+                      .map((emp) => (
+                        <option key={emp.recordId} value={emp.recordId}>
+                          {emp.name} ({emp.id})
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>
@@ -776,7 +873,7 @@ export function EmployeeProfilePage() {
                 </div>
               )}
 
-              <div className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 space-y-1.5">
+              <div className="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3.5 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Laptop className="size-4 text-purple-600" />
@@ -820,9 +917,9 @@ export function EmployeeProfilePage() {
 
       {/* Pending Change Request Review Modal */}
       {selectedPendingRequest && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-xl bg-white shadow-2xl overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div className="flex items-center gap-2.5">
                 <div className="size-8 rounded-lg bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
                   <FileEdit className="size-4" />
@@ -922,7 +1019,7 @@ export function EmployeeProfilePage() {
             </div>
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3.5 bg-slate-50/50">
+            <div className="flex items-center justify-between border-t border-slate-100 px-6 py-3.5 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <Button
                 type="button"
                 variant="outline"

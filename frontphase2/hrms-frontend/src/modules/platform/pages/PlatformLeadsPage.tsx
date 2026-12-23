@@ -5,15 +5,11 @@ import { PageHeroBanner, SectionCard, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
 import { useStore } from '@/store/StoreProvider'
 
-const DEMO_LEADS = [
-  { company: 'Acme Health', contact: 'Riya Shah', email: 'riya@acmehealth.in', source: 'Inbound / website', stage: 'Demo booked' },
-  { company: 'Nexus Logistics', contact: 'Amit Kulkarni', email: 'amit@nexuslog.in', source: 'Referral', stage: 'Proposal sent' },
-  { company: 'Sunrise Pharma field force', contact: 'Neha Patel', email: 'neha@sunrisepharma.in', source: 'LinkedIn', stage: 'New lead' },
-]
+const LEADS: Array<{ company: string; contact: string; email: string; source: string; stage: string }> = []
 
 export function PlatformLeadsPage() {
   const { hasAction, currentUserRole } = useStore()
-  const { pageItems: pagedLeads, paginationProps: leadsPagination } = useClientPagination(DEMO_LEADS)
+  const { pageItems: pagedLeads, paginationProps: leadsPagination } = useClientPagination(LEADS)
   const canManage = hasAction('platform_manage_tenants')
 
   if (currentUserRole !== 'PlatformOwner' && !canManage) {
@@ -26,10 +22,10 @@ export function PlatformLeadsPage() {
         compact
         eyebrow="PLATFORM OWNER"
         title="Leads"
-        description="Pipeline of companies you are selling to. Demo rows for now — we can wire CRM fields when you specify them."
+        description="Pipeline of companies you are selling to."
       />
 
-      <SectionCard title="Demo pipeline">
+      <SectionCard title="Pipeline">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -42,15 +38,23 @@ export function PlatformLeadsPage() {
               </tr>
             </thead>
             <tbody>
-              {pagedLeads.map((lead) => (
-                <tr key={lead.email} className="border-b border-ds-neutral-100">
-                  <td className="py-2 pr-3 font-medium">{lead.company}</td>
-                  <td className="py-2 pr-3">{lead.contact}</td>
-                  <td className="py-2 pr-3 font-mono text-xs">{lead.email}</td>
-                  <td className="py-2 pr-3">{lead.source}</td>
-                  <td className="py-2">{lead.stage}</td>
+              {pagedLeads.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-ds-neutral-500">
+                    No leads yet.
+                  </td>
                 </tr>
-              ))}
+              ) : (
+                pagedLeads.map((lead) => (
+                  <tr key={lead.email} className="border-b border-ds-neutral-100">
+                    <td className="py-2 pr-3 font-medium">{lead.company}</td>
+                    <td className="py-2 pr-3">{lead.contact}</td>
+                    <td className="py-2 pr-3 font-mono text-xs">{lead.email}</td>
+                    <td className="py-2 pr-3">{lead.source}</td>
+                    <td className="py-2">{lead.stage}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

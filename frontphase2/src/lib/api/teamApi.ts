@@ -1315,6 +1315,7 @@ export async function createRole(payload: {
   color: string;
   permissionIds: string[];
   companyAccess?: { crm: string[]; recruitment: string[] };
+  peopleAccess?: import('../../types/team').PeopleAccessPayload;
 }) {
   const path = buildPath('/roles');
   const headers = getTeamAuthHeaders();
@@ -1344,6 +1345,7 @@ export async function updateRole(
     color?: string;
     permissionIds?: string[];
     companyAccess?: { crm: string[]; recruitment: string[] };
+    peopleAccess?: import('../../types/team').PeopleAccessPayload;
   },
 ) {
   const path = buildPath(`/roles/${id}`);

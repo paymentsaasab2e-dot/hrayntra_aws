@@ -1,6 +1,7 @@
 "use client"
 
 import { DepartmentField, DesignationField } from '@/modules/org/components/MasterDataFields'
+import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Button, Input, Select } from '@hryantra/ui'
@@ -17,7 +18,6 @@ import {
   Briefcase,
   AlertCircle,
   FileText,
-  Zap,
   ArrowRight,
   ExternalLink,
   GraduationCap,
@@ -35,6 +35,11 @@ export type DiscussionStage =
 
 export interface PreboardingCandidateData {
   id?: string
+  placementId?: string
+  candidateId?: string
+  placementStatus?: string
+  clientName?: string
+  currency?: string
   name: string
   email: string
   phone: string
@@ -88,90 +93,6 @@ const DISCUSSION_STAGES: { value: DiscussionStage; label: string; desc: string }
   { value: 'READY_TO_JOIN', label: 'BGV Cleared · Ready to Join', desc: 'All statutory checks verified, day-1 induction ready' },
 ]
 
-const QUICK_PRESETS = [
-  {
-    label: '⚡ Senior SDE · ₹28 LPA (India IT · BGV Verified)',
-    data: {
-      name: 'Aditya Verma',
-      email: 'aditya.verma@outlook.com',
-      phone: '+91 98450 11982',
-      role: 'Senior Staff SDE',
-      department: 'Engineering',
-      source: 'Greenhouse ATS',
-      atsCandidateId: 'GH-8942',
-      stage: 'READY_TO_JOIN' as DiscussionStage,
-      offerPackage: '₹28,00,000 Annual CTC (28 LPA)',
-      annualCtc: 2800000,
-      country: 'India',
-      city: 'Bengaluru',
-      targetJoinDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
-      noticePeriodDays: 30,
-      panAadhaarStatus: 'VERIFIED' as VerificationState,
-      panNumber: 'ABCDE1234F',
-      relievingLetterStatus: 'VERIFIED' as VerificationState,
-      uanNumber: '100982341234',
-      educationStatus: 'VERIFIED' as VerificationState,
-      bankDetailsStatus: 'VERIFIED' as VerificationState,
-      bgvStatus: 'VERIFIED' as VerificationState,
-      discussionNotes: 'Offer signed and accepted. Relieving letter & Form 16 verified. BGV cleared by AuthBridge. Mac M3 provisioned.',
-    },
-  },
-  {
-    label: '⚡ Lead Product Designer · ₹24 LPA (Notice Period)',
-    data: {
-      name: 'Rhea Sengupta',
-      email: 'rhea.sengupta@gmail.com',
-      phone: '+91 99104 77312',
-      role: 'Lead Product Designer',
-      department: 'Product',
-      source: 'Lever ATS Sync',
-      atsCandidateId: 'LEV-502',
-      stage: 'OFFER_ACCEPTED' as DiscussionStage,
-      offerPackage: '₹24,00,000 Annual CTC (24 LPA)',
-      annualCtc: 2400000,
-      country: 'India',
-      city: 'Mumbai',
-      targetJoinDate: new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10),
-      noticePeriodDays: 30,
-      panAadhaarStatus: 'VERIFIED' as VerificationState,
-      panNumber: 'BNMKL9876Q',
-      relievingLetterStatus: 'IN_PROGRESS' as VerificationState,
-      uanNumber: '101238992111',
-      educationStatus: 'VERIFIED' as VerificationState,
-      bankDetailsStatus: 'IN_PROGRESS' as VerificationState,
-      bgvStatus: 'IN_PROGRESS' as VerificationState,
-      discussionNotes: 'Offer accepted. Serving 30 days notice with current employer. Awaiting relieving letter and cancelled cheque.',
-    },
-  },
-  {
-    label: '⚡ Finance Specialist · ₹12 LPA (Immediate Joiner)',
-    data: {
-      name: 'Karan Mehra',
-      email: 'karan.mehra@fintech.io',
-      phone: '+91 98201 66299',
-      role: 'Senior Finance Analyst',
-      department: 'Finance',
-      source: 'Internal Referral',
-      atsCandidateId: 'REF-109',
-      stage: 'DOCS_COLLECTION' as DiscussionStage,
-      offerPackage: '₹12,00,000 Annual CTC (12 LPA)',
-      annualCtc: 1200000,
-      country: 'India',
-      city: 'Pune',
-      targetJoinDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
-      noticePeriodDays: 15,
-      panAadhaarStatus: 'VERIFIED' as VerificationState,
-      panNumber: 'CVBNM4321P',
-      relievingLetterStatus: 'VERIFIED' as VerificationState,
-      uanNumber: '100456123789',
-      educationStatus: 'VERIFIED' as VerificationState,
-      bankDetailsStatus: 'VERIFIED' as VerificationState,
-      bgvStatus: 'VERIFIED' as VerificationState,
-      discussionNotes: 'Immediate joiner with completed relieving formalities. Ready for day-1 orientation.',
-    },
-  },
-]
-
 export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
   const [mounted, setMounted] = React.useState(false)
 
@@ -186,32 +107,27 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
     phone: '',
     role: '',
     department: 'Engineering',
-    source: 'Greenhouse ATS',
-    atsCandidateId: `GH-${Math.floor(1000 + Math.random() * 9000)}`,
+    source: 'Direct Sourcing',
+    atsCandidateId: '',
     stage: 'OFFER_ACCEPTED',
-    offerPackage: '₹24,00,000 Annual CTC (24 LPA)',
-    annualCtc: 2400000,
+    offerPackage: '',
+    annualCtc: 0,
     country: 'India',
-    city: 'Bengaluru',
-    targetJoinDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+    city: '',
+    targetJoinDate: '',
     noticePeriodDays: 30,
-    panAadhaarStatus: 'VERIFIED',
-    panNumber: 'ABCDE1234F',
-    relievingLetterStatus: 'IN_PROGRESS',
-    uanNumber: '100982341234',
-    educationStatus: 'VERIFIED',
-    bankDetailsStatus: 'IN_PROGRESS',
-    bgvStatus: 'IN_PROGRESS',
-    discussionNotes: 'Candidate in active pre-boarding verification and notice period tracking.',
+    panAadhaarStatus: 'NOT_INITIATED',
+    panNumber: '',
+    relievingLetterStatus: 'NOT_INITIATED',
+    uanNumber: '',
+    educationStatus: 'NOT_INITIATED',
+    bankDetailsStatus: 'NOT_INITIATED',
+    bgvStatus: 'NOT_INITIATED',
+    discussionNotes: '',
   })
   const [error, setError] = React.useState('')
 
   if (!open) return null
-
-  const applyPreset = (preset: typeof QUICK_PRESETS[0]) => {
-    setForm({ ...preset.data })
-    setError('')
-  }
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault()
@@ -237,7 +153,7 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
       id: `pre_${Date.now()}`,
       name: form.name.trim(),
       email: form.email.trim(),
-      phone: form.phone?.trim() || '+91 98000 00000',
+      phone: form.phone?.trim() || '',
       role: form.role.trim(),
       department: form.department || 'Engineering',
       source: form.source || 'Greenhouse ATS',
@@ -245,15 +161,15 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
       stage: form.stage || 'OFFER_ACCEPTED',
       stageLabel,
       offerPackage: form.offerPackage || '₹24,00,000 Annual CTC',
-      annualCtc: Number(form.annualCtc) || 2400000,
+      annualCtc: Number(form.annualCtc) || 0,
       country: form.country || 'India',
       city: form.city || 'Bengaluru',
       targetJoinDate: form.targetJoinDate || new Date().toISOString().slice(0, 10),
       noticePeriodDays: Number(form.noticePeriodDays) || 30,
       panAadhaarStatus: form.panAadhaarStatus || 'VERIFIED',
-      panNumber: form.panNumber || 'ABCDE1234F',
+      panNumber: form.panNumber || '',
       relievingLetterStatus: form.relievingLetterStatus || 'IN_PROGRESS',
-      uanNumber: form.uanNumber || '100982341234',
+      uanNumber: form.uanNumber || '',
       educationStatus: form.educationStatus || 'VERIFIED',
       bankDetailsStatus: form.bankDetailsStatus || 'IN_PROGRESS',
       bgvStatus: form.bgvStatus || 'IN_PROGRESS',
@@ -271,16 +187,16 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
   return typeof document !== 'undefined'
     ? createPortal(
         <div
-          className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-xs animate-in fade-in duration-200"
+          className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25"
           onClick={onClose}
         >
       {/* Modal Dialog */}
       <div
-        className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]"
+        className="h-full relative w-full max-w-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/80">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
           <div className="flex items-center gap-3">
             <div className="size-9 rounded-xl bg-cyan-100 text-cyan-800 flex items-center justify-center font-bold shadow-2xs">
               <Sparkles className="size-5" />
@@ -298,28 +214,8 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
           </button>
         </div>
 
-        {/* 1-Click Fast-Fill Presets Bar */}
-        <div className="px-6 py-2.5 bg-cyan-50/60 border-b border-cyan-100/80 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-bold text-cyan-900 flex items-center gap-1">
-            <Zap className="size-3 text-amber-500" />
-            1-Click Quick Presets:
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_PRESETS.map((p, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => applyPreset(p)}
-                className="text-[10px] font-semibold px-2 py-1 rounded-lg bg-white text-cyan-900 border border-cyan-200/80 hover:bg-cyan-100/70 transition-all shadow-2xs cursor-pointer"
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {/* Step Indicator Tabs */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 bg-slate-50/50">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
           <button
             type="button"
             onClick={() => setActiveStep(1)}
@@ -378,7 +274,7 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
                   <Input
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Aditya Verma"
+                    placeholder="Candidate full name"
                     className="h-8.5 rounded-xl text-xs"
                     required
                   />
@@ -423,6 +319,15 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
                     onChange={(e) => setForm({ ...form, phone: e.target.value })}
                     placeholder="+91 98450 11982"
                     className="h-8.5 rounded-xl text-xs font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Country</label>
+                  <HrmsCountryPicker
+                    value={form.country || 'India'}
+                    onChange={(countryName) => setForm({ ...form, country: countryName })}
+                    placeholder="Search country name"
                   />
                 </div>
 
@@ -514,7 +419,7 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
                     onChange={(e) => {
                       const val = e.target.value
                       const digits = val.replace(/[^0-9]/g, '')
-                      setForm({ ...form, offerPackage: val, annualCtc: digits ? Number(digits) * 100000 : 2400000 })
+                      setForm({ ...form, offerPackage: val, annualCtc: digits ? Number(digits) * 100000 : 0 })
                     }}
                     placeholder="e.g. ₹28,00,000 Annual CTC"
                     className="h-8.5 rounded-xl text-xs font-bold"
@@ -583,7 +488,7 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
                     </div>
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">1. Identity & Tax (PAN & Aadhaar)</span>
-                      <span className="text-[10px] text-slate-500 font-mono">PAN: {form.panNumber || 'ABCDE1234F'} · Aadhaar Linked</span>
+                      <span className="text-[10px] text-slate-500 font-mono">PAN: {form.panNumber || 'Not entered'} · Aadhaar Linked</span>
                     </div>
                   </div>
 
@@ -617,7 +522,7 @@ export function PreboardingCandidateModal({ open, onClose, onAdd }: Props) {
                     </div>
                     <div>
                       <span className="text-xs font-bold text-slate-900 block">2. Past Employment & Relieving Check</span>
-                      <span className="text-[10px] text-slate-500 font-mono">UAN: {form.uanNumber || '100982341234'} · Relieving Letter</span>
+                      <span className="text-[10px] text-slate-500 font-mono">UAN: {form.uanNumber || 'Not entered'} · Relieving Letter</span>
                     </div>
                   </div>
 

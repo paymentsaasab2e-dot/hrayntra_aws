@@ -33,6 +33,13 @@ type PermissionPickerProps = {
   moduleOrder?: string[];
   companyAccess?: RoleCompanyAccess;
   onCompanyAccessChange?: (next: RoleCompanyAccess) => void;
+  /** Limit the tick list to these catalog groups, e.g. CRM or Recruitment. */
+  visibleGroups?: string[];
+  showDashboardLevel?: boolean;
+  /** Drop the inner scroll so a parent drawer can own scrolling. */
+  flush?: boolean;
+  /** Tighter cards and two-column ticks for wide drawers. */
+  dense?: boolean;
 };
 
 export function PermissionPicker({
@@ -46,6 +53,10 @@ export function PermissionPicker({
   moduleOrder,
   companyAccess,
   onCompanyAccessChange,
+  visibleGroups,
+  showDashboardLevel = true,
+  flush = false,
+  dense = false,
 }: PermissionPickerProps) {
   const modules = moduleOrder?.length
     ? [...Object.keys(permissionsByModule)].sort((a, b) => {
@@ -84,10 +95,15 @@ export function PermissionPicker({
       return [{ group: null as string | null, description: null, modules: withPermissions }];
     }
 
+    const allowedGroups = visibleGroups?.length ? new Set(visibleGroups) : null;
     const remaining = new Set(withPermissions);
     const out: { group: string | null; description: string | null; modules: string[] }[] = [];
 
     for (const entry of RBAC_MODULE_GROUPS) {
+      if (allowedGroups && !allowedGroups.has(entry.group)) {
+        entry.modules.forEach((module) => remaining.delete(module));
+        continue;
+      }
       const groupModules = entry.modules.filter((module) => remaining.has(module));
       groupModules.forEach((module) => remaining.delete(module));
       if (groupModules.length) {
@@ -96,11 +112,11 @@ export function PermissionPicker({
     }
 
     const leftovers = withPermissions.filter((module) => remaining.has(module));
-    if (leftovers.length) {
+    if (leftovers.length && !allowedGroups) {
       out.push({ group: 'Other', description: null, modules: leftovers });
     }
     return out;
-  }, [filteredByModule, moduleOrder, modules]);
+  }, [filteredByModule, moduleOrder, modules, visibleGroups]);
 
   const syncPeopleWithTeam = (next: Set<string>) => {
     const nameToId = findPermissionIdsByNames(permissionsByModule, [
@@ -220,15 +236,24 @@ export function PermissionPicker({
     );
   }
 
+  if (!sections.length) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-200 bg-white px-4 py-6 text-center">
+        <p className="text-sm font-semibold text-slate-800">No permissions in this tab</p>
+      </div>
+    );
+  }
+
   return (
-    <div className={`space-y-4 overflow-y-auto ${maxHeightClass}`}>
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2">
+    <div className={flush ? 'space-y-3' : `space-y-4 overflow-y-auto ${maxHeightClass}`}>
+      {showDashboardLevel ? (
+      <div className={`rounded-xl border border-slate-200 bg-slate-50 ${dense ? 'p-3' : 'p-4'} space-y-2`}>
         <h4 className="text-sm font-semibold text-slate-900">Dashboard level</h4>
         <select
           value={dashboardLevel}
           onChange={(e) => setDashboardLevel(e.target.value as RoleDashboardLevelChoice)}
           disabled={disabled}
-          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+          className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
         >
           <option value="self">My work — assigned records only</option>
           <option value="department">My department — everyone in the department</option>
@@ -236,6 +261,7 @@ export function PermissionPicker({
           <option value="tenant">Whole tenant — all companies</option>
         </select>
       </div>
+      ) : null}
 
       {sections.map((section) => (
         <div key={section.group || 'all'} className="space-y-3">
@@ -271,7 +297,7 @@ export function PermissionPicker({
             const allSelected = modulePermissions.every((p) => selectedIds.has(p.id));
 
             return (
-              <div key={module} className="rounded-lg border border-slate-200 p-4 space-y-3">
+              <div key={module} className={`rounded-xl border border-slate-200 bg-white ${dense ? 'p-3' : 'p-4'} space-y-2`}>
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-semibold text-slate-900">{formatModuleLabel(module)}</h4>
@@ -290,16 +316,23 @@ export function PermissionPicker({
                     </button>
                   ) : null}
                 </div>
-                <div className="grid grid-cols-1 gap-1">
+                <div className={`grid gap-1 ${dense ? 'md:grid-cols-2' : 'grid-cols-1'}`}>
                   {modulePermissions.map((permission) => {
                     const description = formatPermissionDescription(
                       permission.permissionName,
                       permission.description,
                     );
                     return (
-                    <div key={permission.id} className="space-y-1">
+                    <div
+                      key={permission.id}
+                      className={`space-y-1 ${
+                        permission.permissionName === 'switch_companies' && switchSelected ? 'md:col-span-2' : ''
+                      }`}
+                    >
                     <label
-                      className={`flex items-start gap-2 rounded-lg p-2 transition-colors ${
+                      className={`flex items-start gap-2 rounded-lg transition-colors ${
+                        dense ? 'px-2 py-1.5' : 'p-2'
+                      } ${
                         disabled
                           ? 'cursor-not-allowed opacity-60'
                           : 'cursor-pointer hover:bg-slate-50'

@@ -81,6 +81,11 @@ const baseSettingsNav: SettingsNavItem[] = [
     agencyOnly: true,
   },
   {
+    id: 'subscriptions',
+    label: 'Subscriptions',
+    icon: CreditCard,
+  },
+  {
     id: 'billing',
     label: 'Subscription & Plan',
     icon: CreditCard,
@@ -141,19 +146,22 @@ export function SettingsSidebar({
 
   const settingsNav = baseSettingsNav
     .filter((item) => {
-      // Free Jobs employers: Profile + Connectors (Communication & Integrations).
-      if (freeJobsOnly) return item.id === 'profile' || item.id === 'communication';
+      // Free Jobs employers: Profile, Connectors, and HQ subscription packs.
+      if (freeJobsOnly) {
+        return item.id === 'profile' || item.id === 'communication' || item.id === 'subscriptions';
+      }
       if (item.requiresBillingNav && !showBillingSection) return false;
       if (item.agencyOnly && !isAgencyMode) return false;
       if (item.superAdminOnly && !isSuperAdmin()) return false;
       if (item.anyPermissions && !hasAnyPermission(item.anyPermissions)) return false;
       return true;
     })
-    .map((item) =>
-      freeJobsOnly && item.id === 'communication'
-        ? { ...item, label: 'Connectors' }
-        : item,
-    );
+    .map((item) => {
+      if (freeJobsOnly && item.id === 'communication') return { ...item, label: 'Connectors' };
+      if (!freeJobsOnly && item.id === 'subscriptions') return null;
+      return item;
+    })
+    .filter((item): item is SettingsNavItem => Boolean(item));
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-b border-indigo-100/60 bg-white/90 backdrop-blur-md lg:w-[17.5rem] lg:border-b-0 lg:border-r">

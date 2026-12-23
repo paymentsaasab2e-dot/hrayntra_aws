@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import { Button, Input, ModalWrapper, SectionCard, Select, Textarea } from '@hryantra/ui'
-import { Eye, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Eye, Pencil, Plus, Trash2 } from 'lucide-react'
 import { api } from '@/shared/api'
 import { useStore } from '@/store/StoreProvider'
 import {
@@ -51,7 +51,6 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState('')
   const [notice, setNotice] = React.useState('')
-  const [seeding, setSeeding] = React.useState(false)
 
   const [previewEmployeeId, setPreviewEmployeeId] = React.useState('')
   const [previewHtml, setPreviewHtml] = React.useState('')
@@ -114,20 +113,6 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
     patchConfig({ extraFields: list })
   }
 
-  const handleSeed = async () => {
-    setSeeding(true)
-    setNotice('')
-    try {
-      const res = await api.letters.seedTemplates()
-      setNotice(res.message || 'Standard templates added')
-      onChanged()
-    } catch (e: any) {
-      setNotice(e.message || 'Could not add standard templates')
-    } finally {
-      setSeeding(false)
-    }
-  }
-
   const handleSave = async () => {
     if (!editor) return
     setSaving(true)
@@ -187,10 +172,6 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
       title="Letter templates"
       titleAction={
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={handleSeed} disabled={seeding}>
-            <Sparkles className="size-3.5" />
-            {seeding ? 'Adding…' : 'Add standard letters'}
-          </Button>
           <Button size="sm" onClick={openNew}>
             <Plus className="size-3.5" /> New template
           </Button>
@@ -203,8 +184,7 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
         <p className="py-12 text-center text-sm text-slate-500">Loading…</p>
       ) : templates.length === 0 ? (
         <p className="py-12 text-center text-sm text-slate-500">
-          No templates yet. Use “Add standard letters” for offer, appointment, confirmation, increment, experience,
-          relieving and warning letters.
+          No templates yet. Create a letter template to get started.
         </p>
       ) : (
         <ul className="divide-y divide-slate-100">

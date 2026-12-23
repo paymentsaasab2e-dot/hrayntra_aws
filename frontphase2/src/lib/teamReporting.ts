@@ -86,7 +86,12 @@ export function mergeRolesWithDepartmentEmbedded(
       if (!link.role?.id) continue;
       const key = idStr(link.role.id);
       const existing = byId.get(key);
-      byId.set(key, existing ? { ...existing, ...link.role } : link.role);
+      byId.set(
+        key,
+        existing
+          ? { ...link.role, ...existing, peopleAccess: existing.peopleAccess ?? link.role.peopleAccess }
+          : link.role,
+      );
     }
   }
   return Array.from(byId.values());

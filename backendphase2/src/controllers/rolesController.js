@@ -20,10 +20,16 @@ import {
   stripViewAllCompaniesPermissionIds,
   assertSwitchCompaniesHavePicks,
 } from '../modules/role/roleCompanyAccess.service.js';
+import {
+  applyRolePeopleAccessToMembers,
+  decorateRolesWithPeopleAccess,
+  ensureSuperAdminPeopleAccess,
+  saveRolePeopleAccess,
+} from '../hrms/rolePeopleAccess.js';
 
 function getRolesCacheKey(page = 1, limit = 20) {
   const tenant = getActiveTenantDbName() || 'default';
-  return `roles:all:${tenant}:p${page}:l${limit}`;
+  return `roles:all:${tenant}:people:p${page}:l${limit}`;
 }
 
 function getRolesCachePattern() {
@@ -44,6 +50,7 @@ export async function getAllRoles(req, res) {
   try {
     await syncDefaultPermissions();
     await ensureSuperAdminHasAllPermissions();
+    await ensureSuperAdminPeopleAccess();
     await ensureDefaultSystemRoles();
     await syncDefaultRolePresets();
     await syncMissingRolePresetPermissions();
@@ -118,14 +125,16 @@ export async function getAllRoles(req, res) {
       return acc;
     }, {});
 
-    const rolesWithRelations = await decorateRolesWithCompanyAccess(
-      roles.map((role) => ({
-        ...role,
-        rolePermissions: permissionsByRole[role.id] || [],
-        _count: {
-          users: userCountByRole[role.id] || 0,
-        },
-      })),
+    const rolesWithRelations = await decorateRolesWithPeopleAccess(
+      await decorateRolesWithCompanyAccess(
+        roles.map((role) => ({
+          ...role,
+          rolePermissions: permissionsByRole[role.id] || [],
+          _count: {
+            users: userCountByRole[role.id] || 0,
+          },
+        })),
+      ),
     );
 
     if (isSuperAdminUser(req) && req?.user?.id) {
@@ -196,6 +205,7 @@ export async function getAllRoles(req, res) {
  */
 export async function getRoleById(req, res) {
   try {
+    await ensureSuperAdminPeopleAccess();
     const { id } = req.params;
 
     const role = await prisma.systemRole.findUnique({
@@ -225,7 +235,7 @@ export async function getRoleById(req, res) {
       });
     }
 
-    const [decorated] = await decorateRolesWithCompanyAccess([role]);
+    const [decorated] = await decorateRolesWithPeopleAccess(await decorateRolesWithCompanyAccess([role]));
     res.setHeader('Cache-Control', 'private, no-store');
     return res.status(200).json({
       success: true,
@@ -248,7 +258,7 @@ export async function createRole(req, res) {
   try {
     await syncDefaultPermissions();
 
-    const { roleName, description, color, permissionIds, companyAccess } = req.body;
+    const { roleName, description, color, permissionIds, companyAccess, peopleAccess } = req.body;
 
     // Validation
     if (!roleName || !color) {
@@ -317,6 +327,7 @@ export async function createRole(req, res) {
 
     // Fetch created role with permissions
     await saveRoleCompanyAccess(role.id, companyAccess);
+    await saveRolePeopleAccess(role.id, peopleAccess, roleName);
     const createdRoleRaw = await prisma.systemRole.findUnique({
       where: { id: role.id },
       include: {
@@ -327,7 +338,9 @@ export async function createRole(req, res) {
         },
       },
     });
-    const [decoratedCreated] = await decorateRolesWithCompanyAccess([createdRoleRaw]);
+    const [decoratedCreated] = await decorateRolesWithPeopleAccess(
+      await decorateRolesWithCompanyAccess([createdRoleRaw]),
+    );
     const createdRole = decoratedCreated || createdRoleRaw;
     await Promise.all([
       deleteCacheByPattern(getRolesCachePattern()),
@@ -386,7 +399,7 @@ export async function updateRole(req, res) {
     await syncDefaultPermissions();
 
     const { id } = req.params;
-    const { roleName, description, color, permissionIds, companyAccess } = req.body;
+    const { roleName, description, color, permissionIds, companyAccess, peopleAccess } = req.body;
 
     const existingRole = await prisma.systemRole.findUnique({
       where: { id },
@@ -475,6 +488,14 @@ export async function updateRole(req, res) {
     if (companyAccess !== undefined) {
       await saveRoleCompanyAccess(id, companyAccess);
     }
+    if (peopleAccess !== undefined) {
+      const savedPeopleAccess = await saveRolePeopleAccess(
+        id,
+        peopleAccess,
+        roleName || existingRole.roleName,
+      );
+      await applyRolePeopleAccessToMembers(id, savedPeopleAccess, roleName || existingRole.roleName);
+    }
 
     // Fetch updated role with permissions
     const updatedRoleRaw = await prisma.systemRole.findUnique({
@@ -487,7 +508,9 @@ export async function updateRole(req, res) {
         },
       },
     });
-    const [updatedRole] = await decorateRolesWithCompanyAccess([updatedRoleRaw]);
+    const [updatedRole] = await decorateRolesWithPeopleAccess(
+      await decorateRolesWithCompanyAccess([updatedRoleRaw]),
+    );
     await Promise.all([
       deleteCacheByPattern(getRolesCachePattern()),
       deleteCacheByPattern(getPermissionCachePattern()),

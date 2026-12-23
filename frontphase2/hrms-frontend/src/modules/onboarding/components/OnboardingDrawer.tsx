@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { api } from '@/shared/api'
 import { CtcCalculator } from '@/modules/compensation/components/CtcCalculator'
+import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 type Hire = {
   id?: string
@@ -507,7 +508,7 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
                   <Input
                     value={form.name}
                     onChange={(e) => patch('name', e.target.value)}
-                    placeholder="e.g. Priya Sharma"
+                    placeholder="Candidate full name"
                     className="h-8.5 rounded-xl border-slate-200/90 bg-slate-50/50 text-xs font-medium text-slate-900 focus:bg-white"
                   />
                 </div>
@@ -590,11 +591,10 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Country (Auto-matches CTC)</label>
-                  <Input
+                  <HrmsCountryPicker
                     value={form.country || ''}
-                    onChange={(e) => patch('country', e.target.value)}
-                    placeholder="India"
-                    className="h-8.5 rounded-xl border-slate-200/90 bg-slate-50/50 text-xs font-medium text-slate-900 focus:bg-white"
+                    onChange={(countryName) => patch('country', countryName)}
+                    placeholder="Search country name"
                   />
                 </div>
 

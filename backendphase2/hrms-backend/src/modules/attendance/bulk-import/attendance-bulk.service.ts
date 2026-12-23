@@ -43,13 +43,7 @@ export class AttendanceBulkService {
    * Generates a sample CSV structure for bulk attendance download
    */
   static getSampleTemplate(): string {
-    const header = 'employeeId,email,date,checkInTime,checkOutTime,remarks';
-    const sampleRows = [
-      'EMP-001,sarah.connor@hryantra.com,2026-11-01,09:00:00,18:00:00,Regular Day Shift',
-      'EMP-002,michael.chang@hryantra.com,2026-11-01,09:15:00,18:30:00,Biometric log import',
-      'EMP-003,david.wallace@hryantra.com,2026-11-01,10:00:00,15:00:00,Half day correction',
-    ];
-    return [header, ...sampleRows].join('\n');
+    return 'employeeId,email,date,checkInTime,checkOutTime,remarks';
   }
 
   /**

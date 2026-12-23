@@ -110,7 +110,7 @@ function formatDate(dateStr?: string | null): string {
 
 export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabProps) {
   const { currentUserRole, hasAction } = useStore()
-  const canEdit = currentUserRole === 'HR' || currentUserRole === 'Superadmin' || currentUserRole === 'Manager' || hasAction('employees_edit')
+  const canEdit = currentUserRole === 'HR' || currentUserRole === 'Superadmin' || currentUserRole === 'Manager' || currentUserRole === 'PlatformOwner' || hasAction('employees_edit')
 
   const [snapshot, setSnapshot] = React.useState<BeneficiarySnapshot | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -607,7 +607,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                   className={`rounded-xl border p-3.5 transition-colors ${
                     c.isPrimary
                       ? 'border-purple-200 bg-purple-50/30'
-                      : 'border-slate-200/90 bg-slate-50/50 hover:bg-slate-50'
+                      : 'border-slate-200/90 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -716,7 +716,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                 return (
                   <div
                     key={d.id}
-                    className="rounded-xl border border-slate-200/90 bg-slate-50/50 p-3.5 hover:bg-slate-50 transition-colors"
+                    className="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-3.5 hover:bg-slate-50 transition-colors"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
@@ -942,9 +942,9 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 1. Emergency Contact Modal ── */}
       {isEmergencyModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl overflow-hidden flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-lg bg-white shadow-xl overflow-hidden flex flex-col max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Phone className="size-4 text-purple-600" />
                 {editingEmergency ? 'Edit Emergency Contact' : 'Add Emergency Contact'}
@@ -969,7 +969,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                     required
                     value={contactName}
                     onChange={(e) => setContactName(e.target.value)}
-                    placeholder="e.g. Priya Sharma"
+                    placeholder="Full name"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -1066,9 +1066,9 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 2. Dependent Modal ── */}
       {isDependentModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-xl overflow-hidden flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-lg bg-white shadow-xl overflow-hidden flex flex-col max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Users className="size-4 text-purple-600" />
                 {editingDependent ? 'Edit Dependent' : 'Add Dependent (Family Member)'}
@@ -1212,9 +1212,9 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 3. Statutory Nominee Modal ── */}
       {isNomineeModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4 animate-in fade-in">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50/50">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-xl bg-white shadow-xl max-h-screen flex flex-col overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <HeartHandshake className="size-4 text-purple-600" />
@@ -1296,7 +1296,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                     required
                     value={nomName}
                     onChange={(e) => setNomName(e.target.value)}
-                    placeholder="e.g. Priya Sharma"
+                    placeholder="Full name"
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -1399,7 +1399,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                         required
                         value={nomGuardianName}
                         onChange={(e) => setNomGuardianName(e.target.value)}
-                        placeholder="e.g. Priya Sharma"
+                        placeholder="Full name"
                         className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                       />
                     </div>
@@ -1460,8 +1460,8 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
       {/* ── 4. Printable Statutory Compliance Summary Sheet Modal ── */}
       {isAuditModalOpen && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/50 p-4 animate-in fade-in">
-          <div className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-3xl bg-white shadow-2xl max-h-screen flex flex-col overflow-hidden border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -1492,7 +1492,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
             <div className="p-6 overflow-y-auto flex flex-col gap-6 text-xs text-slate-800">
               {/* Employee Header */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block">Employee ID</span>
                   <span className="font-bold text-slate-900">{snapshot?.employee.employeeId}</span>

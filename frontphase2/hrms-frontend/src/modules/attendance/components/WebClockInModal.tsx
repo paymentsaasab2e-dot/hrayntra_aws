@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   useWebClockIn,
   formatSecondsToHms,
@@ -116,6 +117,20 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
   const [selectedBreak, setSelectedBreak] = React.useState<BreakDefinition>(BREAK_DEFINITIONS[0])
   const [breakNote, setBreakNote] = React.useState<string>('')
 
+  React.useEffect(() => {
+    if (!isOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [isOpen, onClose])
+
   // Real-time wall clock
   React.useEffect(() => {
     const updateTime = () => {
@@ -134,7 +149,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
     return () => clearInterval(interval)
   }, [])
 
-  if (!isOpen) return null
+  if (!isOpen || typeof document === 'undefined') return null
 
   const isActive = status?.isActive ?? false
   const isOnBreak = status?.onBreak ?? false
@@ -154,12 +169,36 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
     setBreakNote('')
   }
 
-  return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-      <div className="relative w-full max-w-xl rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+  const punchMode = policy?.webPunchValidation || 'ANYWHERE'
+  const punchModeLabel =
+    punchMode === 'GPS_ONLY' ? 'GPS' : punchMode === 'IP_ONLY' ? 'Office IP' : punchMode === 'BOTH' ? 'GPS & IP' : 'Anywhere'
+  const gpsDenied = Boolean(geoError)
+  const gpsStatusLabel = geoCoords ? 'Ready' : detectingLocation ? 'Locating' : gpsDenied ? 'Denied' : 'Pending'
+  const gpsStatusClass = geoCoords
+    ? 'bg-emerald-100 text-emerald-800'
+    : gpsDenied
+      ? 'bg-rose-100 text-rose-800'
+      : 'bg-amber-100 text-amber-800'
+  const gpsDetail = geoCoords
+    ? `${geoCoords.lat.toFixed(5)}, ${geoCoords.lng.toFixed(5)}`
+    : gpsDenied
+      ? `${geoError}. Allow location for this site, then refresh GPS.`
+      : 'Detecting coordinates...'
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[400] flex justify-end bg-slate-900/25"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="web-clock-in-title"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div className="h-full relative flex w-full max-w-xl max-h-screen flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
         
         {/* Modal Top Header */}
-        <div className={`p-6 text-white shrink-0 transition-colors duration-300 ${
+        <div className={`shrink-0 p-4 text-white transition-colors duration-300 sm:p-5 ${
           isOnBreak 
             ? 'bg-gradient-to-r from-amber-900 via-orange-950 to-stone-900' 
             : 'bg-gradient-to-r from-purple-950 via-indigo-950 to-slate-900'
@@ -174,7 +213,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
                 {isOnBreak ? <Coffee className="size-6 animate-pulse" /> : <Laptop className="size-6" />}
               </div>
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
+                <h2 id="web-clock-in-title" className="text-lg font-bold tracking-tight text-white flex items-center gap-2">
                   {isOnBreak ? 'Break In Progress' : 'Web Clock-in & Attendance'}
                   <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                     isOnBreak
@@ -236,7 +275,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
         </div>
 
         {/* Modal Scrollable Body */}
-        <div className="p-6 overflow-y-auto space-y-5">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
           {/* Alerts */}
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 flex items-start justify-between gap-3 shadow-xs">
@@ -362,7 +401,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
                ========================================================================= */
             <>
               {/* Running Timers Card */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-5 shadow-xs">
+              <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-5 shadow-xs">
                 <div className="grid grid-cols-2 gap-4 divide-x divide-slate-200">
                   {/* Worked Today Timer */}
                   <div className="pr-4">
@@ -463,26 +502,18 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               {/* GPS Signal */}
-              <div className="rounded-lg border border-slate-100 bg-slate-50/80 p-2.5">
+              <div className="rounded-lg border border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-2.5">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-semibold text-slate-700 flex items-center gap-1.5">
                     <MapPin className="size-3.5 text-indigo-600" />
                     Browser GPS
                   </span>
-                  {geoCoords ? (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                      High Accuracy
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                      Pending
-                    </span>
-                  )}
+                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${gpsStatusClass}`}>
+                    {gpsStatusLabel}
+                  </span>
                 </div>
-                <div className="text-[11px] text-slate-600 font-mono truncate">
-                  {geoCoords
-                    ? `${geoCoords.lat.toFixed(5)}, ${geoCoords.lng.toFixed(5)}`
-                    : geoError || 'Detecting coordinates...'}
+                <div className={`text-[11px] ${gpsDenied && !geoCoords ? 'text-rose-700' : 'text-slate-600 font-mono truncate'}`}>
+                  {gpsDetail}
                 </div>
                 {geoCoords?.accuracy && (
                   <div className="text-[10px] text-slate-400 mt-0.5">
@@ -492,20 +523,24 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
               </div>
 
               {/* Office IP / Network */}
-              <div className="rounded-lg border border-slate-100 bg-slate-50/80 p-2.5">
+              <div className="rounded-lg border border-slate-100 bg-gradient-to-br from-white via-indigo-50/40 to-violet-50/30 p-2.5">
                 <div className="flex items-center justify-between mb-1">
                   <span className="font-semibold text-slate-700 flex items-center gap-1.5">
                     <Wifi className="size-3.5 text-indigo-600" />
                     Office IP / Network
                   </span>
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
-                    {policy?.webPunchValidation || 'GPS & IP'}
+                    {punchModeLabel}
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-600 font-medium">
-                  {policy?.webPunchValidation === 'ANYWHERE'
-                    ? 'Remote / WFH Allowed'
-                    : 'Corporate allowlist active'}
+                  {policy?.allowRemote || policy?.isWfhToday || punchMode === 'ANYWHERE'
+                    ? 'Remote / WFH allowed'
+                    : punchMode === 'IP_ONLY'
+                      ? 'Office network required'
+                      : punchMode === 'GPS_ONLY'
+                        ? 'Office GPS required'
+                        : 'Office GPS and network required'}
                 </div>
                 <div className="text-[10px] text-slate-400 mt-0.5">
                   Location: {status?.assignedLocation?.name || 'Main Office'}
@@ -669,6 +704,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
         )}
 
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

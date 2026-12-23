@@ -15,7 +15,21 @@ export function getCurrentPosition(): Promise<GeoCoords> {
           accuracy: pos.coords.accuracy,
         })
       },
-      (err) => reject(new Error(err.message || 'Unable to read GPS location')),
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(new Error('Location permission denied'))
+          return
+        }
+        if (err.code === err.POSITION_UNAVAILABLE) {
+          reject(new Error('Location unavailable'))
+          return
+        }
+        if (err.code === err.TIMEOUT) {
+          reject(new Error('Location request timed out'))
+          return
+        }
+        reject(new Error(err.message || 'Unable to read GPS location'))
+      },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
     )
   })

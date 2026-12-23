@@ -13,6 +13,7 @@ import { InvoiceTemplateSettings } from '../../components/settings/InvoiceTempla
 import { SecuritySettings } from '../../components/SecuritySettings';
 import { CustomizationSettings } from '../../components/CustomizationSettings';
 import { ProfileSettings } from '../../components/ProfileSettings';
+import { FreeJobsSubscriptionSettings } from '../../components/settings/FreeJobsSubscriptionSettings';
 
 import {
   isOrgBillingNavEnabled,
@@ -62,7 +63,9 @@ export default function SettingsPage() {
 
   const canSeeSection = useMemo(
     () => (section: string): boolean => {
-      if (freeJobsOnly) return section === 'profile' || section === 'communication';
+      if (freeJobsOnly) {
+        return section === 'profile' || section === 'communication' || section === 'subscriptions';
+      }
       switch (section) {
         case 'profile':
         case 'customization':
@@ -78,6 +81,8 @@ export default function SettingsPage() {
           return hasAnyPermission(['manage_settings']);
         case 'commission-slabs':
           return isAgencyMode && hasAnyPermission(['manage_settings']);
+        case 'subscriptions':
+          return freeJobsOnly;
         case 'billing':
           return true;
         case 'invoice-template':
@@ -124,6 +129,7 @@ export default function SettingsPage() {
       'alerts-management',
       'recruitment',
       'commission-slabs',
+      'subscriptions',
       'billing',
       'security',
       'customization',
@@ -174,6 +180,8 @@ export default function SettingsPage() {
         return <RecruitmentWorkflowSettings />;
       case 'commission-slabs':
         return <CommissionSlabSettings />;
+      case 'subscriptions':
+        return <FreeJobsSubscriptionSettings />;
       case 'billing':
         return <BillingSettings />;
       case 'invoice-template':
@@ -199,6 +207,7 @@ export default function SettingsPage() {
     'alerts-management': 'Alerts Management',
     recruitment: 'Recruitment workflow',
     'commission-slabs': 'Commission slabs',
+    subscriptions: 'Subscriptions',
     billing: 'Subscription & Plan',
     'invoice-template': 'Invoice template',
     security: 'Data & Security',

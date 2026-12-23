@@ -10,6 +10,7 @@ import { MasterDataManagement } from '@/modules/org/components/MasterDataManagem
 import { CustomFieldsSettings } from '@/modules/employees/components/CustomFieldsSettings'
 import { TemplatesHub } from '@/modules/templates/components/TemplatesHub'
 import { NotificationSettingsPanel } from '@/modules/notifications/components/NotificationSettingsPanel'
+import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
 
 type SettingsTab = 'templates' | 'master-data' | 'organization' | 'custom-fields' | 'leave' | 'attendance' | 'performance' | 'salary' | 'roles' | 'notifications'
 
@@ -28,6 +29,7 @@ export default function SettingsPage() {
     if (tab === 'notifications' || tab === 'email') setActiveTab('notifications')
   }, [])
   const [isSaving, setIsSaving] = React.useState(false)
+  const [primaryCurrency, setPrimaryCurrency] = React.useState('USD')
   const [showSuccess, setShowSuccess] = React.useState(false)
   const [policyRules, setPolicyRules] = React.useState<any>(null)
 
@@ -232,14 +234,7 @@ function OrganizationSettings({ onNavigateMasterData }: { onNavigateMasterData?:
           </FormFieldInput>
         </FormField>
         <FormField label="Primary Currency">
-          <FormFieldInput>
-            <Select defaultValue="USD">
-              <option value="USD">USD ($)</option>
-              <option value="INR">INR (₹)</option>
-              <option value="EUR">EUR (€)</option>
-              <option value="GBP">GBP (£)</option>
-            </Select>
-          </FormFieldInput>
+          <HrmsCurrencyPicker value={primaryCurrency} onChange={setPrimaryCurrency} />
         </FormField>
         <FormField label="Timezone">
           <FormFieldInput>

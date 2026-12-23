@@ -201,8 +201,8 @@ export function TimeOffPage() {
       )}
 
       {isHolidayModalOpen && canManageHolidays && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/30 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-ds-neutral-200 bg-white shadow-2xl">
+        <div className="fixed inset-0 z-[200] flex justify-end bg-slate-900/25">
+          <div className="h-full w-full max-w-lg border border-ds-neutral-200 bg-white shadow-2xl max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between border-b border-ds-neutral-200 px-6 py-4">
               <h3 className="text-lg font-semibold text-ds-brand-navy">Add Public Holiday</h3>
               <button

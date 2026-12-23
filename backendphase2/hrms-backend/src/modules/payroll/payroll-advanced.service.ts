@@ -752,7 +752,13 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       logger.warn('tenantCountryPack list skipped', { message: err?.message });
       custom = [];
     }
-    const mapped = custom.map((row) => ({
+    const hiddenBuiltinCodes = new Set(
+      custom.filter((row) => row.source === 'HIDDEN').map((row) => String(row.code || '').toUpperCase()),
+    );
+    const visibleBuiltin = builtin.filter((pack) => !hiddenBuiltinCodes.has(String(pack.code).toUpperCase()));
+    const mapped = custom
+      .filter((row) => row.source !== 'HIDDEN')
+      .map((row) => ({
       id: row.id,
       code: row.code,
       name: row.name,
@@ -775,7 +781,7 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
         : getDefaultComponentsForPack(row.baseEngine || 'IN'),
       commonWorkflows: builtin[0]?.commonWorkflows || [],
     }));
-    return [...builtin, ...mapped];
+    return [...visibleBuiltin, ...mapped];
   }
 
   static async createCountryPack(
@@ -804,12 +810,18 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       .replace(/[^A-Z0-9]/g, '')
       .slice(0, 8);
     if (!code || code.length < 2) throw new Error('Country code must be 2–8 letters (e.g. GB, DE, CA)');
-    if (['IN', 'AE', 'US', 'SG'].includes(code)) {
-      throw new Error(`${code} is a built-in pack — edit salary structures for that country instead`);
-    }
     const model = (prisma as any).tenantCountryPack;
     if (!model?.create) {
       throw new Error('Custom country packs need a backend restart (Prisma client outdated). Built-in IN/AE/US/SG still work for salary structures.');
+    }
+    if (['IN', 'AE', 'US', 'SG'].includes(code)) {
+      const hidden = await model.findFirst({ where: { tenantId, code, source: 'HIDDEN' } });
+      if (hidden) {
+        await model.delete({ where: { id: hidden.id } });
+        const restored = this.listPacks().find((pack) => pack.code === code);
+        return restored || hidden;
+      }
+      throw new Error(`${code} is a built-in pack — edit salary structures for that country instead`);
     }
     const existing = await model.findFirst({ where: { tenantId, code } });
     if (existing) throw new Error(`Country pack ${code} already exists`);
@@ -855,10 +867,41 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
   static async deleteCountryPack(tenantId: string, id: string) {
     const model = (prisma as any).tenantCountryPack;
     if (!model?.findFirst) throw new Error('Custom country packs need a backend restart (Prisma client outdated).');
-    const row = await model.findFirst({ where: { id, tenantId } });
-    if (!row) throw new Error('Custom country pack not found');
-    await model.delete({ where: { id } });
-    return { deleted: true, code: row.code };
+    const key = String(id || '').trim();
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(key);
+
+    if (isObjectId) {
+      const row = await model.findFirst({ where: { id: key, tenantId } });
+      if (!row) throw new Error('Country pack not found');
+      await model.delete({ where: { id: key } });
+      return { deleted: true, code: row.code };
+    }
+
+    const code = key.toUpperCase();
+    const existing = await model.findFirst({ where: { tenantId, code } });
+    if (existing && existing.source !== 'HIDDEN') {
+      await model.delete({ where: { id: existing.id } });
+      return { deleted: true, code };
+    }
+
+    if (['IN', 'AE', 'US', 'SG'].includes(code)) {
+      if (existing?.source === 'HIDDEN') return { deleted: true, code };
+      const builtin = getCountryPack(code);
+      await model.create({
+        data: {
+          tenantId,
+          code,
+          name: builtin.name || code,
+          currency: builtin.currency || 'INR',
+          currencySymbol: builtin.currencySymbol || builtin.currency || '',
+          source: 'HIDDEN',
+          baseEngine: code,
+        },
+      });
+      return { deleted: true, code, hidden: true };
+    }
+
+    throw new Error('Country pack not found');
   }
 
   static async upsertPayrollDocument(

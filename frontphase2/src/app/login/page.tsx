@@ -4,7 +4,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Eye, EyeOff } from 'lucide-react';
-import { apiLogin, apiConsumeImpersonationToken, formatAuthErrorMessage, getAccessToken, syncTenantDbName } from '../../lib/api';
+import { apiLogin, apiConsumeImpersonationToken, formatAuthErrorMessage, getAccessToken, isCachedFreeJobsWorkspace, syncOrgRecruitmentSummaryFromApi, syncTenantDbName } from '../../lib/api';
 import { buildLoginDevicePayload, clearIntentionalLogout, finalizeAuthAfterTokens } from '../../lib/sessionAuth';
 import { LoginSessionFlow } from '../../components/session/LoginSessionFlow';
 import { TrialExpiredLoginPrompt } from '../../components/trial/TrialExpiredLoginPrompt';
@@ -39,20 +39,28 @@ const BRAND_BLUE_DEEP = '#08428C';
  */
 function resolvePostLoginPath(raw: string | null | undefined): string {
   const path = String(raw || '').trim();
-  if (!path.startsWith('/') || path.startsWith('//') || path.includes('://')) {
-    return '/dashboard';
+  let next = '/dashboard';
+  if (path.startsWith('/') && !path.startsWith('//') && !path.includes('://')) {
+    const lower = path.toLowerCase();
+    next = path;
+    if (
+      lower === '/leads' ||
+      lower === '/login' ||
+      lower.startsWith('/leads/login') ||
+      lower.includes('/login') ||
+      lower.startsWith('/hq')
+    ) {
+      next = '/dashboard';
+    }
   }
-  const lower = path.toLowerCase();
+  // Free Jobs opens on Dashboard first. Jobs, Candidates, and Settings stay in the sidebar.
   if (
-    lower === '/leads' ||
-    lower === '/login' ||
-    lower.startsWith('/leads/login') ||
-    lower.includes('/login') ||
-    lower.startsWith('/hq')
+    isCachedFreeJobsWorkspace() &&
+    (next === '/dashboard' || next === '/job' || next === '/')
   ) {
-    return '/dashboard';
+    return '/recruitment';
   }
-  return path;
+  return next;
 }
 
 export default function LoginPage() {
@@ -115,7 +123,7 @@ export default function LoginPage() {
             requirePasswordReset: data.requirePasswordReset,
           });
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          window.location.href = '/dashboard';
+          window.location.href = resolvePostLoginPath('/dashboard');
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Invalid or expired access link';
           setError(message);
@@ -149,7 +157,9 @@ export default function LoginPage() {
           }
           window.history.replaceState(null, '', window.location.pathname + window.location.search);
           const redirectParam = new URLSearchParams(window.location.search).get('redirect');
-          window.location.href = resolvePostLoginPath(redirectParam);
+          void syncOrgRecruitmentSummaryFromApi({ force: true }).finally(() => {
+            window.location.href = resolvePostLoginPath(redirectParam);
+          });
           return;
         }
       } catch {

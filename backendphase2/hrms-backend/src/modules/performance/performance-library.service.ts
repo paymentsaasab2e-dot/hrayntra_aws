@@ -313,7 +313,9 @@ export class PerformanceLibraryService {
   /** Makes sure at least one active template exists (used when a cycle starts). */
   static async ensureTemplates(tenantId: string) {
     const count = await prisma.reviewTemplate.count({ where: { tenantId, status: 'ACTIVE' } });
-    if (count === 0) await this.seedStandard(tenantId);
+    if (count === 0) {
+      throw new Error('Create at least one active review template before starting a cycle');
+    }
   }
 
   /**

@@ -68,7 +68,7 @@ export function AssetDetailDrawer({ asset, allocations, onClose, onAssign }: Pro
   return (
     <div className="fixed inset-0 z-[200] flex justify-end bg-ds-brand-navy/30 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="w-full max-w-xl bg-white h-full shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-xl bg-white h-full shadow-2xl flex flex-col overflow-hidden max-h-screen border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}

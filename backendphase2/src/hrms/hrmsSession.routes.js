@@ -5,8 +5,20 @@
  */
 import express from 'express';
 import { authMiddleware } from '../middleware/auth.middleware.js';
+import { prisma } from '../config/prisma.js';
 import { getHqEnabledModules } from '../modules/setting/recruitmentMode.service.js';
 import { bridgeFromPhase2User, bridgeHrmsSessionInline } from './hrmsInlineBridge.js';
+import {
+  isTenantSuperAdminUser,
+  loadPeopleAccess,
+  memberHasPeopleAccess,
+  peopleAccessExplicitlyDisabled,
+  readPeopleAccessFromUser,
+  resolveHrmsRoleForMember,
+  resolvePeoplePermissionsForMember,
+  savePeopleAccess,
+  superAdminPeopleAccess,
+} from './peopleAccess.js';
 
 const router = express.Router();
 
@@ -38,15 +50,95 @@ router.get('/session', authMiddleware, async (req, res) => {
     }
 
     const secret = bridgeSecret();
-    const displayName =
-      req.user?.name ||
-      [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') ||
-      email;
     const tenantDbName = req.user?.tenantDbName || req.user?.orgId || null;
 
-    // 1) Preferred: mint from authenticated Phase 2 tenant user + store in tenant DB.
+    let dbUser = null;
     try {
-      const bridged = await bridgeFromPhase2User(req.user, { displayName, secret });
+      dbUser = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          firstName: true,
+          lastName: true,
+          designation: true,
+          department: true,
+          role: true,
+          systemRole: { select: { roleName: true } },
+        },
+      });
+    } catch (lookupErr) {
+      console.warn('[hrms-session] peopleAccess lookup failed:', lookupErr?.message || lookupErr);
+    }
+
+    const roleName =
+      dbUser?.systemRole?.roleName ||
+      req.user?.systemRole?.roleName ||
+      dbUser?.role ||
+      req.user?.role ||
+      '';
+    const superAdmin = isTenantSuperAdminUser(dbUser || req.user, roleName);
+    let peopleAccess =
+      (await loadPeopleAccess(req.user.id)) ||
+      readPeopleAccessFromUser(dbUser) ||
+      readPeopleAccessFromUser(req.user);
+    if (superAdmin) {
+      peopleAccess = superAdminPeopleAccess();
+      try {
+        await savePeopleAccess(req.user.id, peopleAccess);
+      } catch (saveErr) {
+        console.warn('[hrms-session] Super Admin People grant save failed:', saveErr?.message || saveErr);
+      }
+    }
+    const accessUser = {
+      ...(dbUser || req.user),
+      peopleAccess,
+      role: dbUser?.role || req.user?.role,
+      systemRole: { roleName: superAdmin ? 'Super Admin' : roleName },
+    };
+    const allowedByFlag = superAdmin || memberHasPeopleAccess(accessUser, roleName);
+
+    // Legacy members created before Team grants keep access if an HRMS user already exists.
+    // An explicit Team "off" still blocks SSO.
+    let allowedByLegacy = false;
+    if (!allowedByFlag && !peopleAccessExplicitlyDisabled(accessUser, roleName)) {
+      try {
+        const { findHrmsUserByEmail } = await import('./hrmsInlineBridge.js');
+        allowedByLegacy = Boolean(await findHrmsUserByEmail(tenantDbName, email));
+      } catch (legacyErr) {
+        console.warn('[hrms-session] legacy People lookup failed:', legacyErr?.message || legacyErr);
+      }
+    }
+
+    if (!allowedByFlag && !allowedByLegacy) {
+      return res.status(403).json({
+        success: false,
+        code: 'PEOPLE_ACCESS_REQUIRED',
+        message:
+          'People/HRMS access is not enabled for your account. Ask your Super Admin to grant it from Team → member settings.',
+      });
+    }
+
+    const displayName =
+      accessUser.name ||
+      [accessUser.firstName, accessUser.lastName].filter(Boolean).join(' ') ||
+      email;
+
+    const phase2User = {
+      ...req.user,
+      ...accessUser,
+      peopleAccess,
+      forcedHrmsRole: allowedByFlag ? resolveHrmsRoleForMember(accessUser, roleName) : null,
+      forcedHrmsPermissions: allowedByFlag
+        ? resolvePeoplePermissionsForMember(accessUser, roleName)
+        : null,
+      systemRole: { roleName },
+      tenantDbName,
+    };
+
+    try {
+      const bridged = await bridgeFromPhase2User(phase2User, { displayName, secret });
       return res.json({
         success: true,
         token: bridged.token,
@@ -56,15 +148,24 @@ router.get('/session', authMiddleware, async (req, res) => {
       });
     } catch (tenantErr) {
       console.warn('[hrms-session] tenant-user bridge failed:', tenantErr?.message || tenantErr);
+      if (req.user?.id && req.user?.email) {
+        return res.status(502).json({
+          success: false,
+          message: tenantErr?.message || 'HRMS session bridge failed for this tenant',
+          detail: {
+            tenant: tenantErr?.message || String(tenantErr),
+            tenantDbName,
+          },
+        });
+      }
     }
 
-    // 2) Fallback: shared-DB mongo lookup.
     try {
       const bridged = await bridgeHrmsSessionInline({
         email,
         displayName,
         secret,
-        phase2User: req.user,
+        phase2User,
       });
       return res.json({
         success: true,

@@ -22,6 +22,7 @@ router.post('/:id/change-requests', EmployeeController.submitChangeRequest);
 
 router.get('/:id/history', EmployeeController.getEmploymentHistory);
 router.post('/:id/history', authorize(['ADMIN', 'HR']), EmployeeController.addEmploymentHistoryMilestone);
+router.put('/:id/history/:historyId', authorize(['ADMIN', 'HR']), EmployeeController.updateEmploymentHistoryMilestone);
 router.delete('/:id/history/:historyId', authorize(['ADMIN', 'HR']), EmployeeController.deleteEmploymentHistoryMilestone);
 
 // Beneficiaries, Dependents, Emergency Contacts & Nominees
@@ -38,6 +39,7 @@ router.get('/celebrations/wishes', OrgChartController.getCelebrationWishes);
 router.get('/:id', EmployeeController.getById);
 
 // Only Admin and HR can create/update/delete employees
+router.post('/bulk', authorize(['ADMIN', 'HR']), EmployeeController.bulkCreate);
 router.post('/', authorize(['ADMIN', 'HR']), EmployeeController.create);
 router.put('/:id', authorize(['ADMIN', 'HR']), EmployeeController.update);
 router.delete('/:id', authorize(['ADMIN', 'HR']), EmployeeController.delete);

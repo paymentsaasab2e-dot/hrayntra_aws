@@ -6,6 +6,8 @@ import { CheckCircle2, XCircle, Eye, Check, X, Calendar, ChevronRight } from 'lu
 import { useStore } from '@/store/StoreProvider'
 import { LeaveRequest, LeaveStatus } from '../types'
 import { LeaveDetailDrawer } from './LeaveDetailDrawer'
+import { api } from '@/shared/api'
+import { HrmsBulkBar } from '@/shared/HrmsBulkBar'
 
 const formatDate = (d: string) =>
   new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
@@ -62,6 +64,7 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
   const [draftStatus, setDraftStatus] = React.useState<(typeof STATUS_OPTIONS)[number]>('All Status')
   const [selectedRequest, setSelectedRequest] = React.useState<LeaveRequest | null>(null)
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
+  const [bulkDeleting, setBulkDeleting] = React.useState(false)
   const [page, setPage] = React.useState(1)
   const [perPage, setPerPage] = React.useState(10)
 
@@ -123,6 +126,22 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
     if (next.has(id)) next.delete(id)
     else next.add(id)
     setSelectedIds(next)
+  }
+
+  const handleBulkDelete = async () => {
+    const ids = Array.from(selectedIds)
+    if (!ids.length) return
+    if (!window.confirm(`Delete ${ids.length} selected leave request${ids.length === 1 ? '' : 's'}?`)) return
+    setBulkDeleting(true)
+    try {
+      for (const id of ids) await api.leaves.cancel(id)
+      setSelectedIds(new Set())
+      window.location.reload()
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to delete selected leave requests')
+    } finally {
+      setBulkDeleting(false)
+    }
   }
 
   const handleAction = async (id: string, action: 'Approved' | 'Rejected', remark?: string) => {
@@ -341,6 +360,13 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
         onApprove={(id, remark) => handleAction(id, 'Approved', remark)}
         onReject={(id, remark) => handleAction(id, 'Rejected', remark)}
         canApprove={canApprove}
+      />
+      <HrmsBulkBar
+        count={selectedIds.size}
+        noun="request"
+        deleting={bulkDeleting}
+        onDelete={handleBulkDelete}
+        onClear={() => setSelectedIds(new Set())}
       />
     </>
   )

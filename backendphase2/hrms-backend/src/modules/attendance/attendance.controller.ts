@@ -367,5 +367,53 @@ export class AttendanceController {
       res.status(400).json({ success: false, message: error.message });
     }
   }
+
+  static async correctRecord(req: Request, res: Response) {
+    try {
+      if (!req.orgScope) {
+        return res.status(401).json({ success: false, message: 'Authentication required' });
+      }
+      const role = String((req as any).user?.role || '');
+      if (!['ADMIN', 'HR', 'MANAGER'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+      const updated = await AttendanceService.correctRecord(req.orgScope, String(req.params.id), req.body || {});
+      res.status(200).json({ success: true, message: 'Attendance record updated', data: updated });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async createManualRecord(req: Request, res: Response) {
+    try {
+      if (!req.orgScope) {
+        return res.status(401).json({ success: false, message: 'Authentication required' });
+      }
+      const role = String((req as any).user?.role || '');
+      if (!['ADMIN', 'HR', 'MANAGER'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+      const created = await AttendanceService.createManualRecord(req.orgScope, req.body || {});
+      res.status(201).json({ success: true, message: 'Attendance record created', data: created });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async deleteRecord(req: Request, res: Response) {
+    try {
+      if (!req.orgScope) {
+        return res.status(401).json({ success: false, message: 'Authentication required' });
+      }
+      const role = String((req as any).user?.role || '');
+      if (!['ADMIN', 'HR', 'MANAGER'].includes(role)) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+      await AttendanceService.deleteRecord(req.orgScope, String(req.params.id));
+      res.status(200).json({ success: true, message: 'Attendance record deleted' });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
 }
 

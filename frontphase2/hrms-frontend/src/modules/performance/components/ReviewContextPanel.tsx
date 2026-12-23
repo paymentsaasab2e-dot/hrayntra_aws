@@ -119,7 +119,7 @@ export function ReviewContextPanel({
 
       {empty ? (
         <p className="text-ds-caption text-ds-neutral-500">
-          No continuous feedback or talent placement yet. Use Feedback / Load demo on Talent if needed.
+          No continuous feedback or talent placement yet.
         </p>
       ) : (
         <div className="grid gap-2 md:grid-cols-2">

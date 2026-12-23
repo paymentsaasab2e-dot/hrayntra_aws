@@ -1,4 +1,4 @@
-import prisma from '../../shared/prisma';
+import prisma, { getActiveTenantDbName } from '../../shared/prisma';
 import bcrypt from 'bcryptjs';
 import { CompensationService } from '../compensation/compensation.service';
 import { PolicyService } from '../policies/policy.service';
@@ -46,7 +46,13 @@ export class OnboardingService {
     // Fail closed: no tenant → empty list (never leak across companies)
     if (!tenantId) return [];
 
-    const where: any = { tenantId };
+    const where: any = {
+      OR: [
+        { tenantId },
+        { tenantId: null },
+        { tenantId: { isSet: false } },
+      ],
+    };
     if (filters.status) where.status = filters.status;
 
     return prisma.onboardingHire.findMany({
@@ -95,7 +101,7 @@ export class OnboardingService {
       },
     });
 
-    if (tenantId && data.compensation) {
+    if (tenantId && data.compensation?.complianceProfileId) {
       await CompensationService.upsertCompensation(tenantId, {
         onboardingHireId: hire.id,
         ...data.compensation,
@@ -433,6 +439,251 @@ export class OnboardingService {
         message: userMessage,
       },
     };
+  }
+
+  static async getPlacementCandidates(tenantId?: string | null) {
+    // Fail closed: require active tenant DB so placements never leak across tenants.
+    const activeDb = getActiveTenantDbName();
+    if (!activeDb) return [];
+
+    const EXCLUDED_STATUSES = [
+      'CANCELLED',
+      'OFFER_REJECTED',
+      'NO_SHOW',
+      'DROPPED',
+      'WITHDRAWN',
+      'FAILED',
+      'REPLACED',
+    ];
+
+    const oidToString = (val: any): string => {
+      if (!val) return '';
+      if (typeof val === 'string') return val.trim();
+      if (typeof val === 'object') {
+        if (typeof val.$oid === 'string') return val.$oid.trim();
+        if (typeof val.toHexString === 'function') return val.toHexString();
+      }
+      return String(val).trim();
+    };
+
+    const dateToIso = (val: any): string | null => {
+      if (!val) return null;
+      if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString();
+      if (typeof val === 'string') {
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      }
+      if (typeof val === 'object' && val.$date) {
+        const raw =
+          typeof val.$date === 'object' && val.$date.$numberLong
+            ? Number(val.$date.$numberLong)
+            : val.$date;
+        const d = new Date(raw);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      }
+      return null;
+    };
+
+    const mapStage = (statusRaw: string): { stage: string; stageLabel: string } => {
+      const st = String(statusRaw || 'PENDING').toUpperCase();
+      switch (st) {
+        case 'JOINED':
+          return { stage: 'READY_TO_JOIN', stageLabel: 'Joined · Placement' };
+        case 'ACTIVE':
+          return { stage: 'READY_TO_JOIN', stageLabel: 'Active · Placement' };
+        case 'COMPLETED':
+          return { stage: 'READY_TO_JOIN', stageLabel: 'Completed · Placement' };
+        case 'JOINING_SCHEDULED':
+          return { stage: 'READY_TO_JOIN', stageLabel: 'Joining Scheduled' };
+        case 'OFFER_ACCEPTED':
+          return { stage: 'OFFER_ACCEPTED', stageLabel: 'Offer Accepted' };
+        case 'OFFER_SENT':
+          return { stage: 'OFFER_RELEASED', stageLabel: 'Offer Released' };
+        case 'REPLACEMENT_REQUIRED':
+          return { stage: 'SALARY_DISCUSSION', stageLabel: 'Replacement Required' };
+        default:
+          return { stage: 'SALARY_DISCUSSION', stageLabel: 'Placement Pending' };
+      }
+    };
+
+    let placements: any[] = [];
+    try {
+      const placementRes: any = await prisma.$runCommandRaw({
+        find: 'placements',
+        filter: {
+          $and: [
+            { $or: [{ deletedAt: null }, { deletedAt: { $exists: false } }] },
+            { status: { $nin: EXCLUDED_STATUSES } },
+          ],
+        },
+        sort: { updatedAt: -1, createdAt: -1 },
+        limit: 500,
+      });
+      placements = Array.isArray(placementRes?.cursor?.firstBatch)
+        ? placementRes.cursor.firstBatch
+        : [];
+    } catch (err: any) {
+      console.warn('[onboarding] Failed to query tenant placements:', err?.message || err);
+      return [];
+    }
+
+    if (!placements.length) return [];
+
+    const uniqueOids = (ids: string[]) =>
+      Array.from(new Set(ids.filter((id) => /^[a-fA-F0-9]{24}$/.test(id)))).map((id) => ({
+        $oid: id,
+      }));
+
+    const candidateOids = uniqueOids(placements.map((p) => oidToString(p.candidateId)));
+    const jobOids = uniqueOids(placements.map((p) => oidToString(p.jobId)));
+    const clientOids = uniqueOids(placements.map((p) => oidToString(p.clientId)));
+
+    const tenantScope = tenantId
+      ? { OR: [{ tenantId }, { tenantId: null }, { tenantId: { isSet: false } }] }
+      : {};
+
+    const [candRes, jobRes, clientRes, existingHires, existingEmployees] = await Promise.all([
+      candidateOids.length
+        ? prisma
+            .$runCommandRaw({ find: 'candidates', filter: { _id: { $in: candidateOids } }, limit: 500 })
+            .catch(() => null)
+        : Promise.resolve(null),
+      jobOids.length
+        ? prisma
+            .$runCommandRaw({ find: 'jobs', filter: { _id: { $in: jobOids } }, limit: 500 })
+            .catch(() => null)
+        : Promise.resolve(null),
+      clientOids.length
+        ? prisma
+            .$runCommandRaw({ find: 'clients', filter: { _id: { $in: clientOids } }, limit: 500 })
+            .catch(() => null)
+        : Promise.resolve(null),
+      tenantId
+        ? prisma.onboardingHire
+            .findMany({ where: tenantScope, select: { email: true } })
+            .catch(() => [])
+        : Promise.resolve([]),
+      tenantId
+        ? prisma.employee
+            .findMany({ where: tenantScope, select: { email: true } })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const toMap = (res: any) => {
+      const m = new Map<string, any>();
+      const batch = Array.isArray(res?.cursor?.firstBatch) ? res.cursor.firstBatch : [];
+      for (const doc of batch) {
+        const key = oidToString(doc?._id);
+        if (key) m.set(key, doc);
+      }
+      return m;
+    };
+
+    const candidatesById = toMap(candRes);
+    const jobsById = toMap(jobRes);
+    const clientsById = toMap(clientRes);
+
+    const onboardedEmails = new Set<string>();
+    for (const h of existingHires as any[]) {
+      const e = String(h?.email || '').trim().toLowerCase();
+      if (e) onboardedEmails.add(e);
+    }
+    for (const emp of existingEmployees as any[]) {
+      const e = String(emp?.email || '').trim().toLowerCase();
+      if (e) onboardedEmails.add(e);
+    }
+
+    const seenCandidateIds = new Set<string>();
+    const results: any[] = [];
+
+    for (const p of placements) {
+      const placementId = oidToString(p._id);
+      const candidateId = oidToString(p.candidateId);
+      if (!placementId || !candidateId) continue;
+      if (seenCandidateIds.has(candidateId)) continue;
+
+      const cand = candidatesById.get(candidateId);
+      if (!cand) continue;
+
+      const email = String(cand.email || '').trim();
+      const emailKey = email.toLowerCase();
+      if (emailKey && onboardedEmails.has(emailKey)) continue;
+
+      seenCandidateIds.add(candidateId);
+
+      const job = jobsById.get(oidToString(p.jobId)) || {};
+      const client = clientsById.get(oidToString(p.clientId)) || {};
+
+      const fullName =
+        [cand.firstName, cand.lastName].filter(Boolean).join(' ').trim() ||
+        email ||
+        'Placed Candidate';
+      const phone = String(cand.phone || '').trim();
+      const role = String(job.title || cand.currentTitle || 'Placed Role').trim();
+      const department = String(job.department || client.companyName || 'General').trim();
+      const country = String(job.country || cand.country || 'India').trim();
+      const jobCity = String(job.city || '').trim();
+      const candCity = String(cand.city || '').trim();
+      const city =
+        (jobCity && jobCity.toLowerCase() !== country.toLowerCase() ? jobCity : '') ||
+        (candCity && candCity.toLowerCase() !== country.toLowerCase() ? candCity : '') ||
+        String(client.city || '').trim() ||
+        jobCity ||
+        candCity ||
+        '';
+      const currency = String(p.currency || 'INR').trim().toUpperCase();
+      const annualCtc = Number(p.salaryOffered ?? p.salary ?? 0) || 0;
+      const rawJoinIso =
+        dateToIso(p.actualJoiningDate || p.joiningDate || p.startDate) || new Date().toISOString();
+      const targetJoinDate = rawJoinIso.slice(0, 10);
+      const joinMs = new Date(targetJoinDate).getTime();
+      const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+      const noticePeriodDays =
+        Number.isFinite(joinMs) && joinMs > todayMs
+          ? Math.max(0, Math.ceil((joinMs - todayMs) / (24 * 60 * 60 * 1000)))
+          : 0;
+
+      const { stage, stageLabel } = mapStage(p.status);
+      const clientName = String(client.companyName || '').trim();
+      const source = clientName ? `Placement · ${clientName}` : 'Recruitment Placement';
+
+      results.push({
+        id: `plc_${placementId}`,
+        placementId,
+        candidateId,
+        placementStatus: String(p.status || 'PENDING').toUpperCase(),
+        clientName: clientName || undefined,
+        name: fullName,
+        email,
+        phone,
+        role,
+        department,
+        source,
+        atsCandidateId: `PLC-${placementId.slice(-6).toUpperCase()}`,
+        stage,
+        stageLabel,
+        offerPackage: annualCtc > 0 ? `${currency} ${annualCtc.toLocaleString('en-US')}` : 'Package TBD',
+        annualCtc,
+        currency,
+        country,
+        city,
+        targetJoinDate,
+        noticePeriodDays,
+        discussionNotes:
+          String(p.notes || p.candidateOfferRemark || '').trim() ||
+          `Synced from Recruitment Placements (${String(p.status || 'PENDING').replace(/_/g, ' ')}).`,
+        bgvStatus: 'NOT_INITIATED',
+        panAadhaarStatus: 'NOT_INITIATED',
+        relievingLetterStatus: 'NOT_INITIATED',
+        educationStatus: 'NOT_INITIATED',
+        bankDetailsStatus: 'NOT_INITIATED',
+        docsSubmitted: 0,
+        docsTotal: 4,
+      });
+    }
+
+    return results;
   }
 
   static async delete(id: string, tenantId?: string | null) {

@@ -4,8 +4,9 @@ import React, { useState, useEffect } from 'react';
 import { Shield, UserCog } from 'lucide-react';
 import { toast } from 'sonner';
 import { updateRole } from '../../lib/api/teamApi';
-import type { SystemRole, Permission, RoleCompanyAccess } from '../../types/team';
+import type { PeopleAccessPayload, SystemRole, Permission, RoleCompanyAccess } from '../../types/team';
 import { emptyRoleCompanyAccess } from '../../types/team';
+import { isSuperAdminRoleName, peopleAccessFromRole } from '../../lib/peoplePermissions';
 import {
   buildFallbackPermissionsMap,
   isDashboardHiddenTickPermission,
@@ -13,6 +14,13 @@ import {
   RBAC_CATALOG_TOTAL,
 } from './permissionCatalog';
 import { PermissionPicker, selectedSetHasSwitchCompanies, companyAccessHasPicks } from './PermissionPicker';
+import { PeopleAccessSection } from './PeopleAccessSection';
+import {
+  CRM_ACCESS_GROUPS,
+  MemberRoleAccessTabs,
+  RECRUITMENT_ACCESS_GROUPS,
+  ROLE_ACCESS_TABS,
+} from './MemberRoleAccessTabs';
 import { DrawerFormShell, DrawerFormCancelButton } from '../drawers/DrawerFormShell';
 import {
   DrawerFieldLabel,
@@ -52,7 +60,7 @@ const colorClassMap: Record<string, string> = {
 };
 
 export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, permissions, onClose, onSuccess }) => {
-  const isSuperAdmin = role.roleName === 'Super Admin';
+  const isSuperAdmin = isSuperAdminRoleName(role.roleName);
   const effectivePermissions = React.useMemo(
     () => mergePermissionMaps(Object.keys(permissions || {}).length > 0 ? permissions : buildFallbackPermissionsMap()),
     [permissions]
@@ -64,14 +72,17 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
     color: role.color,
     selectedPermissions: new Set<string>(),
     companyAccess: emptyRoleCompanyAccess() as RoleCompanyAccess,
+    peopleAccess: { enabled: false, hrmsRole: null, permissions: null } as PeopleAccessPayload,
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [accessTab, setAccessTab] = useState<'crm' | 'recruitment' | 'hrms'>('crm');
 
   // Initialize selected permissions from role (Super Admin = all catalog permissions)
   useEffect(() => {
     if (!isOpen) return;
+    setAccessTab('crm');
     const selected = new Set<string>();
     if (isSuperAdmin) {
       Object.values(effectivePermissions).forEach((list) => {
@@ -94,6 +105,7 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
             recruitment: [...(role.companyAccess.recruitment || [])],
           }
         : emptyRoleCompanyAccess(),
+      peopleAccess: peopleAccessFromRole(role),
     }));
   }, [isOpen, role, isSuperAdmin, effectivePermissions]);
 
@@ -182,6 +194,7 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
         color: formData.color,
         permissionIds: Array.from(formData.selectedPermissions),
         companyAccess: formData.companyAccess,
+        peopleAccess: formData.peopleAccess,
       });
 
       toast.success('Role updated successfully');
@@ -211,6 +224,8 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
       title="Edit Role"
       subtitle={role.roleName}
       headerIcon={UserCog}
+      zBackdrop={200}
+      zPanel={210}
       footer={
         <>
           <DrawerFormCancelButton />
@@ -230,13 +245,14 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
       {isSuperAdmin ? (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4">
           <p className="text-sm text-red-800">
-            Super Admin has all <strong>{RBAC_CATALOG_TOTAL}</strong> permissions and cannot be modified.
+            Super Admin has all <strong>{RBAC_CATALOG_TOTAL}</strong> CRM and Recruitment permissions, plus full HRMS access, and cannot be modified.
           </p>
         </div>
       ) : null}
 
       <DrawerSectionCard title="Role Details" subtitle="Name, description, and badge color" icon={UserCog} accent="blue">
         <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <DrawerFieldLabel label="Role Name" required />
             <input
@@ -257,6 +273,7 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
               disabled={isSuperAdmin}
               className={`${DRAWER_FORM_INPUT} ${isSuperAdmin ? 'cursor-not-allowed bg-slate-50' : ''}`}
             />
+          </div>
           </div>
           <div>
             <DrawerFieldLabel label="Color" required />
@@ -283,8 +300,8 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
         </div>
       </DrawerSectionCard>
 
-      <DrawerSectionCard title="Permissions" subtitle="Module access for this role" icon={Shield} accent="violet">
-        <div className="space-y-4">
+      <DrawerSectionCard title="Permissions" subtitle="CRM, Recruitment, and HRMS access for this role" icon={Shield} accent="violet" allowSticky>
+        <div className="space-y-3">
           <div className="flex items-center justify-between">
             <DrawerFieldLabel label="Selected" />
             <span className="text-xs text-slate-500">
@@ -292,20 +309,37 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
             </span>
           </div>
           {errors.permissions && <p className="text-xs text-red-600">{errors.permissions}</p>}
-          <PermissionPicker
-            permissionsByModule={effectivePermissions}
-            selectedIds={formData.selectedPermissions}
-            onToggle={handlePermissionToggle}
-            onModuleSelectAll={handleModuleSelectAll}
-            onSelectionChange={(next) =>
-              setFormData((prev) => ({ ...prev, selectedPermissions: next }))
-            }
-            companyAccess={formData.companyAccess}
-            onCompanyAccessChange={(next) =>
-              setFormData((prev) => ({ ...prev, companyAccess: next }))
-            }
-            disabled={isSuperAdmin}
-          />
+          <MemberRoleAccessTabs tab={accessTab} onTabChange={setAccessTab} items={ROLE_ACCESS_TABS}>
+            {accessTab === 'hrms' ? (
+              <PeopleAccessSection
+                embedded
+                scope="role"
+                crmRoleName={formData.roleName}
+                value={formData.peopleAccess}
+                disabled={isSuperAdmin || isSubmitting}
+                onChange={(peopleAccess) => setFormData((prev) => ({ ...prev, peopleAccess }))}
+              />
+            ) : (
+              <PermissionPicker
+                permissionsByModule={effectivePermissions}
+                selectedIds={formData.selectedPermissions}
+                onToggle={handlePermissionToggle}
+                onModuleSelectAll={handleModuleSelectAll}
+                onSelectionChange={(next) =>
+                  setFormData((prev) => ({ ...prev, selectedPermissions: next }))
+                }
+                companyAccess={formData.companyAccess}
+                onCompanyAccessChange={(next) =>
+                  setFormData((prev) => ({ ...prev, companyAccess: next }))
+                }
+                disabled={isSuperAdmin}
+                flush
+                dense
+                showDashboardLevel={accessTab === 'crm'}
+                visibleGroups={accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS}
+              />
+            )}
+          </MemberRoleAccessTabs>
         </div>
       </DrawerSectionCard>
     </DrawerFormShell>

@@ -18,7 +18,6 @@ import { CountryPackManager } from '@/modules/payroll/components/CountryPackMana
 import { EmployeePayrollPanel } from '@/modules/payroll/components/EmployeePayrollPanel'
 import {
   RefreshCw,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
   Play,
@@ -141,7 +140,6 @@ function PayrollPageInner() {
   }
 
   const [loading, setLoading] = React.useState(true)
-  const [seeding, setSeeding] = React.useState(false)
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
 
   const [period, setPeriod] = React.useState(() => new Date().toISOString().slice(0, 7))
@@ -313,26 +311,6 @@ function PayrollPageInner() {
     return () => window.clearTimeout(t)
   }, [msg])
 
-  const seedDemo = async () => {
-    setSeeding(true)
-    setMsg(null)
-    try {
-      const res = await api.payroll.seedDemo()
-      const adv = res?.data?.advanced
-      setMsg({
-        text: `Demo connected · ${res?.data?.payslips || 0} payslips · revisions/claims/loans/holds linked · F&F ${inr(adv?.fnfNet || 0)}`,
-        type: 'success',
-      })
-      setSelectedRun(null)
-      await load()
-      switchMain('runs')
-    } catch (err: any) {
-      setMsg({ text: err?.message || 'Seed failed', type: 'error' })
-    } finally {
-      setSeeding(false)
-    }
-  }
-
   const processRegularRun = async (force = false) => {
     setRunning(true)
     setMsg(null)
@@ -355,7 +333,6 @@ function PayrollPageInner() {
   }
 
   const currentMain = MAIN_TABS.find((t) => t.key === main)!
-  const demoConnected = runs.length > 0 && profiles.length > 0
 
   return (
     <div className="mx-auto max-w-7xl space-y-5 p-6 pb-12">
@@ -369,21 +346,13 @@ function PayrollPageInner() {
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </Button>
-            <Button variant="outline" size="sm" disabled={seeding || loading} onClick={seedDemo}>
-              <Sparkles className="size-3.5" />
-              <span>{seeding ? 'Loading…' : demoConnected ? 'Reload demo' : 'Load demo data'}</span>
-            </Button>
           </div>
         }
       />
 
-      {!demoConnected && !loading && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-          <span>No payroll cycle data yet. Load demo to connect employees, structures, runs, holds, and F&amp;F in one go.</span>
-          <Button size="sm" onClick={seedDemo} disabled={seeding}>
-            <Sparkles className="size-3.5" />
-            Load demo data
-          </Button>
+      {!loading && runs.length === 0 && profiles.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+          <span>No payroll cycle data yet. Add employees and salary structures, then process a run.</span>
         </div>
       )}
 
@@ -499,7 +468,7 @@ function PayrollPageInner() {
                 {runs.length === 0 && (
                   <tr>
                     <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
-                      No payroll runs yet. Process a run for {period} or load demo data.
+                      No payroll runs yet. Process a run for {period}.
                     </td>
                   </tr>
                 )}
@@ -785,7 +754,7 @@ function PayrollPageInner() {
               </div>
             </div>
           ))}
-          {revisions.length === 0 && <Empty hint="No revisions — load demo or add one" />}
+          {revisions.length === 0 && <Empty hint="No revisions yet" />}
         </div>
       )}
 
@@ -831,7 +800,7 @@ function PayrollPageInner() {
               </div>
             </div>
           ))}
-          {investments.length === 0 && <Empty hint="No declarations — load demo" />}
+          {investments.length === 0 && <Empty hint="No declarations yet" />}
         </div>
       )}
 
@@ -1214,7 +1183,7 @@ function PayrollPageInner() {
                 category: claimCat,
                 amount: parseFloat(claimAmt),
                 description: claimDesc,
-                receiptUrl: '/uploads/receipt-demo.pdf',
+                receiptUrl: '',
               })
               setClaimModal(false)
               load()
