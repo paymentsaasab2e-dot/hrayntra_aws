@@ -31,6 +31,11 @@ function recalcProgress(tasks: { label: string; done: boolean }[]) {
   return { progress, status };
 }
 
+/** Avoid Prisma Malformed ObjectID 500s when :id is a path slug (e.g. workforce-planning). */
+function isMongoObjectId(value: string | null | undefined): boolean {
+  return /^[0-9a-fA-F]{24}$/.test(String(value || '').trim());
+}
+
 export interface GraduationOptions {
   createLogin?: boolean;
   password?: string;
@@ -63,6 +68,7 @@ export class OnboardingService {
   }
 
   static async getById(id: string, tenantId?: string | null) {
+    if (!isMongoObjectId(id)) return null;
     const hire = await prisma.onboardingHire.findUnique({
       where: { id },
       include: { compensation: { include: { complianceProfile: true } } },

@@ -187,7 +187,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[400] flex justify-end bg-slate-900/25"
+      className="fixed inset-0 z-[400] flex items-center justify-center bg-slate-950/60 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="web-clock-in-title"
@@ -195,7 +195,7 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="h-full relative flex w-full max-w-xl max-h-screen flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]">
+      <div className="relative flex w-full max-w-xl max-h-[min(92dvh,calc(100dvh-1.5rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         
         {/* Modal Top Header */}
         <div className={`shrink-0 p-4 text-white transition-colors duration-300 sm:p-5 ${
