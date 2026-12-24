@@ -16,6 +16,11 @@ import {
   esicEmployeeShare,
   computeGratuity,
 } from './statutory';
+import {
+  calculateEmployeePayroll,
+  DEFAULT_ENGINE_TABLES,
+  type SiteConfig,
+} from './engine';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -33,6 +38,29 @@ export interface CountryStatutoryInput {
   ptState?: string | null;
   /** Skip Indian statutory bonus accrual on off-cycle handled by caller */
   includeStatutoryBonus?: boolean;
+  /** Optional rule-engine overrides (CM / TD / custom sites) */
+  category?: string;
+  profileGroup?: string;
+  riskClass?: string;
+  region?: string;
+  city?: string;
+  companyCode?: string;
+  companyName?: string;
+  siteName?: string;
+  payBasis?: 'GROSS' | 'NET_FLAT';
+  leaveMode?: 'SEPARATE' | 'CONTINUE';
+  basicAmount?: number;
+  marginPct?: number;
+  vatPct?: number;
+  vatOn?: 'MARGIN' | 'TOTAL';
+  flatSocialRate?: number;
+  flatTaxRate?: number;
+  insurancePerPerson?: number;
+  unpaidDays?: number;
+  leaveDays?: number;
+  benefitInKind?: number;
+  advance?: number;
+  loan?: number;
 }
 
 export interface CountryStatutoryResult {
@@ -66,6 +94,98 @@ export function computeCountryStatutory(input: CountryStatutoryInput): CountrySt
   const lines: CountryStatutoryResult['lines'] = [];
 
   switch (pack.params.taxEngine) {
+    case 'RULE_ENGINE': {
+      const periodIso = `${input.year}-${String(input.month).padStart(2, '0')}-01`;
+      const site: SiteConfig = {
+        site: `${pack.code}-DEFAULT`,
+        company: input.companyCode || 'DEFAULT',
+        companyName: input.companyName || 'Company',
+        siteName: input.siteName || pack.name,
+        country: pack.code,
+        region: input.region || '',
+        city: input.city || '',
+        risk: input.riskClass || 'A',
+        period: periodIso,
+        payBasis: input.payBasis || 'GROSS',
+        leaveMode: input.leaveMode || 'CONTINUE',
+        margin: input.marginPct ?? 0,
+        vat: input.vatPct ?? 0,
+        vatOn: input.vatOn || 'MARGIN',
+        flatSocial: input.flatSocialRate ?? 0,
+        flatTax: input.flatTaxRate ?? 0,
+        insurance: input.insurancePerPerson ?? 0,
+        status: 'DRAFT',
+      };
+      const base = input.basicAmount != null && input.basicAmount > 0 ? input.basicAmount : basic;
+      const transport = Math.max(0, round2(input.monthlyGross - base));
+      const res = calculateEmployeePayroll(
+        {
+          emp: 'EMP',
+          name: 'Employee',
+          site,
+          category: input.category || 'EMPLOYEE',
+          profile: input.profileGroup || '',
+          hireDate: input.joiningDate ? input.joiningDate.toISOString().slice(0, 10) : null,
+        },
+        {
+          items: { BASE: base, ...(transport > 0 ? { TRANSPORT: transport } : {}) },
+          unpaidDays: input.unpaidDays || 0,
+          leaveDays: input.leaveDays || 0,
+          benefitInKind: input.benefitInKind || 0,
+          advance: input.advance || 0,
+          loan: input.loan || 0,
+        },
+        DEFAULT_ENGINE_TABLES
+      );
+
+      for (const cl of res.calcLines) {
+        if (cl.payer === 'EE') {
+          if (cl.kind === 'TAX') incomeTax = round2(incomeTax + cl.amount);
+          else if (cl.kind === 'FEE') localLevy = round2(localLevy + cl.amount);
+          else if (cl.kind === 'SOCIAL') socialEmployee = round2(socialEmployee + cl.amount);
+          lines.push({
+            code: cl.scheme,
+            name: `${cl.nameEn} (${cl.nameFr})`,
+            section: 'DEDUCTION',
+            amount: cl.amount,
+          });
+        } else if (cl.payer === 'ER') {
+          socialEmployer = round2(socialEmployer + cl.amount);
+          lines.push({
+            code: cl.scheme,
+            name: `${cl.nameEn} (${cl.nameFr})`,
+            section: 'EMPLOYER_CONTRIBUTION',
+            amount: cl.amount,
+          });
+        } else if (cl.payer === 'PROV') {
+          lines.push({
+            code: cl.scheme,
+            name: `${cl.nameEn} (${cl.nameFr})`,
+            section: 'PROVISION',
+            amount: cl.amount,
+          });
+        }
+      }
+
+      socialLabel = `${pack.code} Social (CNPS)`;
+      return {
+        countryCode: pack.code,
+        currency: res.currency,
+        packName: pack.name,
+        basic: res.basic,
+        incomeTax,
+        localLevy,
+        localLevyLabel: pack.params.localLevyLabel || null,
+        lwf: 0,
+        socialEmployee,
+        socialEmployer,
+        socialLabel,
+        statutoryBonus: 0,
+        taxEngine: pack.params.taxEngine,
+        socialEngine: pack.params.socialEngine,
+        lines,
+      };
+    }
     case 'IN_TDS':
       incomeTax = estimateMonthlyTds({
         monthlyGross: input.monthlyGross,

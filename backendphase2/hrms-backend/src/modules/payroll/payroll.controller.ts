@@ -652,4 +652,55 @@ export class PayrollController {
       res.status(400).json({ success: false, message: error.message });
     }
   }
+
+  static async enginePacks(_req: Request, res: Response) {
+    try {
+      const data = PayrollAdvancedService.getEnginePacks();
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async enginePreview(req: Request, res: Response) {
+    try {
+      const data = PayrollAdvancedService.previewRuleEngine(req.body || {});
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async runStatutoryDue(req: Request, res: Response) {
+    try {
+      const tid = tenantId(req);
+      if (!tid) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const data = await PayrollAdvancedService.getRunStatutoryDue(tid, req.params.id as string);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(404).json({ success: false, message: error.message });
+    }
+  }
+
+  static async runClientSheet(req: Request, res: Response) {
+    try {
+      const tid = tenantId(req);
+      if (!tid) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const data = await PayrollAdvancedService.getRunClientSheet(tid, req.params.id as string);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(404).json({ success: false, message: error.message });
+    }
+  }
+
+  static async runChecks(req: Request, res: Response) {
+    try {
+      const tid = tenantId(req);
+      if (!tid) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const data = await PayrollAdvancedService.getRunChecks(tid, req.params.id as string);
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(404).json({ success: false, message: error.message });
+    }
+  }
 }

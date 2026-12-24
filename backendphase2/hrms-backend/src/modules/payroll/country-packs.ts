@@ -4,7 +4,7 @@
  * Only documents, currency, statutory parameters, and feature flags change per country.
  */
 
-export type PayrollCountryCode = 'IN' | 'AE' | 'US' | 'SG';
+export type PayrollCountryCode = 'IN' | 'AE' | 'US' | 'SG' | 'CM' | 'TD';
 
 export type PackFeature =
   | 'incomeTax'
@@ -51,12 +51,12 @@ export interface CountryPack {
     basicPercentOfGross: number;
     workingDaysPerMonth: number;
     otMultiplierDefault: number;
-    /** Income tax style: IN_TDS | NONE | US_WITHHOLDING | SG_IRAS */
-    taxEngine: 'IN_TDS' | 'NONE' | 'US_WITHHOLDING' | 'SG_IRAS';
+    /** Income tax style: IN_TDS | NONE | US_WITHHOLDING | SG_IRAS | RULE_ENGINE */
+    taxEngine: 'IN_TDS' | 'NONE' | 'US_WITHHOLDING' | 'SG_IRAS' | 'RULE_ENGINE';
     /** Social / pension style */
-    socialEngine: 'IN_PF_ESIC' | 'AE_GPSSA' | 'US_FICA' | 'SG_CPF' | 'NONE';
+    socialEngine: 'IN_PF_ESIC' | 'AE_GPSSA' | 'US_FICA' | 'SG_CPF' | 'RULE_ENGINE' | 'NONE';
     /** Exit benefit style */
-    exitEngine: 'IN_GRATUITY' | 'AE_EOS' | 'US_NONE' | 'SG_NONE';
+    exitEngine: 'IN_GRATUITY' | 'AE_EOS' | 'US_NONE' | 'SG_NONE' | 'CM_NONE';
     defaultTaxRegime?: string;
     localLevyLabel?: string;
   };
@@ -250,6 +250,98 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       localLevyLabel: undefined,
     },
   },
+  CM: {
+    code: 'CM',
+    name: 'Cameroon',
+    currency: 'XAF',
+    currencySymbol: 'FCFA',
+    payFrequency: 'MONTHLY',
+    structureHint: 'Rule-driven Cameroon pack (DRAFT): CNPS, IRPP, CAC, CFC, RAV, TDL, FNE · FR+EN payslips',
+    features: {
+      incomeTax: 'SUPPORTED',
+      professionalTax: 'SUPPORTED',
+      lwf: 'N/A',
+      statutoryBonus: 'N/A',
+      pf: 'N/A',
+      esic: 'N/A',
+      socialSecurity: 'SUPPORTED',
+      endOfService: 'N/A',
+      cpf: 'N/A',
+      bankFile: 'SUPPORTED',
+      yearEndForms: 'ADAPTED',
+      gratuity: 'N/A',
+      lop: 'SUPPORTED',
+      otPay: 'SUPPORTED',
+    },
+    documents: [
+      { code: 'NIU', label: 'NIU (Unique Tax Identifier)', severity: 'WARN', profileField: 'taxIds.niu', hint: 'Cameroon DGI tax ID' },
+      { code: 'CNPS', label: 'CNPS number', severity: 'WARN', profileField: 'taxIds.cnpsNumber', hint: 'Social security number' },
+      { code: 'BANK', label: 'Bank / Mobile Money account', severity: 'BLOCKER', profileField: 'bankAccount' },
+    ],
+    bankFormats: ['CEMAC_CSV', 'MOBILE_MONEY', 'GENERIC_CSV'],
+    statutoryNotes: [
+      'DRAFT — confirm with local Cameroon tax adviser & Finance Law 2027 before live payout',
+      'CNPS pension 4.2% EE / 4.2% ER (cap 750,000 XAF)',
+      'CNPS family benefits 7% / 5.65% agri / 3.7% teacher (cap 750,000 XAF)',
+      'CNPS work accident 1.75% (A) / 2.5% (B) / 5% (C) uncapped',
+      'IRPP progressive 10%/15%/25%/35% + CAC 10% + CFC 1% EE (round down to 10) / 1.5% ER + FNE 1% ER + RAV + TDL',
+      'Bilingual FR+EN payslips (XAF, 0 decimals)',
+    ],
+    params: {
+      basicPercentOfGross: 0.7,
+      workingDaysPerMonth: 30,
+      otMultiplierDefault: 1.2,
+      taxEngine: 'RULE_ENGINE',
+      socialEngine: 'RULE_ENGINE',
+      exitEngine: 'CM_NONE',
+      defaultTaxRegime: 'CM_IRPP_2026',
+      localLevyLabel: 'RAV / TDL / CFC',
+    },
+  },
+  TD: {
+    code: 'TD',
+    name: 'Chad',
+    currency: 'XAF',
+    currencySymbol: 'FCFA',
+    payFrequency: 'MONTHLY',
+    structureHint: 'Rule-driven Chad pack (DRAFT): CNPS Chad, FIR 40, IRPP, Apprenticeship Tax · FR+EN payslips',
+    features: {
+      incomeTax: 'SUPPORTED',
+      professionalTax: 'N/A',
+      lwf: 'N/A',
+      statutoryBonus: 'N/A',
+      pf: 'N/A',
+      esic: 'N/A',
+      socialSecurity: 'SUPPORTED',
+      endOfService: 'N/A',
+      cpf: 'N/A',
+      bankFile: 'SUPPORTED',
+      yearEndForms: 'ADAPTED',
+      gratuity: 'N/A',
+      lop: 'SUPPORTED',
+      otPay: 'SUPPORTED',
+    },
+    documents: [
+      { code: 'CNPS', label: 'CNPS Chad number', severity: 'WARN', profileField: 'taxIds.cnpsNumber' },
+      { code: 'BANK', label: 'Bank / Mobile Money account', severity: 'BLOCKER', profileField: 'bankAccount' },
+    ],
+    bankFormats: ['CEMAC_CSV', 'GENERIC_CSV'],
+    statutoryNotes: [
+      'DRAFT — confirm min wage (60,000 vs 89,625) & 2026 tax bands with local Chad adviser',
+      'CNPS EE 3.5% / ER 5%+7.5%+4% (cap 500,000 XAF)',
+      'FIR 40 XAF/mo + IRPP + Apprenticeship Tax 1.2%',
+    ],
+    params: {
+      basicPercentOfGross: 0.85,
+      workingDaysPerMonth: 30,
+      otMultiplierDefault: 1.15,
+      taxEngine: 'RULE_ENGINE',
+      socialEngine: 'RULE_ENGINE',
+      exitEngine: 'CM_NONE',
+      defaultTaxRegime: 'TD_IRPP_2023',
+      localLevyLabel: 'FIR',
+    },
+  },
 };
 
 export function listCountryPacks(): CountryPack[] {
@@ -262,6 +354,8 @@ export function getCountryPack(code?: string | null): CountryPack {
   if (c === 'AE' || c === 'UAE' || c === 'UNITED ARAB EMIRATES') return COUNTRY_PACKS.AE;
   if (c === 'US' || c === 'USA' || c === 'UNITED STATES') return COUNTRY_PACKS.US;
   if (c === 'SG' || c === 'SINGAPORE') return COUNTRY_PACKS.SG;
+  if (c === 'CM' || c === 'CAMEROON') return COUNTRY_PACKS.CM;
+  if (c === 'TD' || c === 'CHAD') return COUNTRY_PACKS.TD;
   return COUNTRY_PACKS.IN;
 }
 

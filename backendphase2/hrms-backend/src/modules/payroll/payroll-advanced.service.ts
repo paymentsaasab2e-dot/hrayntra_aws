@@ -4,6 +4,14 @@ import { computeLeaveEncashment, pfEmployeeShare, pfEmployerShare, esicEmployeeS
 import { computeCountryExitBenefit, getCountryPack, listCountryPacks, normalizeCountryCode } from './country-engine';
 import { getDefaultComponentsForPack } from './pack-defaults';
 import { PayrollService } from './payroll.service';
+import {
+  buildClientSheet,
+  buildStatutoryDue,
+  calculateEmployeePayroll,
+  DEFAULT_ENGINE_TABLES,
+  runPreApprovalChecks,
+  type SiteConfig,
+} from './engine';
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
@@ -269,9 +277,23 @@ export class PayrollAdvancedService {
     const profile = await prisma.employeePayrollProfile.findUnique({ where: { employeeId: slip.employeeId } });
     const template = await this.getTemplate(tenantId);
     const emp = slip.employee;
+    const countryCode = normalizeCountryCode((profile as any)?.countryCode || 'IN');
+    const pack = getCountryPack(countryCode);
+    const isIndia = countryCode === 'IN';
+    const isFrancophone = countryCode === 'CM' || countryCode === 'TD';
+    const decimals = isFrancophone ? 0 : 2;
+    const currencyLabel = pack.currency === 'INR' ? '₹' : pack.currency;
+    const fmt = (n: number) =>
+      isIndia
+        ? `₹${Number(n || 0).toLocaleString('en-IN')}`
+        : `${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} ${pack.currency}`;
+
+    const taxIds = ((profile as any)?.taxIds || {}) as Record<string, any>;
     const pan = profile?.pan || 'XXXXX0000X';
     const dob = emp.dateOfBirth ? new Date(emp.dateOfBirth).toISOString().slice(0, 10).replace(/-/g, '') : '01011990';
-    const passwordHint = `Password = PAN (first 5) + DOB(ddmmyyyy) → e.g. ${pan.slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`;
+    const passwordHint = isIndia
+      ? `Password = PAN (first 5) + DOB(ddmmyyyy) → e.g. ${pan.slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`
+      : `${pack.name} (${pack.currency}) · ${isFrancophone ? 'Bulletin provisoire / DRAFT until local adviser sign-off' : 'Confidential employee payslip'}`;
 
     const lines = Array.isArray(slip.lines) ? (slip.lines as any[]) : [];
     const visible = lines.filter((l) => {
@@ -281,15 +303,22 @@ export class PayrollAdvancedService {
     });
 
     const layoutClass = template.layout === 'COMPACT' ? 'compact' : template.layout === 'DETAILED' ? 'detailed' : 'standard';
+    const metaRow = isIndia
+      ? `PAN ${pan} · UAN ${profile?.uan || '—'} · Regime ${slip.taxRegime}`
+      : isFrancophone
+        ? `NIU ${taxIds.niu || '—'} · CNPS ${taxIds.cnpsNumber || '—'} · ${countryCode} · ${slip.taxRegime}`
+        : `${countryCode} · ${pack.currency} · ${slip.taxRegime}`;
+    const docTitle = isFrancophone ? `Bulletin de paie / Payslip ${slip.period}` : `Payslip ${slip.period}`;
     const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>Payslip ${slip.period} — ${emp.firstName} ${emp.lastName}</title>
+<html><head><meta charset="utf-8"/><title>${docTitle} — ${emp.firstName} ${emp.lastName}</title>
 <style>
 body{font-family:Georgia,serif;color:#0f172a;margin:24px;background:#f8fafc}
-.card{max-width:720px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px}
+.card{max-width:760px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px}
 .header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:12px}
 .logo{font-size:20px;font-weight:700}
 table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}
 th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
 .compact table{font-size:12px}
 .detailed .meta{font-size:12px;color:#64748b}
 .net{font-size:18px;font-weight:700;color:#047857}
@@ -304,25 +333,25 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       <div class="logo">${template.companyName || 'Company'}</div>
     </div>
     <div style="text-align:right">
-      <div><strong>Payslip</strong> · ${slip.period}</div>
-      <div class="meta">${slip.run?.code || ''} · ${slip.run?.runType || 'REGULAR'}</div>
+      <div><strong>${isFrancophone ? 'Bulletin de paie / Payslip' : 'Payslip'}</strong> · ${slip.period}</div>
+      <div class="meta">${slip.run?.code || ''} · ${slip.run?.runType || 'REGULAR'} · ${pack.currency}</div>
     </div>
   </div>
   <p><strong>${emp.firstName} ${emp.lastName}</strong> (${emp.employeeId}) · ${emp.department} · ${emp.designation}</p>
-  <p class="meta">PAN ${pan} · UAN ${profile?.uan || '—'} · Regime ${slip.taxRegime}${slip.onHold ? ' · <span class="hold">ON HOLD</span>' : ''}</p>
+  <p class="meta">${metaRow}${slip.onHold ? ' · <span class="hold">ON HOLD</span>' : ''}</p>
   <table>
-    <thead><tr><th>Component</th><th>Section</th><th>Amount (₹)</th></tr></thead>
+    <thead><tr><th>${isFrancophone ? 'Rubrique / Component' : 'Component'}</th><th>Section</th><th class="num">${isFrancophone ? `Montant / Amount (${currencyLabel})` : `Amount (${currencyLabel})`}</th></tr></thead>
     <tbody>
       ${visible
         .map(
           (l) =>
-            `<tr><td>${l.name}</td><td>${l.section}</td><td>${Number(l.amount || 0).toLocaleString('en-IN')}</td></tr>`
+            `<tr><td>${l.name}</td><td>${l.section}</td><td class="num">${fmt(Number(l.amount || 0))}</td></tr>`
         )
         .join('')}
     </tbody>
   </table>
-  <p class="net">Net pay: ₹${Number(slip.netPay).toLocaleString('en-IN')}</p>
-  <div class="lock">${passwordHint}<br/>Protected download: use this password when opening the payslip package.</div>
+  <p class="net">${isFrancophone ? 'Net à payer / Net pay' : 'Net pay'}: ${fmt(Number(slip.netPay))}</p>
+  <div class="lock">${passwordHint}${isIndia ? '<br/>Protected download: use this password when opening the payslip package.' : ''}</div>
   <div class="footer">${template.footerNote || ''}</div>
 </div></body></html>`;
 
@@ -755,9 +784,30 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
     const hiddenBuiltinCodes = new Set(
       custom.filter((row) => row.source === 'HIDDEN').map((row) => String(row.code || '').toUpperCase()),
     );
-    const visibleBuiltin = builtin.filter((pack) => !hiddenBuiltinCodes.has(String(pack.code).toUpperCase()));
+    const builtinCodeSet = new Set(builtin.map((b) => String(b.code).toUpperCase()));
+    const customByCode = new Map(
+      custom
+        .filter((row) => row.source !== 'HIDDEN')
+        .map((row) => [String(row.code || '').toUpperCase(), row]),
+    );
+    const visibleBuiltin = builtin
+      .filter((pack) => !hiddenBuiltinCodes.has(String(pack.code).toUpperCase()))
+      .map((pack) => {
+        const legacyRow = customByCode.get(String(pack.code).toUpperCase());
+        if (!legacyRow) return pack;
+        return {
+          ...pack,
+          id: legacyRow.id,
+          documentUrl: legacyRow.documentUrl || undefined,
+          documentName: legacyRow.documentName || undefined,
+        };
+      });
     const mapped = custom
-      .filter((row) => row.source !== 'HIDDEN')
+      .filter(
+        (row) =>
+          row.source !== 'HIDDEN' &&
+          !builtinCodeSet.has(String(row.code || '').toUpperCase()),
+      )
       .map((row) => ({
       id: row.id,
       code: row.code,
@@ -814,7 +864,7 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
     if (!model?.create) {
       throw new Error('Custom country packs need a backend restart (Prisma client outdated). Built-in IN/AE/US/SG still work for salary structures.');
     }
-    if (['IN', 'AE', 'US', 'SG'].includes(code)) {
+    if (['IN', 'AE', 'US', 'SG', 'CM', 'TD'].includes(code)) {
       const hidden = await model.findFirst({ where: { tenantId, code, source: 'HIDDEN' } });
       if (hidden) {
         await model.delete({ where: { id: hidden.id } });
@@ -859,7 +909,7 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
         source: input.source === 'DOCUMENT' ? 'DOCUMENT' : 'MANUAL',
         documentUrl: input.documentUrl || null,
         documentName: input.documentName || null,
-        baseEngine: ['IN', 'AE', 'US', 'SG'].includes(cloneFrom) ? cloneFrom : 'IN',
+        baseEngine: ['IN', 'AE', 'US', 'SG', 'CM', 'TD'].includes(cloneFrom) ? cloneFrom : 'IN',
       },
     });
   }
@@ -884,7 +934,7 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
       return { deleted: true, code };
     }
 
-    if (['IN', 'AE', 'US', 'SG'].includes(code)) {
+    if (['IN', 'AE', 'US', 'SG', 'CM', 'TD'].includes(code)) {
       if (existing?.source === 'HIDDEN') return { deleted: true, code };
       const builtin = getCountryPack(code);
       await model.create({
@@ -902,6 +952,139 @@ th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
     }
 
     throw new Error('Country pack not found');
+  }
+
+  // ─── Global rule-engine endpoints (CM / TD / IN / AE) ──────────────
+
+  static getEnginePacks() {
+    return DEFAULT_ENGINE_TABLES.countries.map((c) => ({
+      ...c,
+      schemes: DEFAULT_ENGINE_TABLES.schemes.filter((s) => s.country === c.code),
+      lawRules: DEFAULT_ENGINE_TABLES.lawRules.filter((r) => r.country === c.code),
+      itemRules: DEFAULT_ENGINE_TABLES.itemRules.filter((i) => i.country === c.code),
+      overtimeRules: DEFAULT_ENGINE_TABLES.overtimeRules.filter((o) => o.country === c.code),
+      formatRules: DEFAULT_ENGINE_TABLES.formatRules.filter((f) => f.country === c.code),
+      approvalRules: (DEFAULT_ENGINE_TABLES.approvalRules || []).filter(
+        (a) => a.country === '*' || a.country === c.code
+      ),
+      bandTables: Array.from(
+        new Set(
+          DEFAULT_ENGINE_TABLES.lawRules
+            .filter((r) => r.country === c.code && r.bandTable)
+            .map((r) => r.bandTable as string)
+        )
+      ),
+    }));
+  }
+
+  static async getRunStatutoryDue(tenantId: string, runId: string) {
+    const run = await prisma.payrollRun.findFirst({ where: { id: runId, tenantId } });
+    if (!run) throw new Error('Run not found');
+    const summary = (run.summary || {}) as Record<string, any>;
+    return {
+      runId: run.id,
+      period: run.period,
+      code: run.code,
+      rows: Array.isArray(summary.engineStatutoryDue) ? summary.engineStatutoryDue : [],
+    };
+  }
+
+  static async getRunClientSheet(tenantId: string, runId: string) {
+    const run = await prisma.payrollRun.findFirst({ where: { id: runId, tenantId } });
+    if (!run) throw new Error('Run not found');
+    const summary = (run.summary || {}) as Record<string, any>;
+    return summary.engineClientSheet || null;
+  }
+
+  static async getRunChecks(tenantId: string, runId: string) {
+    const run = await prisma.payrollRun.findFirst({ where: { id: runId, tenantId } });
+    if (!run) throw new Error('Run not found');
+    const summary = (run.summary || {}) as Record<string, any>;
+    return summary.engineChecks || { status: 'READY', stopCount: 0, reviewCount: 0, items: [] };
+  }
+
+  static previewRuleEngine(input: {
+    country?: string;
+    period?: string;
+    company?: string;
+    companyName?: string;
+    siteName?: string;
+    region?: string;
+    city?: string;
+    risk?: string;
+    category?: string;
+    profile?: string;
+    hireDate?: string | null;
+    payBasis?: 'GROSS' | 'NET_FLAT';
+    leaveMode?: 'SEPARATE' | 'CONTINUE';
+    margin?: number;
+    vat?: number;
+    vatOn?: 'MARGIN' | 'TOTAL';
+    flatSocial?: number;
+    flatTax?: number;
+    insurance?: number;
+    items?: Record<string, number>;
+    unpaidDays?: number;
+    leaveDays?: number;
+    hours?: Record<string, number>;
+    benefitInKind?: number;
+    advance?: number;
+    loan?: number;
+    ytdIncome?: number;
+    ytdTax?: number;
+  }) {
+    const country = String(input.country || 'CM').toUpperCase();
+    const period = input.period && /^\d{4}-\d{2}/.test(input.period)
+      ? `${input.period.slice(0, 7)}-01`
+      : `${new Date().toISOString().slice(0, 7)}-01`;
+    const site: SiteConfig = {
+      site: `${country}-PREVIEW`,
+      company: input.company || 'PREVIEW',
+      companyName: input.companyName || 'Preview Client',
+      siteName: input.siteName || country,
+      country,
+      region: input.region || '',
+      city: input.city || '',
+      risk: input.risk || 'A',
+      period,
+      payBasis: input.payBasis || 'GROSS',
+      leaveMode: input.leaveMode || 'CONTINUE',
+      margin: Number(input.margin ?? 0),
+      vat: Number(input.vat ?? 0),
+      vatOn: input.vatOn || 'MARGIN',
+      flatSocial: Number(input.flatSocial ?? 0),
+      flatTax: Number(input.flatTax ?? 0),
+      insurance: Number(input.insurance ?? 0),
+      status: 'DRAFT',
+    };
+    const res = calculateEmployeePayroll(
+      {
+        emp: 'PREVIEW-1',
+        name: 'Preview Employee',
+        site,
+        category: input.category || 'EMPLOYEE',
+        profile: input.profile || '',
+        hireDate: input.hireDate || null,
+      },
+      {
+        items: (input.items || { BASE: 200000 }) as any,
+        unpaidDays: Number(input.unpaidDays || 0),
+        leaveDays: Number(input.leaveDays || 0),
+        hours: (input.hours || {}) as any,
+        benefitInKind: Number(input.benefitInKind || 0),
+        advance: Number(input.advance || 0),
+        loan: Number(input.loan || 0),
+        ytdIncome: Number(input.ytdIncome || 0),
+        ytdTax: Number(input.ytdTax || 0),
+      },
+      DEFAULT_ENGINE_TABLES
+    );
+    return {
+      result: res,
+      checks: runPreApprovalChecks([res], DEFAULT_ENGINE_TABLES),
+      statutoryDue: buildStatutoryDue([res], DEFAULT_ENGINE_TABLES),
+      clientSheet: buildClientSheet([res]),
+    };
   }
 
   static async upsertPayrollDocument(

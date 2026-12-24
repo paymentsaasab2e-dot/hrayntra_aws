@@ -7,6 +7,15 @@ import {
   normalizeCountryCode,
 } from './country-engine';
 import { readProfileDocValue } from './country-packs';
+import {
+  buildClientSheet,
+  buildStatutoryDue,
+  calculateEmployeePayroll,
+  DEFAULT_ENGINE_TABLES,
+  runPreApprovalChecks,
+  type EngineEmployeeResult,
+  type SiteConfig,
+} from './engine';
 
 function periodParts(period: string) {
   const [ys, ms] = period.split('-');
@@ -739,7 +748,7 @@ export class PayrollService {
     let totalGross = 0;
     let totalDeductions = 0;
     let totalNet = 0;
-    const summary = {
+    const summary: Record<string, any> = {
       lopTotal: 0,
       otTotal: 0,
       claimsTotal: 0,
@@ -749,17 +758,38 @@ export class PayrollService {
       bonusTotal: 0,
       arrearsTotal: 0,
       tdsTotal: 0,
+      employerChargesTotal: 0,
+      provisionTotal: 0,
+      clientDueTotal: 0,
       heldCount: heldEmployeeIds.length,
       runType,
+      currencies: [] as string[],
+      primaryCurrency: 'INR',
+      engineChecks: null,
+      engineStatutoryDue: [] as any[],
+      engineClientSheet: null,
+      engineByEmployee: {} as Record<string, any>,
     };
+    const currencySet = new Set<string>();
+    const engineResults: EngineEmployeeResult[] = [];
     const varianceFlags: any[] = [];
     const accountSeen = new Map<string, string>();
 
     for (const emp of employees) {
+      const profileMeta = ((emp.payrollProfile as any)?.taxIds || {}) as Record<string, any>;
       const countryCode = normalizeCountryCode((emp.payrollProfile as any)?.countryCode || 'IN');
       const pack = getCountryPack(countryCode);
-      const annualCtc = emp.compensation?.anchorValue || 600000;
-      const monthlyGrossBase = round2(annualCtc / 12);
+      const isRuleEngine = pack.params.taxEngine === 'RULE_ENGINE';
+      currencySet.add(pack.currency);
+      const anchorType = emp.compensation?.anchorType || 'ANNUAL_CTC';
+      const anchorVal = emp.compensation?.anchorValue || 600000;
+      const snapMonthlyGross = Number((emp.compensation?.computedSnapshot as any)?.monthlyGross || 0);
+      const monthlyGrossBase =
+        snapMonthlyGross > 0
+          ? round2(snapMonthlyGross)
+          : anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC'
+            ? round2(anchorVal)
+            : round2(anchorVal / 12);
       const monthlyBasic = round2(monthlyGrossBase * pack.params.basicPercentOfGross);
       const daysBasis = pack.params.workingDaysPerMonth || dim;
       const perDayRate = round2(monthlyGrossBase / daysBasis);
@@ -780,8 +810,14 @@ export class PayrollService {
       let statutoryBonus = 0;
       let tds = 0;
       let socialEmployee = 0;
+      let employerCharges = 0;
+      let provisionAmount = 0;
       let claims: any[] = [];
       let countryLines: Array<{ code: string; name: string; section: string; amount: number }> = [];
+      let engineResultForEmp: EngineEmployeeResult | null = null;
+      let earnings = 0;
+      let deductions = 0;
+      let netPay = 0;
 
       if (isOffcycleBonus) {
         // PAY-13: separate bonus/off-cycle — does not disturb main REGULAR run
@@ -799,7 +835,158 @@ export class PayrollService {
         tds = offStat.incomeTax;
         professionalTax = offStat.localLevy;
         socialEmployee = offStat.socialEmployee;
+        employerCharges = offStat.socialEmployer;
         countryLines = offStat.lines;
+        earnings = round2(statutoryBonus);
+        deductions = round2(professionalTax + tds + socialEmployee);
+        netPay = round2(Math.max(0, earnings - deductions));
+      } else if (isRuleEngine) {
+        lopDays = await this.collectLopDays(emp.id, year, month);
+        otHours = await this.collectOtHours(tenantId, emp.id, year, month);
+
+        claims = await prisma.expenseClaim.findMany({
+          where: { tenantId, employeeId: emp.id, status: 'APPROVED' },
+        });
+        claimsAmount = round2(claims.reduce((s, c) => s + c.amount, 0));
+
+        const revisions = await prisma.salaryRevision.findMany({
+          where: { tenantId, employeeId: emp.id, status: 'APPLIED', arrearsAmount: { gt: 0 } },
+        });
+        for (const rev of revisions) {
+          const revMonth = monthKey(rev.effectiveFrom);
+          if (revMonth === period || (rev.arrearsMonths > 0 && revMonth <= period)) {
+            const prior = await prisma.payrollPayslip.findFirst({
+              where: { tenantId, employeeId: emp.id, arrearsAmount: { gt: 0 }, period: { lt: period } },
+            });
+            if (!prior && revMonth <= period) {
+              arrearsAmount = round2(arrearsAmount + rev.arrearsAmount);
+            }
+          }
+        }
+
+        const loans = await prisma.employeeLoan.findMany({
+          where: { tenantId, employeeId: emp.id, status: 'ACTIVE' },
+        });
+        for (const loan of loans) {
+          if (period >= loan.startMonth) {
+            const applied = await this.applyLoanEmi(loan.id, period);
+            if (applied) emiDeduction = round2(emiDeduction + applied.deduct);
+          }
+        }
+
+        const site: SiteConfig = {
+          site: String(profileMeta.siteCode || `${countryCode}-DEFAULT`),
+          company: String(profileMeta.companyCode || 'DEFAULT'),
+          companyName: String(profileMeta.companyName || emp.department || 'Company'),
+          siteName: String(profileMeta.siteName || pack.name),
+          country: countryCode,
+          region: String(profileMeta.region || ''),
+          city: String(profileMeta.city || ''),
+          risk: String(profileMeta.riskClass || 'A'),
+          period: `${period}-01`,
+          payBasis: profileMeta.payBasis === 'NET_FLAT' ? 'NET_FLAT' : 'GROSS',
+          leaveMode: profileMeta.leaveMode === 'SEPARATE' ? 'SEPARATE' : 'CONTINUE',
+          margin: Number(profileMeta.marginPct ?? 0),
+          vat: Number(profileMeta.vatPct ?? 0),
+          vatOn: profileMeta.vatOn === 'TOTAL' ? 'TOTAL' : 'MARGIN',
+          flatSocial: Number(profileMeta.flatSocialRate ?? 0),
+          flatTax: Number(profileMeta.flatTaxRate ?? 0),
+          insurance: Number(profileMeta.insurancePerPerson ?? 0),
+          status: 'DRAFT',
+        };
+
+        const basicFromMeta = Number(profileMeta.basicAmount || 0);
+        const baseVal = basicFromMeta > 0 ? basicFromMeta : monthlyBasic;
+        const transportVal = Math.max(0, round2(monthlyGrossBase - baseVal));
+
+        engineResultForEmp = calculateEmployeePayroll(
+          {
+            emp: emp.employeeId,
+            name: `${emp.firstName} ${emp.lastName}`.trim(),
+            site,
+            category: String(profileMeta.category || 'EMPLOYEE'),
+            profile: String(profileMeta.profileGroup || ''),
+            title: emp.designation || '',
+            hireDate: emp.joiningDate ? emp.joiningDate.toISOString().slice(0, 10) : null,
+            payMode: profileMeta.payMode || (emp.payrollProfile?.bankAccount ? 'BANK' : null),
+            bank: emp.payrollProfile?.bankName || null,
+            account: emp.payrollProfile?.bankAccount || null,
+          },
+          {
+            items: {
+              BASE: baseVal,
+              ...(transportVal > 0 ? { TRANSPORT: transportVal } : {}),
+              ...(arrearsAmount > 0 ? { SALARY_REMINDER: arrearsAmount } : {}),
+            },
+            unpaidDays: lopDays,
+            hours: otHours > 0 ? { OT1: otHours } : undefined,
+            benefitInKind: Number(profileMeta.benefitInKind || 0),
+            loan: emiDeduction,
+          },
+          DEFAULT_ENGINE_TABLES
+        );
+        engineResults.push(engineResultForEmp);
+
+        monthlyGross = engineResultForEmp.cashGross;
+        lopDeduction = round2(Math.max(0, monthlyGrossBase - (engineResultForEmp.itemsAfterAbsence - arrearsAmount)));
+        otPay = engineResultForEmp.overtimePay;
+        employerCharges = engineResultForEmp.erCharges;
+        provisionAmount = engineResultForEmp.provision;
+
+        for (const cl of engineResultForEmp.calcLines) {
+          if (cl.payer === 'EE') {
+            if (cl.kind === 'TAX') tds = round2(tds + cl.amount);
+            else if (cl.kind === 'FEE') professionalTax = round2(professionalTax + cl.amount);
+            else if (cl.kind === 'SOCIAL') socialEmployee = round2(socialEmployee + cl.amount);
+            countryLines.push({
+              code: cl.scheme,
+              name: `${cl.nameEn} / ${cl.nameFr}`,
+              section: 'DEDUCTION',
+              amount: cl.amount,
+            });
+          } else if (cl.payer === 'ER') {
+            countryLines.push({
+              code: cl.scheme,
+              name: `${cl.nameEn} / ${cl.nameFr}`,
+              section: 'EMPLOYER_CONTRIBUTION',
+              amount: cl.amount,
+            });
+          } else if (cl.payer === 'PROV') {
+            countryLines.push({
+              code: cl.scheme,
+              name: `${cl.nameEn} / ${cl.nameFr}`,
+              section: 'PROVISION',
+              amount: cl.amount,
+            });
+          }
+        }
+
+        earnings = round2(engineResultForEmp.cashGross + claimsAmount);
+        deductions = round2(engineResultForEmp.eeDeductions + emiDeduction);
+        netPay = round2(Math.max(0, earnings - deductions));
+
+        summary.engineByEmployee[emp.id] = {
+          country: engineResultForEmp.country,
+          currency: engineResultForEmp.currency,
+          decimals: engineResultForEmp.decimals,
+          payslipLanguage: engineResultForEmp.payslipLanguage,
+          paidDays: engineResultForEmp.paidDays,
+          daysBasis: engineResultForEmp.daysBasis,
+          seniority: engineResultForEmp.seniority,
+          taxablePay: engineResultForEmp.taxablePay,
+          contribPay: engineResultForEmp.contribPay,
+          erCharges: engineResultForEmp.erCharges,
+          flatSocial: engineResultForEmp.flatSocial,
+          flatTax: engineResultForEmp.flatTax,
+          insurance: engineResultForEmp.insurance,
+          payrollCost: engineResultForEmp.payrollCost,
+          margin: engineResultForEmp.margin,
+          vat: engineResultForEmp.vat,
+          totalPayable: engineResultForEmp.totalPayable,
+          clientDue: engineResultForEmp.clientDue,
+          provision: engineResultForEmp.provision,
+          calcLines: engineResultForEmp.calcLines,
+        };
       } else {
         if (pack.features.lop !== 'N/A') {
           lopDays = await this.collectLopDays(emp.id, year, month);
@@ -871,16 +1058,13 @@ export class PayrollService {
         statutoryBonus = stat.statutoryBonus;
         tds = stat.incomeTax;
         socialEmployee = stat.socialEmployee;
+        employerCharges = stat.socialEmployer;
         countryLines = stat.lines;
-      }
 
-      const earnings = round2(
-        (isOffcycleBonus ? 0 : monthlyGross) + otPay + claimsAmount + arrearsAmount + statutoryBonus
-      );
-      const deductions = round2(
-        lopDeduction + emiDeduction + professionalTax + lwf + tds + socialEmployee
-      );
-      const netPay = round2(Math.max(0, earnings - deductions));
+        earnings = round2(monthlyGross + otPay + claimsAmount + arrearsAmount + statutoryBonus);
+        deductions = round2(lopDeduction + emiDeduction + professionalTax + lwf + tds + socialEmployee);
+        netPay = round2(Math.max(0, earnings - deductions));
+      }
 
       // PAY-15 anomalies (common)
       if (netPay === 0 && !onHold) {
@@ -919,32 +1103,56 @@ export class PayrollService {
         });
       }
 
-      const lines = [
-        {
-          code: 'COUNTRY',
-          name: `Country pack ${pack.code} · ${pack.currency}`,
-          section: 'INFO',
-          amount: 0,
-        },
-        { code: 'GROSS', name: 'Monthly gross (from CTC)', section: 'EARNING', amount: isOffcycleBonus ? 0 : monthlyGross },
-        { code: 'OT', name: `Overtime (${otHours}h × ${otConfig.rateMultiplier}x)`, section: 'EARNING', amount: otPay },
-        { code: 'CLAIM', name: 'Approved reimbursements', section: 'EARNING', amount: claimsAmount },
-        { code: 'ARREARS', name: 'Salary revision arrears', section: 'EARNING', amount: arrearsAmount },
-        ...(isOffcycleBonus
-          ? [
-              {
-                code: 'BONUS',
-                name: `${runType} payout`,
-                section: 'EARNING',
-                amount: statutoryBonus,
-              },
-            ]
-          : []),
-        { code: 'LOP', name: `LOP / unpaid days (${lopDays})`, section: 'DEDUCTION', amount: lopDeduction },
-        { code: 'EMI', name: 'Loan / advance EMI', section: 'DEDUCTION', amount: emiDeduction },
-        ...countryLines,
-        { code: 'NET', name: onHold ? 'Net pay (ON HOLD)' : 'Net pay', section: 'NET', amount: netPay },
-      ];
+      const lines = isRuleEngine && engineResultForEmp
+        ? [
+            {
+              code: 'COUNTRY',
+              name: `Country pack ${pack.code} · ${engineResultForEmp.currency} · ${engineResultForEmp.payslipLanguage}`,
+              section: 'INFO',
+              amount: 0,
+            },
+            { code: 'GROSS', name: 'Gross pay / Salaire brut', section: 'EARNING', amount: engineResultForEmp.cashGross },
+            ...(engineResultForEmp.seniority > 0
+              ? [{ code: 'SENIORITY', name: "Seniority bonus / Prime d'ancienneté", section: 'EARNING', amount: engineResultForEmp.seniority }]
+              : []),
+            ...(otPay > 0
+              ? [{ code: 'OT', name: `Overtime (${otHours}h)`, section: 'EARNING', amount: otPay }]
+              : []),
+            ...(claimsAmount > 0
+              ? [{ code: 'CLAIM', name: 'Approved reimbursements / Remboursements', section: 'EARNING', amount: claimsAmount }]
+              : []),
+            ...(emiDeduction > 0
+              ? [{ code: 'EMI', name: 'Loan / advance EMI / Avance & prêt', section: 'DEDUCTION', amount: emiDeduction }]
+              : []),
+            ...countryLines,
+            { code: 'NET', name: onHold ? 'Net pay (ON HOLD)' : 'Net to pay / Net à payer', section: 'NET', amount: netPay },
+          ]
+        : [
+            {
+              code: 'COUNTRY',
+              name: `Country pack ${pack.code} · ${pack.currency}`,
+              section: 'INFO',
+              amount: 0,
+            },
+            { code: 'GROSS', name: 'Monthly gross (from CTC)', section: 'EARNING', amount: isOffcycleBonus ? 0 : monthlyGross },
+            { code: 'OT', name: `Overtime (${otHours}h × ${otConfig.rateMultiplier}x)`, section: 'EARNING', amount: otPay },
+            { code: 'CLAIM', name: 'Approved reimbursements', section: 'EARNING', amount: claimsAmount },
+            { code: 'ARREARS', name: 'Salary revision arrears', section: 'EARNING', amount: arrearsAmount },
+            ...(isOffcycleBonus
+              ? [
+                  {
+                    code: 'BONUS',
+                    name: `${runType} payout`,
+                    section: 'EARNING',
+                    amount: statutoryBonus,
+                  },
+                ]
+              : []),
+            { code: 'LOP', name: `LOP / unpaid days (${lopDays})`, section: 'DEDUCTION', amount: lopDeduction },
+            { code: 'EMI', name: 'Loan / advance EMI', section: 'DEDUCTION', amount: emiDeduction },
+            ...countryLines,
+            { code: 'NET', name: onHold ? 'Net pay (ON HOLD)' : 'Net pay', section: 'NET', amount: netPay },
+          ];
 
       await prisma.payrollPayslip.create({
         data: {
@@ -994,6 +1202,19 @@ export class PayrollService {
       summary.bonusTotal = round2(summary.bonusTotal + statutoryBonus);
       summary.arrearsTotal = round2(summary.arrearsTotal + arrearsAmount);
       summary.tdsTotal = round2(summary.tdsTotal + tds);
+      summary.employerChargesTotal = round2(summary.employerChargesTotal + employerCharges);
+      summary.provisionTotal = round2(summary.provisionTotal + provisionAmount);
+      if (engineResultForEmp) {
+        summary.clientDueTotal = round2(summary.clientDueTotal + engineResultForEmp.clientDue);
+      }
+    }
+
+    summary.currencies = Array.from(currencySet);
+    summary.primaryCurrency = summary.currencies.length === 1 ? summary.currencies[0] : (summary.currencies[0] || 'INR');
+    if (engineResults.length > 0) {
+      summary.engineChecks = runPreApprovalChecks(engineResults, DEFAULT_ENGINE_TABLES);
+      summary.engineStatutoryDue = buildStatutoryDue(engineResults, DEFAULT_ENGINE_TABLES);
+      summary.engineClientSheet = buildClientSheet(engineResults);
     }
 
     const varianceReport = {

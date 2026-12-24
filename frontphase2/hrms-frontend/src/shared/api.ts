@@ -1247,6 +1247,11 @@ export const api = {
       notes?: string
     }) => apiFetch('/payroll/runs/offcycle', { method: 'POST', body: JSON.stringify(data) }),
     getVariance: (runId: string) => apiFetch(`/payroll/runs/${runId}/variance`),
+    runStatutoryDue: (runId: string) => apiFetch(`/payroll/runs/${runId}/statutory-due`),
+    runClientSheet: (runId: string) => apiFetch(`/payroll/runs/${runId}/client-sheet`),
+    runChecks: (runId: string) => apiFetch(`/payroll/runs/${runId}/checks`),
+    enginePacks: () => apiFetch('/payroll/engine/packs'),
+    enginePreview: (data: any) => apiFetch('/payroll/engine/preview', { method: 'POST', body: JSON.stringify(data) }),
     getTemplate: () => apiFetch('/payroll/payslip-template'),
     upsertTemplate: (data: any) =>
       apiFetch('/payroll/payslip-template', { method: 'PUT', body: JSON.stringify(data) }),

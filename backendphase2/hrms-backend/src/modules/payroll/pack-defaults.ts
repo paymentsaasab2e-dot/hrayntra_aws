@@ -6,6 +6,8 @@ const CODE_TO_PROFILE_COUNTRY: Record<string, string> = {
   AE: 'UAE',
   US: 'USA',
   SG: 'Singapore',
+  CM: 'Cameroon',
+  TD: 'Chad',
 };
 
 /** Default CTC lines for a built-in country pack (used when HR picks that country). */

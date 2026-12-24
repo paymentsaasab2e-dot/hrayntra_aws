@@ -98,6 +98,16 @@ function inr(n: number) {
   return `₹${Number(n || 0).toLocaleString('en-IN')}`
 }
 
+function fmtMoney(n: number, currency?: string | null) {
+  const c = String(currency || 'INR').toUpperCase()
+  if (c === 'INR') return inr(n)
+  const decimals = c === 'XAF' || c === 'XOF' || c === 'JPY' ? 0 : 2
+  return `${Number(n || 0).toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })} ${c}`
+}
+
 function runStatusTone(status: string): 'Active' | 'Pending' | 'Inactive' {
   const s = String(status || '').toUpperCase()
   if (s === 'PAID' || s === 'LOCKED') return 'Active'
@@ -190,6 +200,10 @@ function PayrollPageInner() {
   const [fnfElDays, setFnfElDays] = React.useState('10')
   const [bankCode, setBankCode] = React.useState('HDFC')
   const [variance, setVariance] = React.useState<any>(null)
+  const [runEngineView, setRunEngineView] = React.useState<'payslips' | 'statutory' | 'client' | 'checks'>('payslips')
+  const [statutoryDue, setStatutoryDue] = React.useState<any[]>([])
+  const [clientSheet, setClientSheet] = React.useState<any>(null)
+  const [runChecks, setRunChecks] = React.useState<any>(null)
 
   const { pageItems: pagedRuns, paginationProps: runsPagination } = useClientPagination(runs)
   const payslipList = selectedRun?.payslips || []
@@ -208,12 +222,19 @@ function PayrollPageInner() {
 
   const openRun = async (id: string) => {
     try {
-      const [res, varRes] = await Promise.all([
+      const [res, varRes, dueRes, csRes, chkRes] = await Promise.all([
         api.payroll.getRun(id),
         api.payroll.getVariance(id).catch(() => ({ data: null })),
+        api.payroll.runStatutoryDue(id).catch(() => ({ data: { rows: [] } })),
+        api.payroll.runClientSheet(id).catch(() => ({ data: null })),
+        api.payroll.runChecks(id).catch(() => ({ data: null })),
       ])
       setSelectedRun(res?.data || null)
       setVariance(varRes?.data || null)
+      setStatutoryDue(Array.isArray(dueRes?.data?.rows) ? dueRes.data.rows : [])
+      setClientSheet(csRes?.data || null)
+      setRunChecks(chkRes?.data || null)
+      setRunEngineView('payslips')
       if (main !== 'runs') switchMain('runs')
       else if (sub !== 'register') switchSub('register')
     } catch (err: any) {
@@ -522,16 +543,30 @@ function PayrollPageInner() {
           </div>
           <Pagination {...runsPagination} itemLabel="runs" />
 
-          {selectedRun && (
+          {selectedRun && (() => {
+            const runCur = selectedRun.summary?.primaryCurrency || 'INR'
+            const hasEngine = statutoryDue.length > 0 || Boolean(clientSheet) || (runChecks?.items?.length || 0) > 0
+            return (
             <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
                     {selectedRun.code || selectedRun.period} · {selectedRun.runType || 'REGULAR'}
+                    {runCur !== 'INR' && (
+                      <span className="ml-2 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                        {runCur}
+                      </span>
+                    )}
                   </h3>
                   <p className="mt-1 text-xs text-slate-500">
-                    Status <strong>{selectedRun.status}</strong> · Gross {inr(selectedRun.totalGross)} · Deductions{' '}
-                    {inr(selectedRun.totalDeductions)} · Net {inr(selectedRun.totalNet)}
+                    Status <strong>{selectedRun.status}</strong> · Gross {fmtMoney(selectedRun.totalGross, runCur)} · Deductions{' '}
+                    {fmtMoney(selectedRun.totalDeductions, runCur)} · Net {fmtMoney(selectedRun.totalNet, runCur)}
+                    {selectedRun.summary?.employerChargesTotal > 0 && (
+                      <> · Employer charges {fmtMoney(selectedRun.summary.employerChargesTotal, runCur)}</>
+                    )}
+                    {selectedRun.summary?.clientDueTotal > 0 && (
+                      <> · Client due <strong>{fmtMoney(selectedRun.summary.clientDueTotal, runCur)}</strong></>
+                    )}
                     {variance?.flagCount != null && <> · Variance flags {variance.flagCount}</>}
                   </p>
                 </div>
@@ -589,54 +624,214 @@ function PayrollPageInner() {
 
               {selectedRun.summary && (
                 <div className="flex flex-wrap gap-2 text-[11px] font-semibold text-slate-600">
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">LOP {inr(selectedRun.summary.lopTotal)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">OT {inr(selectedRun.summary.otTotal)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">Claims {inr(selectedRun.summary.claimsTotal)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">EMI {inr(selectedRun.summary.emiTotal)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">PT {inr(selectedRun.summary.ptTotal)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">TDS {inr(selectedRun.summary.tdsTotal)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">LOP {fmtMoney(selectedRun.summary.lopTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">OT {fmtMoney(selectedRun.summary.otTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Claims {fmtMoney(selectedRun.summary.claimsTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">EMI {fmtMoney(selectedRun.summary.emiTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Fees/PT {fmtMoney(selectedRun.summary.ptTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Tax {fmtMoney(selectedRun.summary.tdsTotal, runCur)}</span>
+                  {selectedRun.summary.employerChargesTotal > 0 && (
+                    <span className="rounded-lg bg-indigo-50 px-2 py-1 text-indigo-700">
+                      ER Charges {fmtMoney(selectedRun.summary.employerChargesTotal, runCur)}
+                    </span>
+                  )}
                 </div>
               )}
 
-              <div className="max-h-80 overflow-auto rounded-xl border border-slate-100">
-                <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-slate-50 text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2">Employee</th>
-                      <th className="px-3 py-2">Gross</th>
-                      <th className="px-3 py-2">LOP</th>
-                      <th className="px-3 py-2">OT</th>
-                      <th className="px-3 py-2">PT</th>
-                      <th className="px-3 py-2">Net</th>
-                      <th className="px-3 py-2">Hold</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pagedPayslips.map((p: any) => (
-                      <tr key={p.id} className="border-t border-slate-100">
-                        <td className="px-3 py-2 font-medium text-slate-800">
-                          {p.employee?.firstName} {p.employee?.lastName}
-                        </td>
-                        <td className="px-3 py-2">{inr(p.monthlyGross)}</td>
-                        <td className="px-3 py-2">
-                          {p.lopDays}d / {inr(p.lopDeduction)}
-                        </td>
-                        <td className="px-3 py-2">
-                          {p.otHours}h / {inr(p.otPay)}
-                        </td>
-                        <td className="px-3 py-2">{inr(p.professionalTax)}</td>
-                        <td className="px-3 py-2 font-bold text-emerald-700">{inr(p.netPay)}</td>
-                        <td className="px-3 py-2">{p.onHold ? <span className="text-rose-600 font-semibold">ON HOLD</span> : '—'}</td>
+              {hasEngine && (
+                <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-2 text-xs">
+                  {(
+                    [
+                      { k: 'payslips', label: 'Payslips' },
+                      { k: 'statutory', label: `Statutory Due (${statutoryDue.length})` },
+                      { k: 'client', label: 'Client Sheet' },
+                      {
+                        k: 'checks',
+                        label: `Rule Checks (STOP ${runChecks?.stopCount || 0} · REVIEW ${runChecks?.reviewCount || 0})`,
+                      },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.k}
+                      type="button"
+                      onClick={() => setRunEngineView(tab.k)}
+                      className={`rounded-lg px-2.5 py-1 font-semibold ${
+                        runEngineView === tab.k
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {runEngineView === 'payslips' && (
+                <>
+                  <div className="max-h-80 overflow-auto rounded-xl border border-slate-100">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Employee</th>
+                          <th className="px-3 py-2">Gross</th>
+                          <th className="px-3 py-2">LOP</th>
+                          <th className="px-3 py-2">OT</th>
+                          <th className="px-3 py-2">Fees/PT</th>
+                          <th className="px-3 py-2">Tax</th>
+                          <th className="px-3 py-2">Net</th>
+                          <th className="px-3 py-2">Hold</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pagedPayslips.map((p: any) => {
+                          const empMeta = selectedRun.summary?.engineByEmployee?.[p.employeeId]
+                          const pCur = empMeta?.currency || runCur
+                          return (
+                            <tr key={p.id} className="border-t border-slate-100">
+                              <td className="px-3 py-2 font-medium text-slate-800">
+                                {p.employee?.firstName} {p.employee?.lastName}
+                                {empMeta?.country && (
+                                  <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] text-slate-600">
+                                    {empMeta.country}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2">{fmtMoney(p.monthlyGross, pCur)}</td>
+                              <td className="px-3 py-2">
+                                {p.lopDays}d / {fmtMoney(p.lopDeduction, pCur)}
+                              </td>
+                              <td className="px-3 py-2">
+                                {p.otHours}h / {fmtMoney(p.otPay, pCur)}
+                              </td>
+                              <td className="px-3 py-2">{fmtMoney(p.professionalTax, pCur)}</td>
+                              <td className="px-3 py-2">{fmtMoney(p.tds, pCur)}</td>
+                              <td className="px-3 py-2 font-bold text-emerald-700">{fmtMoney(p.netPay, pCur)}</td>
+                              <td className="px-3 py-2">{p.onHold ? <span className="text-rose-600 font-semibold">ON HOLD</span> : '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  {(selectedRun.payslips || []).length > 0 && (
+                    <Pagination {...payslipsPagination} itemLabel="payslips" />
+                  )}
+                </>
+              )}
+
+              {runEngineView === 'statutory' && (
+                <div className="max-h-80 overflow-auto rounded-xl border border-slate-100">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Country</th>
+                        <th className="px-3 py-2">Contribution / Tax</th>
+                        <th className="px-3 py-2">Authority</th>
+                        <th className="px-3 py-2">Employee</th>
+                        <th className="px-3 py-2">Employer</th>
+                        <th className="px-3 py-2">Total Due</th>
+                        <th className="px-3 py-2">Due Date</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {(selectedRun.payslips || []).length > 0 && (
-                <Pagination {...payslipsPagination} itemLabel="payslips" />
+                    </thead>
+                    <tbody>
+                      {statutoryDue.map((row: any) => (
+                        <tr key={`${row.country}-${row.scheme}`} className="border-t border-slate-100">
+                          <td className="px-3 py-2 font-semibold">{row.country}</td>
+                          <td className="px-3 py-2">{row.nameEn} <span className="text-slate-400">/ {row.nameFr}</span></td>
+                          <td className="px-3 py-2">{row.authority}</td>
+                          <td className="px-3 py-2">{fmtMoney(row.employeeShare, runCur)}</td>
+                          <td className="px-3 py-2">{fmtMoney(row.employerShare, runCur)}</td>
+                          <td className="px-3 py-2 font-bold">{fmtMoney(row.totalToPay, runCur)}</td>
+                          <td className="px-3 py-2">{row.dueDate}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {runEngineView === 'client' && clientSheet && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-3 text-xs text-slate-600">
+                    <span>Staff paid: <strong>{clientSheet.staffPaid}</strong></span>
+                    <span>Net salaries: <strong>{fmtMoney(clientSheet.netSalaries, clientSheet.currency)}</strong></span>
+                    <span>ER charges/taxes/ins: <strong>{fmtMoney(clientSheet.employerChargesTaxesInsurance, clientSheet.currency)}</strong></span>
+                    <span>Margin &amp; VAT: <strong>{fmtMoney(clientSheet.marginAndVat, clientSheet.currency)}</strong></span>
+                    <span>To pay by client: <strong className="text-emerald-700">{fmtMoney(clientSheet.clientDue, clientSheet.currency)}</strong></span>
+                  </div>
+                  <div className="max-h-72 overflow-auto rounded-xl border border-slate-100">
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2">Emp</th>
+                          <th className="px-3 py-2">Paid Days</th>
+                          <th className="px-3 py-2">Gross</th>
+                          <th className="px-3 py-2">EE Ded</th>
+                          <th className="px-3 py-2">Net</th>
+                          <th className="px-3 py-2">ER Charges</th>
+                          <th className="px-3 py-2">Margin+VAT</th>
+                          <th className="px-3 py-2">Client Due</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(clientSheet.rows || []).map((r: any) => (
+                          <tr key={r.emp} className="border-t border-slate-100">
+                            <td className="px-3 py-2 font-medium">{r.name}</td>
+                            <td className="px-3 py-2">{r.paidDays}</td>
+                            <td className="px-3 py-2">{fmtMoney(r.grossPay, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtMoney(r.eeDeductions, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtMoney(r.netSalary, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtMoney(r.erCharges + r.flatSocial + r.flatTax + r.insurance, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtMoney(r.margin + r.vat, clientSheet.currency)}</td>
+                            <td className="px-3 py-2 font-bold text-emerald-700">{fmtMoney(r.clientDue, clientSheet.currency)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {runEngineView === 'checks' && runChecks && (
+                <div className="max-h-72 overflow-auto rounded-xl border border-slate-100">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">Result</th>
+                        <th className="px-3 py-2">Check</th>
+                        <th className="px-3 py-2">Cases</th>
+                        <th className="px-3 py-2">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(runChecks.items || []).map((c: any) => (
+                        <tr key={c.code} className="border-t border-slate-100">
+                          <td className="px-3 py-2">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                c.result === 'STOP'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : c.result === 'REVIEW'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {c.result}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 font-medium text-slate-800">{c.check}</td>
+                          <td className="px-3 py-2">{c.casesFound}</td>
+                          <td className="px-3 py-2 text-slate-500">{c.action}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </div>
-          )}
+            )
+          })()}
         </div>
       )}
 

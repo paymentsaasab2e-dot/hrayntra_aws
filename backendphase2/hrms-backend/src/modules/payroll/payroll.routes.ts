@@ -141,4 +141,11 @@ router.get(
   PayrollController.employeeDocChecklist
 );
 
+// Global rule-driven engine (Cameroon CM / Chad TD / IN / AE)
+router.get('/engine/packs', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.enginePacks);
+router.post('/engine/preview', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.enginePreview);
+router.get('/runs/:id/statutory-due', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.runStatutoryDue);
+router.get('/runs/:id/client-sheet', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.runClientSheet);
+router.get('/runs/:id/checks', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.runChecks);
+
 export default router;

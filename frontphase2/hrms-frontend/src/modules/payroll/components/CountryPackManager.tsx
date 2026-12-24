@@ -9,6 +9,8 @@ import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
 
 const BASE_ENGINES = [
+  { code: 'CM', label: 'Cameroon rule engine (CNPS / IRPP / CAC / CFC / RAV / TDL / FNE)' },
+  { code: 'TD', label: 'Chad rule engine (CNPS Chad / FIR / IRPP / TA)' },
   { code: 'IN', label: 'India engine (TDS / PF / ESI)' },
   { code: 'AE', label: 'UAE engine (GPSSA / EOS)' },
   { code: 'US', label: 'USA engine (withholding / FICA)' },
@@ -205,8 +207,8 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
           <Globe2 className="size-4" /> Country payroll packs
         </p>
         <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-          Built-in packs (IN / AE / US / SG) ship with ready salary components. Add more countries manually or by uploading a policy document — then open{' '}
-          <strong>Salary structures</strong>, pick that country, and components fill in automatically.
+          Built-in packs include rule-driven <strong>CM</strong> (Cameroon) and <strong>TD</strong> (Chad) in <strong>DRAFT</strong> mode until local adviser sign-off, plus <strong>IN / AE / US / SG</strong>. Open{' '}
+          <strong>Salary structures</strong>, pick a country, and components fill in automatically.
         </p>
       </div>
 
@@ -258,7 +260,14 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
                   <td className="px-3 py-3 font-mono">{p.currency}</td>
                   <td className="px-3 py-3">
                     {p.builtin ? (
-                      <span className="text-emerald-700 font-semibold">Built-in</span>
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                        Built-in
+                        {(p.code === 'CM' || p.code === 'TD') && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            Rule Engine · DRAFT
+                          </span>
+                        )}
+                      </span>
                     ) : p.source === 'DOCUMENT' ? (
                       <span className="inline-flex items-center gap-1 text-indigo-700 font-semibold">
                         <FileText className="size-3" /> Document
