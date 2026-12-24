@@ -1426,7 +1426,7 @@ export default function RecruitmentAgencyDashboard() {
 
   const allVisibleSelected = filteredLeads.length > 0 && filteredLeads.every((lead) => selectedLeadIds.includes(lead.id));
   const hasMoreMatchingLeads = totalEntries > filteredLeads.length;
-  const showBulkBar = selectedLeadIds.length > 0 || selectAllMatching || (hasMoreMatchingLeads && totalEntries > 0);
+  const showBulkBar = selectedLeadIds.length > 0 || selectAllMatching;
 
   const openExportModal = async () => {
     setExportLeadsLoading(true);
@@ -2024,7 +2024,6 @@ export default function RecruitmentAgencyDashboard() {
             ? memberNames.join(' and ')
             : `${memberNames.slice(0, 2).join(', ')} and ${memberNames.length - 2} more`;
       clearBulkSelection();
-      await handleRefresh({ silent: true });
       if (assignedToIds.length) {
         toast.success(
           `Added ${memberLabel} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}. Existing assignees still see them.`,
@@ -2044,6 +2043,7 @@ export default function RecruitmentAgencyDashboard() {
       } else if (updates.status) {
         toast.success(`Updated status to ${updates.status} for ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`);
       }
+      void handleRefresh({ silent: true });
     } catch (err: any) {
       console.error('Failed to bulk update leads:', err);
       void requestError(err.message || 'Failed to update selected leads');
@@ -3276,7 +3276,7 @@ export default function RecruitmentAgencyDashboard() {
                       }
                       className="rounded-lg bg-blue-500 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Assign
+                      {bulkActionLoading ? 'Assigning…' : 'Assign'}
                     </button>
                   </div>
                 )}

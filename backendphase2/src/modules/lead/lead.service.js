@@ -1004,24 +1004,68 @@ function leadAssigneeIds(lead) {
 async function addAssigneesToMatchingLeads(where, assigneeIds) {
   const leads = await prisma.lead.findMany({
     where,
-    select: { id: true, assignedToId: true, assignedToIds: true },
+    select: { id: true },
   });
-  const chunkSize = 40;
-  for (let index = 0; index < leads.length; index += chunkSize) {
-    const chunk = leads.slice(index, index + chunkSize);
-    await Promise.all(chunk.map(async (lead) => {
-      const current = [...new Set(leadAssigneeIds(lead))];
-      const next = [...new Set([...current, ...assigneeIds])];
-      const unchanged = lead.assignedToId && next.length === current.length && next.every((id) => current.includes(id));
-      if (unchanged) return;
-      await prisma.lead.update({
-        where: { id: lead.id },
-        data: {
-          assignedToId: lead.assignedToId || next[0] || null,
-          assignedToIds: next,
-        },
+  const ids = leads.map((lead) => String(lead.id || '').trim()).filter((id) => isValidObjectId(id));
+  if (!ids.length || !assigneeIds.length) return;
+
+  const assigneeOids = assigneeIds.map((id) => ({ $oid: id }));
+  const chunkSize = 500;
+  for (let index = 0; index < ids.length; index += chunkSize) {
+    const chunk = ids.slice(index, index + chunkSize);
+    try {
+      const result = await prisma.$runCommandRaw({
+        update: 'leads',
+        updates: [
+          {
+            q: { _id: { $in: chunk.map((id) => ({ $oid: id })) } },
+            u: [
+              {
+                $set: {
+                  assignedToId: { $ifNull: ['$assignedToId', assigneeOids[0]] },
+                  assignedToIds: {
+                    $setUnion: [
+                      { $cond: [{ $isArray: '$assignedToIds' }, '$assignedToIds', []] },
+                      {
+                        $cond: [
+                          { $in: [{ $type: '$assignedToId' }, ['objectId', 'string']] },
+                          ['$assignedToId'],
+                          [],
+                        ],
+                      },
+                      assigneeOids,
+                    ],
+                  },
+                  updatedAt: { $date: new Date().toISOString() },
+                },
+              },
+            ],
+            multi: true,
+          },
+        ],
       });
-    }));
+      const writeErrors = Array.isArray(result?.writeErrors) ? result.writeErrors : [];
+      if (result?.ok !== 1 || writeErrors.length || Number(result?.n || 0) === 0) {
+        throw new Error(writeErrors[0]?.errmsg || 'Bulk assignee update did not match the selected leads');
+      }
+    } catch (error) {
+      console.warn('[leads] bulk assignee update fell back to per-lead writes:', error?.message || error);
+      const rows = await prisma.lead.findMany({
+        where: { id: { in: chunk } },
+        select: { id: true, assignedToId: true, assignedToIds: true },
+      });
+      await Promise.all(rows.map(async (lead) => {
+        const current = [...new Set(leadAssigneeIds(lead))];
+        const next = [...new Set([...current, ...assigneeIds])];
+        await prisma.lead.update({
+          where: { id: lead.id },
+          data: {
+            assignedToId: lead.assignedToId || next[0] || null,
+            assignedToIds: next,
+          },
+        });
+      }));
+    }
   }
 }
 
