@@ -25,6 +25,7 @@ import {
   Sparkles,
   Lock,
   GitMerge,
+  ChevronDown,
 } from 'lucide-react';
 import { HeaderMore } from '../../components/HeaderMore';
 import { useAiCoinGate } from '../../components/coins/AiCoinGate';
@@ -593,6 +594,114 @@ function buildLeadMetrics(leadList: Lead[]) {
   );
 }
 
+function BulkAssigneeMultiSelect({
+  members,
+  value,
+  open,
+  onOpenChange,
+  onChange,
+  disabled,
+  menuRef,
+}: {
+  members: BackendUser[];
+  value: string[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onChange: (ids: string[]) => void;
+  disabled?: boolean;
+  menuRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
+  const selectedNames = members.filter((member) => value.includes(member.id)).map((member) => member.name);
+  const filteredMembers = members.filter((member) => {
+    const haystack = `${member.name} ${member.email || ''}`.toLowerCase();
+    return haystack.includes(query.trim().toLowerCase());
+  });
+
+  const toggleMember = (id: string) => {
+    onChange(value.includes(id) ? value.filter((existing) => existing !== id) : [...value, id]);
+  };
+
+  return (
+    <div ref={menuRef} className="relative">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => onOpenChange(!open)}
+        className="flex min-w-[9.5rem] items-center justify-between gap-2 bg-transparent text-sm text-slate-100 outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Assign to team members"
+      >
+        <span className="max-w-[11rem] truncate">
+          {selectedNames.length === 0
+            ? 'Assign To'
+            : selectedNames.length === 1
+              ? selectedNames[0]
+              : `${selectedNames.length} people selected`}
+        </span>
+        <ChevronDown className={`h-3.5 w-3.5 text-slate-400 transition ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && !disabled ? (
+        <div className="absolute bottom-[calc(100%+10px)] right-0 z-50 w-64 overflow-hidden rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
+          <div className="border-b border-slate-800 px-2 py-2">
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search people…"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 outline-none placeholder:text-slate-500"
+            />
+          </div>
+          <ul className="max-h-52 overflow-y-auto py-1" role="listbox" aria-multiselectable="true">
+            {filteredMembers.length === 0 ? (
+              <li className="px-3 py-2 text-xs text-slate-400">No matching people</li>
+            ) : (
+              filteredMembers.map((member) => {
+                const checked = value.includes(member.id);
+                return (
+                  <li key={member.id}>
+                    <button
+                      type="button"
+                      onClick={() => toggleMember(member.id)}
+                      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-800 ${
+                        checked ? 'bg-slate-800/80 text-white' : 'text-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-4 w-4 items-center justify-center rounded border ${
+                          checked ? 'border-blue-400 bg-blue-500' : 'border-slate-500 bg-slate-900'
+                        }`}
+                      >
+                        {checked ? <Check className="h-3 w-3 text-white" /> : null}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{member.name}</span>
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+          {value.length > 0 ? (
+            <div className="flex items-center justify-between border-t border-slate-800 px-3 py-2 text-[11px] text-slate-400">
+              <span>{value.length} selected</span>
+              <button
+                type="button"
+                onClick={() => onChange([])}
+                className="font-semibold text-rose-300 hover:text-rose-200"
+              >
+                Clear
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function RecruitmentAgencyDashboard() {
   const router = useRouter();
   const pathname = usePathname();
@@ -648,7 +757,9 @@ export default function RecruitmentAgencyDashboard() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null); // null = not checked yet
   const [teamMembers, setTeamMembers] = useState<BackendUser[]>([]);
   const [bulkStatus, setBulkStatus] = useState('');
-  const [bulkAssignedTo, setBulkAssignedTo] = useState('');
+  const [bulkAssignedToIds, setBulkAssignedToIds] = useState<string[]>([]);
+  const [bulkAssignMenuOpen, setBulkAssignMenuOpen] = useState(false);
+  const bulkAssignMenuRef = useRef<HTMLDivElement | null>(null);
   const [selectAllMatching, setSelectAllMatching] = useState(false);
   const [bulkAssignMode, setBulkAssignMode] = useState<'add' | 'replace'>('add');
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
@@ -1773,13 +1884,31 @@ export default function RecruitmentAgencyDashboard() {
     setSelectedLeadIds([]);
     setSelectAllMatching(false);
     setBulkStatus('');
-    setBulkAssignedTo('');
+    setBulkAssignedToIds([]);
+    setBulkAssignMenuOpen(false);
     setMergeLeadsOpen(false);
   };
 
   useEffect(() => {
     setSelectAllMatching(false);
   }, [debouncedSearchQuery, statusFilter, sourceFilter, recruiterFilter, priorityFilter, smartSearchLeadIds, duplicatesOnly]);
+
+  useEffect(() => {
+    if (!bulkAssignMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (bulkAssignMenuRef.current?.contains(event.target as Node)) return;
+      setBulkAssignMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBulkAssignMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [bulkAssignMenuOpen]);
 
   const buildActiveBulkFilters = () => {
     const params = buildLeadsListApiParams({
@@ -1861,7 +1990,7 @@ export default function RecruitmentAgencyDashboard() {
     }
   };
 
-  const handleBulkLeadUpdate = async (updates: { status?: LeadStatus; assignedToId?: string }) => {
+  const handleBulkLeadUpdate = async (updates: { status?: LeadStatus; assignedToIds?: string[] }) => {
     if (selectedLeadIds.length === 0 && !selectAllMatching) return;
 
     if (updates.status === 'Converted' && !canDirectConvertLead) {
@@ -1872,6 +2001,8 @@ export default function RecruitmentAgencyDashboard() {
       return;
     }
 
+    const assignedToIds = [...new Set((updates.assignedToIds || []).map((id) => String(id || '').trim()).filter(Boolean))];
+
     try {
       setBulkActionLoading(true);
       const res = await apiBulkUpdateLeads({
@@ -1879,19 +2010,27 @@ export default function RecruitmentAgencyDashboard() {
           ? { selectAllMatching: true, filters: buildActiveBulkFilters() }
           : { leadIds: selectedLeadIds }),
         ...(updates.status ? { status: updates.status } : {}),
-        ...(updates.assignedToId ? { assignedToId: updates.assignedToId, assignMode: bulkAssignMode } : {}),
+        ...(assignedToIds.length
+          ? { assignedToId: assignedToIds[0], assignedToIds, assignMode: bulkAssignMode }
+          : {}),
       });
       const updatedCount = res?.data?.updatedCount ?? effectiveSelectedCount;
-      const memberName = updates.assignedToId
-        ? teamMembers.find((u) => u.id === updates.assignedToId)?.name || 'selected member'
-        : '';
+      const memberNames = assignedToIds
+        .map((id) => teamMembers.find((u) => u.id === id)?.name)
+        .filter((name): name is string => Boolean(name));
+      const memberLabel =
+        memberNames.length === 0
+          ? 'selected people'
+          : memberNames.length <= 2
+            ? memberNames.join(' and ')
+            : `${memberNames.slice(0, 2).join(', ')} and ${memberNames.length - 2} more`;
       clearBulkSelection();
       await handleRefresh({ silent: true });
-      if (updates.assignedToId) {
+      if (assignedToIds.length) {
         toast.success(
           bulkAssignMode === 'add'
-            ? `Added ${memberName} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`
-            : `Assigned ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'} to ${memberName}.`,
+            ? `Added ${memberLabel} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`
+            : `Assigned ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'} to ${memberLabel}.`,
         );
       } else if (updates.status === 'Converted') {
         toast.success(
@@ -1922,10 +2061,10 @@ export default function RecruitmentAgencyDashboard() {
     await handleBulkLeadUpdate({ status: status as LeadStatus });
   };
 
-  const handleBulkLeadAssignChange = async (assignedToId: string) => {
-    setBulkAssignedTo(assignedToId);
-    if (!assignedToId) return;
-    await handleBulkLeadUpdate({ assignedToId });
+  const handleBulkLeadAssign = async () => {
+    if (!bulkAssignedToIds.length) return;
+    setBulkAssignMenuOpen(false);
+    await handleBulkLeadUpdate({ assignedToIds: bulkAssignedToIds });
   };
 
   const bulkSelectableStatuses = canDirectConvertLead
@@ -3125,8 +3264,8 @@ export default function RecruitmentAgencyDashboard() {
                       onClick={() => setBulkAssignMode((m) => (m === 'add' ? 'replace' : 'add'))}
                       title={
                         bulkAssignMode === 'add'
-                          ? 'Add mode: keeps existing assignees and adds the selected person. Click to switch to Replace.'
-                          : 'Replace mode: replaces all existing assignees with the selected person. Click to switch to Add.'
+                          ? 'Add mode: keeps existing assignees and adds the selected people. Click to switch to Replace.'
+                          : 'Replace mode: replaces all existing assignees with the selected people. Click to switch to Add.'
                       }
                       className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                         bulkAssignMode === 'add'
@@ -3137,20 +3276,27 @@ export default function RecruitmentAgencyDashboard() {
                       {bulkAssignMode}
                     </button>
                     <UserPlus className="w-4 h-4 text-blue-500/85" />
-                    <select
-                      value={bulkAssignedTo}
-                      onChange={(e) => handleBulkLeadAssignChange(e.target.value)}
+                    <BulkAssigneeMultiSelect
+                      members={teamMembers}
+                      value={bulkAssignedToIds}
+                      open={bulkAssignMenuOpen}
+                      onOpenChange={setBulkAssignMenuOpen}
+                      onChange={setBulkAssignedToIds}
                       disabled={bulkActionLoading || (!selectAllMatching && selectedLeadIds.length === 0)}
-                      className="bg-transparent text-sm text-slate-100 outline-none"
-                      style={{ WebkitTextFillColor: '#f1f5f9' }}
+                      menuRef={bulkAssignMenuRef}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkLeadAssign()}
+                      disabled={
+                        bulkActionLoading ||
+                        bulkAssignedToIds.length === 0 ||
+                        (!selectAllMatching && selectedLeadIds.length === 0)
+                      }
+                      className="rounded-lg bg-blue-500 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-blue-400 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <option value="" className="text-slate-900 bg-white">Assign To</option>
-                      {teamMembers.map((user) => (
-                        <option key={user.id} value={user.id} className="text-slate-900 bg-white">
-                          {user.name}
-                        </option>
-                      ))}
-                    </select>
+                      Assign
+                    </button>
                   </div>
                 )}
 
