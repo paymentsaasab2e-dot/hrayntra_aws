@@ -27,16 +27,31 @@ function run(cmd, args, cwd, env = {}) {
 }
 
 console.log('[build] Phase 2 employer UI …');
-await run(process.execPath, ['--max-old-space-size=6144', './node_modules/next/dist/bin/next', 'build'], frontphase2);
+await run(process.execPath, ['--max-old-space-size=3072', './node_modules/next/dist/bin/next', 'build'], frontphase2);
+
+// Next runtime does not need the webpack cache. Drop it before the People UI install/build.
+fs.rmSync(path.join(frontphase2, '.next', 'cache'), { recursive: true, force: true });
 
 if (!fs.existsSync(path.join(hrmsUi, 'package.json'))) {
   console.warn('[build] hrms-frontend module missing — People/HRMS UI will be unavailable');
   process.exit(0);
 }
 
-if (!fs.existsSync(path.join(hrmsUi, 'node_modules'))) {
+const hrmsNextBin = path.join(hrmsUi, 'node_modules', 'next', 'dist', 'bin', 'next');
+if (!fs.existsSync(hrmsNextBin)) {
   console.log('[build] Installing People/HRMS UI module deps …');
-  await run(npm, ['ci'], hrmsUi);
+  try {
+    await run(npm, ['ci', '--include=dev', '--no-audit', '--no-fund'], hrmsUi, {
+      NODE_ENV: 'development',
+      npm_config_production: 'false',
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${message}. If the log says ENOSPC, the server disk is full. Free Docker space with: docker system prune -af && docker builder prune -af`,
+    );
+  }
+  await run(npm, ['cache', 'clean', '--force'], hrmsUi).catch(() => undefined);
 }
 
 console.log('[build] People/HRMS UI module (basePath /hrms-app) …');
@@ -46,6 +61,7 @@ await run(npm, ['run', 'build'], hrmsUi, {
   NEXT_TELEMETRY_DISABLED: '1',
   NODE_ENV: 'production',
 });
+fs.rmSync(path.join(hrmsUi, '.next', 'cache'), { recursive: true, force: true });
 
 if (!fs.existsSync(path.join(hrmsUi, '.next', 'BUILD_ID'))) {
   throw new Error('[build] People/HRMS UI build missing .next/BUILD_ID');

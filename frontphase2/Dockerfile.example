@@ -1,16 +1,18 @@
 # Phase 2 frontend = employer CRM UI + People/HRMS UI module (one container).
+# On the AWS host:
 #   cp Dockerfile.example Dockerfile
 #
-# No separate HRMS product image. People UI builds from ./hrms-frontend inside this app.
+# People UI builds from ./hrms-frontend inside this image. Its npm install is its
+# own layer, before `npm run build`, so the Next build does not fill the disk
+# while npm is still extracting packages.
 
-FROM node:22-bookworm-slim
+FROM node:20-bookworm-slim
 
 WORKDIR /app
 
-ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV DOCKER=1
-ENV NODE_OPTIONS=--max-old-space-size=6144
+ENV NODE_OPTIONS=--max-old-space-size=3072
 ENV PORT=3001
 ENV HOSTNAME=0.0.0.0
 ENV NEXT_PUBLIC_HRMS_ORIGIN=
@@ -30,19 +32,25 @@ RUN apt-get update \
   && fc-cache -f \
   && rm -rf /var/lib/apt/lists/*
 
-COPY package*.json ./
-RUN npm ci
+COPY package.json package-lock.json ./
+RUN npm ci --include=dev --no-audit --no-fund \
+  && npm cache clean --force
 
-# People/HRMS UI module (part of frontphase2)
-COPY hrms-frontend/package*.json ./hrms-frontend/
-RUN cd hrms-frontend && npm ci
+# file:./packages/ui must exist before this install.
+COPY hrms-frontend/package.json hrms-frontend/package-lock.json ./hrms-frontend/
+COPY hrms-frontend/packages ./hrms-frontend/packages
+RUN cd hrms-frontend \
+  && npm ci --include=dev --no-audit --no-fund \
+  && npm cache clean --force
 
 COPY . .
 
-# Builds CRM Next + People/HRMS UI module
 RUN npm run build \
   && test -f hrms-frontend/.next/BUILD_ID \
+  && npm cache clean --force \
+  && rm -rf .next/cache hrms-frontend/.next/cache /tmp/* \
   && echo "Phase 2 FE ready (CRM + People/HRMS)"
 
+ENV NODE_ENV=production
 EXPOSE 3001
 CMD ["npm", "run", "start"]

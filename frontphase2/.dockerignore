@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.gitignore
+hrms-frontend/node_modules
+hrms-frontend/.next
+**/.env
+**/.env.*
+npm-debug.log*
+*.md
+coverage
+.vercel
