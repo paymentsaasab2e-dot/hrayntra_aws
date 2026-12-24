@@ -609,7 +609,7 @@ function BulkAssigneeMultiSelect({
   onOpenChange: (open: boolean) => void;
   onChange: (ids: string[]) => void;
   disabled?: boolean;
-  menuRef: React.RefObject<HTMLDivElement | null>;
+  menuRef: React.RefObject<HTMLDivElement>;
 }) {
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -759,7 +759,7 @@ export default function RecruitmentAgencyDashboard() {
   const [bulkStatus, setBulkStatus] = useState('');
   const [bulkAssignedToIds, setBulkAssignedToIds] = useState<string[]>([]);
   const [bulkAssignMenuOpen, setBulkAssignMenuOpen] = useState(false);
-  const bulkAssignMenuRef = useRef<HTMLDivElement | null>(null);
+  const bulkAssignMenuRef = useRef<HTMLDivElement>(null);
   const [selectAllMatching, setSelectAllMatching] = useState(false);
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [canDirectConvertLead, setCanDirectConvertLead] = useState(false);
