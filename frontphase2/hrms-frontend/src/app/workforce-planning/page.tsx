@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -136,7 +137,7 @@ export default function WorkforcePlanningPage() {
       setPlanModalOpen(false)
       loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to save headcount plan')
+      hrmsAlert(err.message || 'Failed to save headcount plan')
     } finally {
       setSavingPlan(false)
     }

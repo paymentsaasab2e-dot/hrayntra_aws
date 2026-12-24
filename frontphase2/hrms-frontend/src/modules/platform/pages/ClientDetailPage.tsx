@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { PageHeroBanner, SectionCard, Button, Input, Select, FormGrid } from '@hryantra/ui'
@@ -122,7 +123,7 @@ export function ClientDetailPage() {
   const handleDelete = async () => {
     if (!tenant) return
     if (
-      !confirm(
+      !await hrmsConfirm(
         `Delete client "${tenant.name}"?\n\nThis wipes users + org structure. Irreversible.`
       )
     ) {

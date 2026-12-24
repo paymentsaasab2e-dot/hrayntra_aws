@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -297,7 +298,7 @@ export default function ReportsPage() {
       rows = [{ Note: 'Use the monthly attendance sheet below for detailed export' }]
     }
     if (rows.length === 0) {
-      alert('No rows to export for this report tab')
+      hrmsAlert('No rows to export for this report tab')
       return
     }
     const keys = Object.keys(rows[0])

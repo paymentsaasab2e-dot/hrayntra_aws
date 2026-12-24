@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, DataTable, MetricStatCard } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
@@ -62,7 +63,7 @@ export function TimeOffPage() {
   }
 
   const handleHolidayDelete = async (id: string) => {
-    if (!window.confirm('Delete this public holiday?')) return
+    if (!await hrmsConfirm('Delete this public holiday?')) return
     try {
       await deleteHoliday(id)
     } catch (err) {

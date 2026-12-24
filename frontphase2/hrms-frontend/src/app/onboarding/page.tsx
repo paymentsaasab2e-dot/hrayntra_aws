@@ -1,4 +1,5 @@
 "use client"
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { PageHeroBanner, SectionCard, DataTable, Button, StatusBadge, EmptyState, MetricStatCard } from '@hryantra/ui'
@@ -440,7 +441,7 @@ export default function OnboardingPage() {
   const handleBulkDeleteHires = async () => {
     const ids = Array.from(selectedHireIds).filter(Boolean)
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected candidate${ids.length === 1 ? '' : 's'}?`)) return
+    if (!await hrmsConfirm(`Delete ${ids.length} selected candidate${ids.length === 1 ? '' : 's'}?`)) return
     setBulkDeleting(true)
     try {
       for (const id of ids) await api.onboarding.delete(id)
@@ -454,10 +455,10 @@ export default function OnboardingPage() {
     }
   }
 
-  const handleBulkDeletePreboarding = () => {
+  const handleBulkDeletePreboarding = async () => {
     const ids = Array.from(selectedPreboardIds)
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected preboarding candidate${ids.length === 1 ? '' : 's'}?`)) return
+    if (!await hrmsConfirm(`Delete ${ids.length} selected preboarding candidate${ids.length === 1 ? '' : 's'}?`)) return
     setPreboardingList((prev) => prev.filter((row) => !selectedPreboardIds.has(preboardKey(row))))
     setSelectedPreboardIds(new Set())
     setFeedback({ type: 'success', message: `${ids.length} preboarding candidate${ids.length === 1 ? '' : 's'} removed.` })
@@ -466,7 +467,7 @@ export default function OnboardingPage() {
   const handleBulkDeleteTemplates = async () => {
     const ids = Array.from(selectedTemplateIds).filter(Boolean)
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected salary template${ids.length === 1 ? '' : 's'}?`)) return
+    if (!await hrmsConfirm(`Delete ${ids.length} selected salary template${ids.length === 1 ? '' : 's'}?`)) return
     setBulkDeleting(true)
     try {
       for (const id of ids) await api.compensation.deleteProfile(id)

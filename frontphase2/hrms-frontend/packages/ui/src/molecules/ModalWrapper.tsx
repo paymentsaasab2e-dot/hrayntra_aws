@@ -94,23 +94,23 @@ export function ModalWrapper({
   if (!open || !mounted || typeof document === 'undefined') return null
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex justify-end">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 sm:p-6">
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-slate-900/25"
+        className="absolute inset-0 bg-slate-900/35 backdrop-blur-[2px]"
         onClick={disableBackdropClose ? undefined : onClose}
         aria-hidden="true"
       />
 
-      {/* Panel — accessible dialog */}
+      {/* Centered modal panel — accessible dialog */}
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={hasTitle ? titleId : undefined}
         className={cn(
-          'relative z-10 ml-auto flex h-full w-full flex-col overflow-hidden',
-          'bg-white border-l border-indigo-100/70 shadow-[-18px_0_40px_-24px_rgba(15,23,42,0.28)]',
-          'max-h-screen',
+          'relative z-10 flex w-full flex-col overflow-hidden rounded-2xl',
+          'bg-white border border-indigo-100/80 shadow-[0_24px_60px_-16px_rgba(15,23,42,0.32)]',
+          'max-h-[90vh]',
           MODAL_SIZE_MAP[size],
           className
         )}

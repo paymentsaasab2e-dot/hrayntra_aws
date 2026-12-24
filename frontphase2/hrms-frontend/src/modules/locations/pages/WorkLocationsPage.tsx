@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { PageHeroBanner, SectionCard, Button, MetricStatCard, EmptyState } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
@@ -103,7 +104,7 @@ export function WorkLocationsPage() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this location?')) return
+    if (!await hrmsConfirm('Delete this location?')) return
     try {
       await api.locations.delete(id)
       await loadLocations()

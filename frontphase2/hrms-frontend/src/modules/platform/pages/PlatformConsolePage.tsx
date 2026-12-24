@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { PageHeroBanner, SectionCard, Button, Input, Select, FormGrid } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
@@ -227,7 +228,7 @@ export function PlatformConsolePage() {
   }
 
   const handleDelete = async (t: TenantRow) => {
-    if (!confirm(`Delete tenant "${t.name}" and ALL its users, org units, and employee data? This cannot be undone.`)) return
+    if (!await hrmsConfirm(`Delete tenant "${t.name}" and ALL its users, org units, and employee data? This cannot be undone.`)) return
     setError(null)
     try {
       await api.platform.deleteTenant(t.id)

@@ -1,4 +1,5 @@
 "use client"
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import { DepartmentField, DesignationField } from '@/modules/org/components/MasterDataFields'
 import * as React from 'react'
 import Link from 'next/link'
@@ -493,7 +494,7 @@ export function UserManagementPage() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this user account?')) return
+    if (!await hrmsConfirm('Delete this user account?')) return
     try {
       await api.users.delete(id)
       await loadUsers()

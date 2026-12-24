@@ -1,4 +1,5 @@
 "use client"
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, Input, Select, Textarea } from '@hryantra/ui'
 import { api } from '@/shared/api'
@@ -140,8 +141,8 @@ export function PerformanceSetupPanel({ onNotify }: { onNotify: (type: 'success'
                   size="sm"
                   className="border-red-200 text-red-600 hover:bg-red-50"
                   disabled={busy}
-                  onClick={() => {
-                    if (!window.confirm(`Delete template "${t.name}"?`)) return
+                  onClick={async () => {
+                    if (!await hrmsConfirm(`Delete template "${t.name}"?`)) return
                     run(async () => {
                       await api.performance.deleteTemplate(t.id)
                       return 'Template deleted.'
@@ -207,8 +208,8 @@ export function PerformanceSetupPanel({ onNotify }: { onNotify: (type: 'success'
                           size="sm"
                           className="border-red-200 text-red-600 hover:bg-red-50"
                           disabled={busy}
-                          onClick={() => {
-                            if (!window.confirm(`Delete "${i.name}"?`)) return
+                          onClick={async () => {
+                            if (!await hrmsConfirm(`Delete "${i.name}"?`)) return
                             run(async () => {
                               await api.performance.deleteLibraryItem(i.id)
                               return 'Item deleted.'

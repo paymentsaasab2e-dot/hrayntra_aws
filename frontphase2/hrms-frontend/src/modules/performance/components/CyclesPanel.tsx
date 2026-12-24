@@ -1,4 +1,5 @@
 "use client"
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import Link from 'next/link'
 import { Button } from '@hryantra/ui'
@@ -157,8 +158,8 @@ export function CyclesPanel({
     }
   }
 
-  const openGoals = (c: ReviewCycle) => {
-    if (!window.confirm(`Open goal setting for "${c.name}"? Employees will be asked to draft and submit their goals / KRAs.`)) return
+  const openGoals = async (c: ReviewCycle) => {
+    if (!await hrmsConfirm(`Open goal setting for "${c.name}"? Employees will be asked to draft and submit their goals / KRAs.`)) return
     run(`goals-${c.id}`, async () => {
       const res = await api.performance.openGoalSetting(c.id)
       const d = res?.data || res
@@ -166,9 +167,9 @@ export function CyclesPanel({
     })
   }
 
-  const startCycle = (c: ReviewCycle) => {
+  const startCycle = async (c: ReviewCycle) => {
     const warn = c.goalsEnabled && c.status === 'DRAFT' ? ' Goal setting was skipped, so reviews will start without Goals / KRAs.' : ''
-    if (!window.confirm(`Start "${c.name}"? Reviews will be created for all eligible employees and they will be notified. Goals and rating weights are frozen once started.${warn}`)) return
+    if (!await hrmsConfirm(`Start "${c.name}"? Reviews will be created for all eligible employees and they will be notified. Goals and rating weights are frozen once started.${warn}`)) return
     run(`start-${c.id}`, async () => {
       const res = await api.performance.startCycle(c.id)
       const d = res?.data || res
@@ -191,8 +192,8 @@ export function CyclesPanel({
       return `Reminders sent to ${d.employeesReminded} employee(s), ${d.managersReminded} manager(s), ${d.reviewersReminded} reviewer(s).`
     })
 
-  const publish = (c: ReviewCycle, ready: number) => {
-    if (!window.confirm(`Publish ${ready} completed review(s)? Employees will see their results and be notified. This cannot be undone.`)) return
+  const publish = async (c: ReviewCycle, ready: number) => {
+    if (!await hrmsConfirm(`Publish ${ready} completed review(s)? Employees will see their results and be notified. This cannot be undone.`)) return
     run(`publish-${c.id}`, async () => {
       const res = await api.performance.publishCycle(c.id)
       const d = res?.data || res
@@ -201,16 +202,16 @@ export function CyclesPanel({
     })
   }
 
-  const closeCycle = (c: ReviewCycle) => {
-    if (!window.confirm(`Close "${c.name}"? No further changes or employee responses will be accepted.`)) return
+  const closeCycle = async (c: ReviewCycle) => {
+    if (!await hrmsConfirm(`Close "${c.name}"? No further changes or employee responses will be accepted.`)) return
     run(`close-${c.id}`, async () => {
       await api.performance.closeCycle(c.id)
       return 'Cycle closed.'
     })
   }
 
-  const deleteCycle = (c: ReviewCycle) => {
-    if (!window.confirm(`Delete draft cycle "${c.name}"?`)) return
+  const deleteCycle = async (c: ReviewCycle) => {
+    if (!await hrmsConfirm(`Delete draft cycle "${c.name}"?`)) return
     run(`delete-${c.id}`, async () => {
       await api.performance.deleteCycle(c.id)
       return 'Draft cycle deleted.'

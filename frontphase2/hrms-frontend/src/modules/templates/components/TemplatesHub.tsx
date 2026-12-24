@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, SectionCard } from '@hryantra/ui'
 import { api } from '@/shared/api'
@@ -150,7 +151,7 @@ export function TemplatesHub() {
   }, [loadTemplates])
 
   const handleDeleteTemplate = async (template: HrTemplate) => {
-    if (!window.confirm(`Are you sure you want to delete template "${template.name}"?`)) return
+    if (!await hrmsConfirm(`Are you sure you want to delete template "${template.name}"?`)) return
     try {
       await api.templates.delete(template.id)
       setFeedback({ type: 'success', message: `Template "${template.name}" deleted successfully.` })

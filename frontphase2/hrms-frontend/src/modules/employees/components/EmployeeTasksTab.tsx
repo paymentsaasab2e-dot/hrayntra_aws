@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { SectionCard, DataTable, StatusBadge, SeverityBadge, Button, type ColumnDef } from '@hryantra/ui'
 import { Task } from '../../tasks/types'
@@ -74,7 +75,7 @@ export function EmployeeTasksTab({ employeeId }: EmployeeTasksTabProps) {
             title="Delete task"
             onClick={async (e) => {
               e.stopPropagation()
-              if (!confirm(`Delete task "${row.title}"?`)) return
+              if (!await hrmsConfirm(`Delete task "${row.title}"?`)) return
               await deleteTask(row.id)
             }}
           >

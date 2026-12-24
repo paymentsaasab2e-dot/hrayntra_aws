@@ -1,4 +1,5 @@
 "use client"
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { SectionCard, DataTable, Button, type ColumnDef, StatusBadge, Input } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
@@ -49,19 +50,19 @@ export function EmployeeDocumentsTab({ employeeId }: EmployeeDocumentsTabProps) 
       })
       setEditingDoc(null)
     } catch (err: any) {
-      alert(err?.message || 'Failed to update document')
+      hrmsAlert(err?.message || 'Failed to update document')
     } finally {
       setSaving(false)
     }
   }
 
   const handleDelete = async (doc: Document) => {
-    if (!confirm(`Delete document "${doc.name}"?`)) return
+    if (!await hrmsConfirm(`Delete document "${doc.name}"?`)) return
     try {
       await deleteDocument(doc.id)
       if (selectedDoc?.id === doc.id) setSelectedDoc(null)
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete document')
+      hrmsAlert(err?.message || 'Failed to delete document')
     }
   }
 

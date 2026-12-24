@@ -1,3 +1,4 @@
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   DrawerWrapper,
@@ -99,7 +100,7 @@ export function ProjectManageDrawer({ open, onClose }: ProjectManageDrawerProps)
   }
 
   const handleDelete = async (project: Project) => {
-    if (!window.confirm(`Delete project "${project.name}"? Tasks will remain but lose project link.`)) {
+    if (!await hrmsConfirm(`Delete project "${project.name}"? Tasks will remain but lose project link.`)) {
       return
     }
     try {

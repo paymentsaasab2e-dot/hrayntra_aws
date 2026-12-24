@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { AttendanceLogsTable } from '../../attendance/components/AttendanceLogsTable'
 import { useStore } from '@/store/StoreProvider'
@@ -135,19 +136,19 @@ export function EmployeeAttendanceTab({ employeeId }: EmployeeAttendanceTabProps
       await refreshAttendance()
       setEditorOpen(false)
     } catch (err: any) {
-      alert(err?.message || 'Failed to save attendance record')
+      hrmsAlert(err?.message || 'Failed to save attendance record')
     } finally {
       setSaving(false)
     }
   }
 
   const handleDelete = async (record: AttendanceRecord) => {
-    if (!confirm(`Delete attendance for ${record.date}?`)) return
+    if (!await hrmsConfirm(`Delete attendance for ${record.date}?`)) return
     try {
       await api.attendance.deleteRecord(record.id)
       await refreshAttendance()
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete attendance record')
+      hrmsAlert(err?.message || 'Failed to delete attendance record')
     }
   }
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Button, SectionCard, Spinner } from '@hryantra/ui'
@@ -765,7 +766,7 @@ export function AccrualEngineConsole() {
       setPlanModalError('The tenant default leave plan cannot be deleted.')
       return
     }
-    if (!window.confirm(`Are you sure you want to delete leave plan "${plan.name}"?`)) {
+    if (!await hrmsConfirm(`Are you sure you want to delete leave plan "${plan.name}"?`)) {
       return
     }
 

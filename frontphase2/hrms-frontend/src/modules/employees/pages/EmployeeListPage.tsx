@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   DataTable,
@@ -136,19 +137,19 @@ export function EmployeeListPage() {
         allowWebPunch: true,
       })
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to add employee')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to add employee')
     }
   }
 
   const handleDelete = async (employee: Employee, event: React.MouseEvent) => {
     event.stopPropagation()
-    const confirmed = window.confirm(`Delete employee ${employee.name}?`)
+    const confirmed = await hrmsConfirm(`Delete employee ${employee.name}?`)
     if (!confirmed) return
 
     try {
       await deleteEmployee(employee.id)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete employee')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to delete employee')
     }
   }
 
@@ -211,13 +212,13 @@ export function EmployeeListPage() {
   const handleBulkDelete = async () => {
     const ids = Array.from(selectedIds)
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected employee${ids.length === 1 ? '' : 's'}?`)) return
+    if (!await hrmsConfirm(`Delete ${ids.length} selected employee${ids.length === 1 ? '' : 's'}?`)) return
     setBulkDeleting(true)
     try {
       for (const id of ids) await deleteEmployee(id)
       setSelectedIds(new Set())
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete selected employees')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to delete selected employees')
     } finally {
       setBulkDeleting(false)
     }

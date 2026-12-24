@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { SectionCard, Button, StatusBadge } from '@hryantra/ui'
 import {
@@ -183,12 +184,12 @@ export function CustomFieldsSettings() {
         prev.map((f) => (f.id === field.id ? { ...f, isActive: !f.isActive } : f))
       )
     } catch (err: any) {
-      alert(err?.message || 'Failed to toggle field status')
+      hrmsAlert(err?.message || 'Failed to toggle field status')
     }
   }
 
   const handleDelete = async (field: CustomFieldDefinitionItem) => {
-    if (!confirm(`Are you sure you want to remove the custom field "${field.label}"? Existing profile data will remain in employee records.`)) {
+    if (!await hrmsConfirm(`Are you sure you want to remove the custom field "${field.label}"? Existing profile data will remain in employee records.`)) {
       return
     }
 
@@ -198,7 +199,7 @@ export function CustomFieldsSettings() {
       setSuccess(`Removed "${field.label}"`)
       setTimeout(() => setSuccess(null), 3000)
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete custom field')
+      hrmsAlert(err?.message || 'Failed to delete custom field')
     }
   }
 

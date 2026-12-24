@@ -12,6 +12,7 @@ import {
 import { NotificationDropdown } from '@/modules/notifications/components/NotificationDropdown'
 import { WebClockInHeaderWidget } from '@/modules/attendance/components/WebClockInHeaderWidget'
 import { TermsAcceptanceModal } from '@/modules/compliance/components/TermsAcceptanceModal'
+import { HrmsDialogHost } from '@/shared/HrmsDialogHost'
 import { Button, Input } from '@hryantra/ui'
 import { LoginScreen } from '@/modules/auth/components/LoginScreen'
 import { TabKey } from '@/shared/permissions'
@@ -572,6 +573,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           }`}
         >
           <TermsAcceptanceModal />
+          <HrmsDialogHost />
           {children}
         </div>
       </main>

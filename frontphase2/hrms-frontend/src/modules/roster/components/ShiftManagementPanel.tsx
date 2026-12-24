@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   Button,
@@ -202,7 +203,7 @@ export function ShiftManagementPanel() {
   }
 
   const handleDeleteShift = async (code: string) => {
-    if (!confirm(`Are you sure you want to delete shift "${code}"?`)) return
+    if (!await hrmsConfirm(`Are you sure you want to delete shift "${code}"?`)) return
     try {
       setLoading(true)
       const res = await api.leaves.deleteShift(code)

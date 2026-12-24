@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   Button,
@@ -226,7 +227,7 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
       setActiveCellEdit(null)
       await fetchGrid()
     } catch (err: any) {
-      alert(err?.message || 'Failed to override cell shift')
+      hrmsAlert(err?.message || 'Failed to override cell shift')
     } finally {
       setIsOverridingCell(false)
     }

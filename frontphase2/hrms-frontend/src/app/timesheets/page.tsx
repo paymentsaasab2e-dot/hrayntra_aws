@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsPrompt } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import {
@@ -621,7 +622,7 @@ export default function TimesheetsPage() {
                   disabled={busy || selected.size === 0}
                   onClick={() =>
                     run(async () => {
-                      const note = window.prompt('Rejection reason', 'Please correct hours / description') || ''
+                      const note = await hrmsPrompt('Rejection reason', 'Please correct hours / description') || ''
                       await api.timesheets.reviewBulk({ ids: Array.from(selected), decision: 'REJECT', note })
                       return `Rejected ${selected.size} entr${selected.size === 1 ? 'y' : 'ies'}.`
                     })
@@ -694,7 +695,7 @@ export default function TimesheetsPage() {
                   disabled={busy}
                   onClick={() =>
                     run(async () => {
-                      const note = window.prompt('Rejection reason', 'Please correct hours / description') || ''
+                      const note = await hrmsPrompt('Rejection reason', 'Please correct hours / description') || ''
                       await api.timesheets.review(e.id, { decision: 'REJECT', note })
                       return 'Rejected.'
                     })

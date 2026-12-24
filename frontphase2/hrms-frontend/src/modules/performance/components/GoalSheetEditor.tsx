@@ -1,4 +1,5 @@
 "use client"
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, Textarea } from '@hryantra/ui'
 import { api } from '@/shared/api'
@@ -186,8 +187,8 @@ export function GoalSheetEditor({
                       size="sm"
                       className="border-red-200 text-red-600 hover:bg-red-50"
                       disabled={busy}
-                      onClick={() => {
-                        if (!window.confirm(`Delete goal "${g.title}"?`)) return
+                      onClick={async () => {
+                        if (!await hrmsConfirm(`Delete goal "${g.title}"?`)) return
                         run(async () => {
                           await api.performance.deleteGoal(g.id)
                         })

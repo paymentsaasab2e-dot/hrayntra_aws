@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -149,7 +150,7 @@ export default function TrainingPage() {
       setCourseModalOpen(false)
       loadData()
     } catch (err: any) {
-      alert(err.message || 'Failed to record completion')
+      hrmsAlert(err.message || 'Failed to record completion')
     } finally {
       setSubmittingProgress(false)
     }

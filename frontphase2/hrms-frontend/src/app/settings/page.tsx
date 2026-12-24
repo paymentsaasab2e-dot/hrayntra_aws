@@ -1,4 +1,5 @@
 "use client"
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -74,7 +75,7 @@ export default function SettingsPage() {
 
   const handleSave = async () => {
     if (!policyRules) {
-      alert('Policy rules are still loading. Try again in a moment.')
+      hrmsAlert('Policy rules are still loading. Try again in a moment.')
       return
     }
     setIsSaving(true)
@@ -83,7 +84,7 @@ export default function SettingsPage() {
       setShowSuccess(true)
       setTimeout(() => setShowSuccess(false), 3000)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to save settings')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to save settings')
     } finally {
       setIsSaving(false)
     }

@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -147,7 +148,7 @@ export default function MyExitPage() {
 
   const handleWithdraw = async () => {
     if (!separation?.id) return
-    if (!confirm('Withdraw your resignation request?')) return
+    if (!await hrmsConfirm('Withdraw your resignation request?')) return
     try {
       await api.separation.withdraw(separation.id)
       setSuccess('Resignation withdrawn.')

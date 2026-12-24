@@ -1,4 +1,5 @@
 "use client"
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { DrawerWrapper, FormField, FormFieldInput, Input, Select, Textarea, Button, FormGrid } from '@hryantra/ui'
 import { useStore } from '@/store/StoreProvider'
@@ -37,7 +38,7 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
   const handleSave = () => {
     if (!name || !category) return
     if (!fileName) {
-      alert('Please select a file first')
+      hrmsAlert('Please select a file first')
       return
     }
     

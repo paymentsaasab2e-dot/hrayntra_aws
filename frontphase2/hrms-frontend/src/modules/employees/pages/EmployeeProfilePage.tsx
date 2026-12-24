@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { Button, Avatar, Input } from '@hryantra/ui'
@@ -229,7 +230,7 @@ export function EmployeeProfilePage() {
       setReviewRemark('')
       await loadPendingRequests()
     } catch (err: any) {
-      alert(err?.message || `Failed to ${action.toLowerCase()} request`)
+      hrmsAlert(err?.message || `Failed to ${action.toLowerCase()} request`)
     } finally {
       setActingOnRequest(false)
     }
@@ -348,7 +349,7 @@ export function EmployeeProfilePage() {
 
       setIsEditOpen(false)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to update employee')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to update employee')
     } finally {
       setSaving(false)
     }

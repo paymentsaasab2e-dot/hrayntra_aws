@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -189,7 +190,7 @@ export default function TalentSuccessionPage() {
       await api.talentSuccession.recordSkillProficiency(selectedEmpId, skillId, level)
       handleSelectEmployeeForSkills(selectedEmpId)
     } catch (err: any) {
-      alert(err.message || 'Failed to update skill')
+      hrmsAlert(err.message || 'Failed to update skill')
     }
   }
 

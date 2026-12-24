@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   PageHeroBanner,
@@ -182,7 +183,7 @@ export default function CompensationPlanningPage() {
 
   const handleApplyCycle = async () => {
     if (!selectedCycleId) return
-    if (!confirm('Are you sure you want to approve and apply this compensation cycle to employee payroll?')) return
+    if (!await hrmsConfirm('Are you sure you want to approve and apply this compensation cycle to employee payroll?')) return
     setLoading(true)
     setMsg(null)
     try {
@@ -209,7 +210,7 @@ export default function CompensationPlanningPage() {
       setEditModalOpen(false)
       handleSelectCycle(selectedCycleId)
     } catch (err: any) {
-      alert(err.message || 'Failed to save')
+      hrmsAlert(err.message || 'Failed to save')
     } finally {
       setSavingRec(false)
     }

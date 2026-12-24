@@ -9,8 +9,22 @@ import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 function inr(n: number | null | undefined, currency = 'INR') {
   const v = Number(n || 0)
-  if (currency === 'INR') return `₹${v.toLocaleString('en-IN')}`
-  return `${currency} ${v.toLocaleString()}`
+  const c = String(currency || 'INR').toUpperCase()
+  if (c === 'INR') return `₹${v.toLocaleString('en-IN')}`
+  const decimals = c === 'XAF' || c === 'XOF' || c === 'JPY' ? 0 : 2
+  return `${v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} ${c}`
+}
+
+function inferCountryCodeFromName(name?: string | null): string | null {
+  const n = String(name || '').trim().toLowerCase()
+  if (!n) return null
+  if (n === 'cm' || n.includes('cameroon') || n.includes('cameroun')) return 'CM'
+  if (n === 'td' || n.includes('chad') || n.includes('tchad')) return 'TD'
+  if (n === 'in' || n.includes('india')) return 'IN'
+  if (n === 'ae' || n === 'uae' || n.includes('emirates')) return 'AE'
+  if (n === 'us' || n === 'usa' || n.includes('united states')) return 'US'
+  if (n === 'sg' || n.includes('singapore')) return 'SG'
+  return null
 }
 
 function statusTone(status?: string | null): 'Active' | 'Pending' | 'Inactive' {
@@ -64,7 +78,14 @@ export function EmployeePayrollPanel() {
       const d = res?.data
       setDossier(d || null)
       setStructureId(d?.structure?.complianceProfileId || structures[0]?.id || '')
-      setCtc(String(d?.structure?.annualCtc || d?.structure?.anchorValue || 600000))
+      const aType = d?.structure?.anchorType
+      setCtc(
+        String(
+          aType === 'MONTHLY_GROSS' || aType === 'MONTHLY_CTC'
+            ? d?.structure?.anchorValue || 200000
+            : d?.structure?.annualCtc || d?.structure?.anchorValue || 600000
+        )
+      )
       setCountryCode(d?.payrollProfile?.countryCode || 'IN')
     } catch (e: any) {
       setMsg(e?.message || 'Could not load employee payroll')
@@ -80,18 +101,21 @@ export function EmployeePayrollPanel() {
     setMsg('')
     try {
       const structure = structures.find((s) => s.id === structureId)
+      const anchorType = structure?.anchorType || 'ANNUAL_CTC'
+      const resolvedCountry = countryCode || inferCountryCodeFromName(structure?.country) || 'IN'
       await api.compensation.updateEmployee(selectedId, {
         complianceProfileId: structureId,
-        anchorType: structure?.anchorType || 'ANNUAL_CTC',
-        anchorValue: parseFloat(ctc) || 600000,
+        anchorType,
+        anchorValue: parseFloat(ctc) || (anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC' ? 200000 : 600000),
       })
+      const existingProfile = dossier?.payrollProfile || {}
       await api.payroll.upsertProfile({
         employeeId: selectedId,
-        countryCode,
-        bankAccount: dossier?.payrollProfile?.bankAccount || '501001234567',
-        bankName: dossier?.payrollProfile?.bankName || 'Demo Bank',
-        ifsc: dossier?.payrollProfile?.ifsc || 'HDFC0001234',
-        taxRegime: dossier?.payrollProfile?.taxRegime || (countryCode === 'IN' ? 'NEW' : 'DEFAULT'),
+        countryCode: resolvedCountry,
+        ...(existingProfile.bankAccount ? { bankAccount: existingProfile.bankAccount } : {}),
+        ...(existingProfile.bankName ? { bankName: existingProfile.bankName } : {}),
+        ...(existingProfile.ifsc ? { ifsc: existingProfile.ifsc } : {}),
+        taxRegime: existingProfile.taxRegime || (resolvedCountry === 'IN' ? 'NEW' : resolvedCountry === 'CM' ? 'CM_IRPP_2026' : 'DEFAULT'),
       })
       setMsg('Salary structure assigned')
       await openEmployee(selectedId)
@@ -179,7 +203,17 @@ export function EmployeePayrollPanel() {
               <div className="grid gap-3 md:grid-cols-4">
                 <label className="text-xs font-semibold text-slate-600 md:col-span-2">
                   Structure
-                  <Select className="mt-1" value={structureId} onChange={(e) => setStructureId(e.target.value)}>
+                  <Select
+                    className="mt-1"
+                    value={structureId}
+                    onChange={(e) => {
+                      const nextId = e.target.value
+                      setStructureId(nextId)
+                      const picked = structures.find((s) => s.id === nextId)
+                      const inferred = inferCountryCodeFromName(picked?.country)
+                      if (inferred) setCountryCode(inferred)
+                    }}
+                  >
                     <option value="">Select structure…</option>
                     {structures.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -188,10 +222,22 @@ export function EmployeePayrollPanel() {
                     ))}
                   </Select>
                 </label>
-                <label className="text-xs font-semibold text-slate-600">
-                  Annual CTC
-                  <Input className="mt-1" value={ctc} onChange={(e) => setCtc(e.target.value)} />
-                </label>
+                {(() => {
+                  const picked = structures.find((s) => s.id === structureId)
+                  const aType = picked?.anchorType || 'ANNUAL_CTC'
+                  const label =
+                    aType === 'MONTHLY_GROSS'
+                      ? `Monthly gross (${picked?.currencyCode || currency})`
+                      : aType === 'MONTHLY_CTC'
+                        ? `Monthly CTC (${picked?.currencyCode || currency})`
+                        : `Annual CTC (${picked?.currencyCode || currency})`
+                  return (
+                    <label className="text-xs font-semibold text-slate-600">
+                      {label}
+                      <Input className="mt-1" value={ctc} onChange={(e) => setCtc(e.target.value)} />
+                    </label>
+                  )
+                })()}
                 <label className="text-xs font-semibold text-slate-600">
                   Country pack
                   <div className="mt-1">
@@ -211,8 +257,12 @@ export function EmployeePayrollPanel() {
                 </Button>
                 {d.structure ? (
                   <p className="text-xs text-slate-600">
-                    Current: <strong>{d.structure.structureName}</strong> · {inr(d.structure.annualCtc, currency)} CTC · monthly
-                    gross ~{inr(d.structure.monthlyGross, currency)}
+                    Current: <strong>{d.structure.structureName}</strong> ·{' '}
+                    {d.structure.anchorType === 'MONTHLY_GROSS'
+                      ? `${inr(d.structure.anchorValue || d.structure.monthlyGross, currency)} / month gross`
+                      : d.structure.anchorType === 'MONTHLY_CTC'
+                        ? `${inr(d.structure.anchorValue, currency)} / month CTC`
+                        : `${inr(d.structure.annualCtc, currency)} CTC · monthly gross ~${inr(d.structure.monthlyGross, currency)}`}
                   </p>
                 ) : (
                   <p className="text-xs text-amber-700">No structure assigned yet</p>

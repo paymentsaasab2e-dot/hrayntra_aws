@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { SectionCard, Button } from '@hryantra/ui'
 import {
@@ -171,21 +172,21 @@ export function EmployeeCareerHistoryTab({ employee }: EmployeeCareerHistoryTabP
       resetMilestoneForm()
       await loadData()
     } catch (err: any) {
-      alert(err?.message || (editingId ? 'Failed to update career milestone' : 'Failed to add career milestone'))
+      hrmsAlert(err?.message || (editingId ? 'Failed to update career milestone' : 'Failed to add career milestone'))
     } finally {
       setSubmitting(false)
     }
   }
 
   const handleDeleteMilestone = async (historyId: string) => {
-    if (!confirm('Are you sure you want to remove this milestone record?')) return
+    if (!await hrmsConfirm('Are you sure you want to remove this milestone record?')) return
     try {
       const empDbId = employee.recordId || employee.id
       await api.employees.deleteHistoryMilestone(empDbId, historyId)
       notifyDataChanged('employees', { employeeId: empDbId, action: 'HISTORY_DELETED' })
       await loadData()
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete milestone')
+      hrmsAlert(err?.message || 'Failed to delete milestone')
     }
   }
 

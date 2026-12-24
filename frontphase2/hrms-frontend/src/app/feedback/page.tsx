@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsPrompt } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import {
@@ -647,7 +648,7 @@ export default function FeedbackPage() {
                       disabled={busy}
                       onClick={() =>
                         run(async () => {
-                          const notes = window.prompt('Meeting notes (optional)', m.notes || '') || ''
+                          const notes = await hrmsPrompt('Meeting notes (optional)', m.notes || '') || ''
                           await api.feedback.updateOneOnOne(m.id, { status: 'COMPLETED', notes })
                           return '1:1 marked complete.'
                         })

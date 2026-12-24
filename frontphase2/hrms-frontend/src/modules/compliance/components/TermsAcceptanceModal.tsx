@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { ModalWrapper, Button, StatusBadge } from '@hryantra/ui'
 import { api } from '@/shared/api'
@@ -72,7 +73,7 @@ export function TermsAcceptanceModal() {
         setSelectedIndex(0)
       }
     } catch (err: any) {
-      alert(err.message || 'Failed to record acceptance')
+      hrmsAlert(err.message || 'Failed to record acceptance')
     } finally {
       setSubmitting(false)
     }
@@ -90,7 +91,7 @@ export function TermsAcceptanceModal() {
         setOpen(false)
       }, 1000)
     } catch (err: any) {
-      alert(err.message || 'Failed to accept documents')
+      hrmsAlert(err.message || 'Failed to accept documents')
     } finally {
       setSubmitting(false)
     }
@@ -105,7 +106,7 @@ export function TermsAcceptanceModal() {
       open={open}
       onClose={() => {
         if (pendingDocs.some((d) => d.isMandatory)) {
-          alert('You must accept the mandatory legal terms to continue.')
+          hrmsAlert('You must accept the mandatory legal terms to continue.')
           return
         }
         setOpen(false)

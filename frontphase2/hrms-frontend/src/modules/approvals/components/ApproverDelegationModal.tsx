@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, DrawerWrapper } from '@hryantra/ui'
 import { api } from '@/shared/api'
@@ -100,7 +101,7 @@ export function ApproverDelegationModal({ open, onClose, onSuccess }: ApproverDe
   }
 
   const handleRevoke = async (id: string) => {
-    if (!confirm('Are you sure you want to revoke this delegation? The delegatee will immediately lose approval access.')) {
+    if (!await hrmsConfirm('Are you sure you want to revoke this delegation? The delegatee will immediately lose approval access.')) {
       return
     }
 

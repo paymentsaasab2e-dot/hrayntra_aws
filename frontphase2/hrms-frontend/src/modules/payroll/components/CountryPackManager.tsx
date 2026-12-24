@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, Input, Select, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
@@ -109,7 +110,7 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
   const remove = async (pack: any) => {
     const packCode = pack.code
     const key = pack.id || pack.code
-    if (!window.confirm(`Delete country pack ${packCode}?`)) return
+    if (!await hrmsConfirm(`Delete country pack ${packCode}?`)) return
     try {
       await api.payroll.deleteCountryPack(key)
       setMsg(`Deleted ${packCode}`)

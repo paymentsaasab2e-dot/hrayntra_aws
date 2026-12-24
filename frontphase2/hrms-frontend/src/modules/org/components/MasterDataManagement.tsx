@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   Building2,
@@ -275,7 +276,7 @@ export function MasterDataManagement() {
       setModalOpen(false)
       setEditingItem(null)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Operation failed')
+      hrmsAlert(err instanceof Error ? err.message : 'Operation failed')
     } finally {
       setIsSubmitting(false)
     }
@@ -307,7 +308,7 @@ export function MasterDataManagement() {
       invalidateMasterData()
       setDeleteTarget(null)
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Delete failed')
+      hrmsAlert(err instanceof Error ? err.message : 'Delete failed')
     } finally {
       setIsDeleting(false)
     }

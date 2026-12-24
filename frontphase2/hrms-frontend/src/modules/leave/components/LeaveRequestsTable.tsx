@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Input, Select, Button, FilterDrawer, FilterTriggerButton, FilterField, FILTER_INPUT_CLASS, Pagination } from '@hryantra/ui'
 import { CheckCircle2, XCircle, Eye, Check, X, Calendar, ChevronRight } from 'lucide-react'
@@ -131,14 +132,14 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
   const handleBulkDelete = async () => {
     const ids = Array.from(selectedIds)
     if (!ids.length) return
-    if (!window.confirm(`Delete ${ids.length} selected leave request${ids.length === 1 ? '' : 's'}?`)) return
+    if (!await hrmsConfirm(`Delete ${ids.length} selected leave request${ids.length === 1 ? '' : 's'}?`)) return
     setBulkDeleting(true)
     try {
       for (const id of ids) await api.leaves.cancel(id)
       setSelectedIds(new Set())
       window.location.reload()
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed to delete selected leave requests')
+      hrmsAlert(err instanceof Error ? err.message : 'Failed to delete selected leave requests')
     } finally {
       setBulkDeleting(false)
     }

@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import {
   Cake,
@@ -168,10 +169,10 @@ export function CelebrationsDirectory() {
           setSendSuccessMsg(null)
         }, 1800)
       } else {
-        alert(res?.message || 'Failed to deliver greeting')
+        hrmsAlert(res?.message || 'Failed to deliver greeting')
       }
     } catch (err: any) {
-      alert(err?.message || 'Failed to deliver greeting')
+      hrmsAlert(err?.message || 'Failed to deliver greeting')
     } finally {
       setIsSending(false)
     }

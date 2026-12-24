@@ -1,5 +1,6 @@
 'use client'
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, FormField, FormFieldInput, Input, Select, SectionCard, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
@@ -83,14 +84,39 @@ function needsBaseRef(calcType: string) {
   return calcType === 'PERCENT_OF_COMPONENT' || calcType === 'PERCENT_OF_ANCHOR'
 }
 
+const COUNTRY_CODE_ALIASES: Record<string, string> = {
+  in: 'IN',
+  india: 'IN',
+  ae: 'AE',
+  uae: 'AE',
+  'united arab emirates': 'AE',
+  us: 'US',
+  usa: 'US',
+  'united states': 'US',
+  'united states of america': 'US',
+  sg: 'SG',
+  singapore: 'SG',
+  cm: 'CM',
+  cameroon: 'CM',
+  cameroun: 'CM',
+  td: 'TD',
+  chad: 'TD',
+  tchad: 'TD',
+  gb: 'GB',
+  uk: 'GB',
+  'united kingdom': 'GB',
+}
+
 function matchPack(packs: PackRow[], countryNameOrCode: string): PackRow | undefined {
   const n = String(countryNameOrCode || '').trim().toLowerCase()
-  if (!n) return packs[0]
+  if (!n) return undefined
+  const alias = COUNTRY_CODE_ALIASES[n]
   return (
+    (alias ? packs.find((p) => p.code.toUpperCase() === alias) : undefined) ||
     packs.find((p) => p.code.toLowerCase() === n) ||
     packs.find((p) => p.name.toLowerCase() === n) ||
-    packs.find((p) => n.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(n)) ||
-    packs[0]
+    packs.find((p) => p.name.toLowerCase().length >= 4 && (n.includes(p.name.toLowerCase()) || p.name.toLowerCase().includes(n))) ||
+    undefined
   )
 }
 
@@ -345,11 +371,11 @@ export function ComplianceProfileEditor() {
     })
   }
 
-  const reloadPackDefaults = () => {
+  const reloadPackDefaults = async () => {
     if (!activePack) return
     if (
       form?.components?.length &&
-      !window.confirm(`Replace current ${form.components.length} lines with ${activePack.code} pack defaults?`)
+      !await hrmsConfirm(`Replace current ${form.components.length} lines with ${activePack.code} pack defaults?`)
     ) {
       return
     }
@@ -383,7 +409,7 @@ export function ComplianceProfileEditor() {
 
   const handleDelete = async () => {
     if (!selectedId || !form) return
-    if (!window.confirm(`Delete salary structure "${form.name}"?`)) return
+    if (!await hrmsConfirm(`Delete salary structure "${form.name}"?`)) return
     setSaving(true)
     setMessage('')
     try {

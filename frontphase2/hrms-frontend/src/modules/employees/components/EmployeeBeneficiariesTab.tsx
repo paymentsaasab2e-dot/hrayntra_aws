@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { SectionCard, Button, StatusBadge } from '@hryantra/ui'
 import {
@@ -253,14 +254,14 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
   }
 
   const handleDeleteEmergency = async (id: string, name: string) => {
-    if (!confirm(`Delete emergency contact "${name}"?`)) return
+    if (!await hrmsConfirm(`Delete emergency contact "${name}"?`)) return
     try {
       await api.employees.beneficiaries.deleteEmergencyContact(empDbId, id)
       setSuccessMsg(`Deleted contact "${name}"`)
       loadData()
       setTimeout(() => setSuccessMsg(null), 3000)
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete emergency contact')
+      hrmsAlert(err?.message || 'Failed to delete emergency contact')
     }
   }
 
@@ -334,14 +335,14 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
   }
 
   const handleDeleteDependent = async (id: string, name: string) => {
-    if (!confirm(`Remove dependent "${name}" from family list and insurance policy?`)) return
+    if (!await hrmsConfirm(`Remove dependent "${name}" from family list and insurance policy?`)) return
     try {
       await api.employees.beneficiaries.deleteDependent(empDbId, id)
       setSuccessMsg(`Removed "${name}"`)
       loadData()
       setTimeout(() => setSuccessMsg(null), 3000)
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete dependent')
+      hrmsAlert(err?.message || 'Failed to delete dependent')
     }
   }
 
@@ -430,14 +431,14 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
   }
 
   const handleDeleteNominee = async (id: string, name: string) => {
-    if (!confirm(`Remove nominee "${name}" from this statutory scheme?`)) return
+    if (!await hrmsConfirm(`Remove nominee "${name}" from this statutory scheme?`)) return
     try {
       await api.employees.beneficiaries.deleteNominee(empDbId, id)
       setSuccessMsg(`Nominee removed`)
       loadData()
       setTimeout(() => setSuccessMsg(null), 3000)
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete nominee')
+      hrmsAlert(err?.message || 'Failed to delete nominee')
     }
   }
 

@@ -1,4 +1,5 @@
 "use client"
+import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { DrawerWrapper, Button, StatusBadge, SectionCard } from '@hryantra/ui'
 import { Document } from '../types'
@@ -50,7 +51,7 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
               if (document.url) {
                 window.open(document.url, '_blank', 'noopener,noreferrer')
               } else {
-                alert('No downloadable file is attached to this document yet.')
+                hrmsAlert('No downloadable file is attached to this document yet.')
               }
             }}
           >
@@ -143,7 +144,7 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
                 className="mt-4"
                 onClick={() => {
                   if (document.url) window.open(document.url, '_blank', 'noopener,noreferrer')
-                  else alert('No file URL available for this document.')
+                  else hrmsAlert('No file URL available for this document.')
                 }}
               >
                 Open in browser window

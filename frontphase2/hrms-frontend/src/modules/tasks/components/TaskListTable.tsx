@@ -1,3 +1,4 @@
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { DataTable, Avatar, StatusBadge, SeverityBadge, Button, type ColumnDef, type SortDirection } from '@hryantra/ui'
 import { Eye, Pencil, Trash2, Send } from 'lucide-react'
@@ -163,8 +164,8 @@ export function TaskListTable({ tasks, onTaskClick, onEditTask }: TaskListTableP
                 variant="ghost"
                 size="icon"
                 title="Delete Task"
-                onClick={() => {
-                  if (window.confirm('Delete this task?')) {
+                onClick={async () => {
+                  if (await hrmsConfirm('Delete this task?')) {
                     deleteTask(row.id)
                   }
                 }}

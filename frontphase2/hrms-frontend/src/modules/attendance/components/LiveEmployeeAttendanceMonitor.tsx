@@ -1,5 +1,6 @@
 "use client"
 
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { api } from '@/shared/api'
 import { Button, Input, Pagination } from '@hryantra/ui'
@@ -168,7 +169,7 @@ export function LiveEmployeeAttendanceMonitor() {
   }
 
   const handleRunDailyClosure = async () => {
-    if (!confirm('Run automated attendance daily closure now? This will auto-checkout open sessions past their buffer window and mark unclocked staff as absent.')) return
+    if (!await hrmsConfirm('Run automated attendance daily closure now? This will auto-checkout open sessions past their buffer window and mark unclocked staff as absent.')) return
     setRunningClosure(true)
     try {
       const res = await api.attendance.runClosure()
