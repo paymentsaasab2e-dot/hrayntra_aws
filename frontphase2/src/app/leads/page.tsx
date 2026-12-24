@@ -761,7 +761,6 @@ export default function RecruitmentAgencyDashboard() {
   const [bulkAssignMenuOpen, setBulkAssignMenuOpen] = useState(false);
   const bulkAssignMenuRef = useRef<HTMLDivElement | null>(null);
   const [selectAllMatching, setSelectAllMatching] = useState(false);
-  const [bulkAssignMode, setBulkAssignMode] = useState<'add' | 'replace'>('add');
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [canDirectConvertLead, setCanDirectConvertLead] = useState(false);
   const { getStatusForLead, refresh: refreshConversionStatuses } = useLeadConversionStatuses();
@@ -2011,7 +2010,7 @@ export default function RecruitmentAgencyDashboard() {
           : { leadIds: selectedLeadIds }),
         ...(updates.status ? { status: updates.status } : {}),
         ...(assignedToIds.length
-          ? { assignedToId: assignedToIds[0], assignedToIds, assignMode: bulkAssignMode }
+          ? { assignedToId: assignedToIds[0], assignedToIds, assignMode: 'add' as const }
           : {}),
       });
       const updatedCount = res?.data?.updatedCount ?? effectiveSelectedCount;
@@ -2028,9 +2027,7 @@ export default function RecruitmentAgencyDashboard() {
       await handleRefresh({ silent: true });
       if (assignedToIds.length) {
         toast.success(
-          bulkAssignMode === 'add'
-            ? `Added ${memberLabel} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`
-            : `Assigned ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'} to ${memberLabel}.`,
+          `Added ${memberLabel} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}. Existing assignees still see them.`,
         );
       } else if (updates.status === 'Converted') {
         toast.success(
@@ -3246,7 +3243,7 @@ export default function RecruitmentAgencyDashboard() {
                   </div>
                   <p className="truncate text-xs text-slate-300/95">
                     {selectAllMatching
-                      ? `Assign or update will apply to all ${totalEntries.toLocaleString()} matching leads, including every page of this search.`
+                      ? `Assign adds people to all ${totalEntries.toLocaleString()} matching leads. Everyone already assigned still sees them.`
                       : canMergeSelectedLeads
                         ? 'Select Merge to combine these two leads into one.'
                         : hasMoreMatchingLeads
@@ -3259,22 +3256,6 @@ export default function RecruitmentAgencyDashboard() {
               <div className="flex flex-shrink-0 items-center gap-2">
                 {canUpdateLead && (
                   <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => setBulkAssignMode((m) => (m === 'add' ? 'replace' : 'add'))}
-                      title={
-                        bulkAssignMode === 'add'
-                          ? 'Add mode: keeps existing assignees and adds the selected people. Click to switch to Replace.'
-                          : 'Replace mode: replaces all existing assignees with the selected people. Click to switch to Add.'
-                      }
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
-                        bulkAssignMode === 'add'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-amber-500/20 text-amber-300'
-                      }`}
-                    >
-                      {bulkAssignMode}
-                    </button>
                     <UserPlus className="w-4 h-4 text-blue-500/85" />
                     <BulkAssigneeMultiSelect
                       members={teamMembers}

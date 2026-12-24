@@ -991,6 +991,40 @@ async function buildLeadListWhere(req, query = req?.query || {}) {
   return where;
 }
 
+function leadAssigneeIds(lead) {
+  return [
+    ...(Array.isArray(lead?.assignedToIds) ? lead.assignedToIds : []),
+    ...(lead?.assignedToId ? [lead.assignedToId] : []),
+  ]
+    .map((id) => String(id || '').trim())
+    .filter(Boolean);
+}
+
+/** Keep every current assignee and add the new people, so both can see the lead. */
+async function addAssigneesToMatchingLeads(where, assigneeIds) {
+  const leads = await prisma.lead.findMany({
+    where,
+    select: { id: true, assignedToId: true, assignedToIds: true },
+  });
+  const chunkSize = 40;
+  for (let index = 0; index < leads.length; index += chunkSize) {
+    const chunk = leads.slice(index, index + chunkSize);
+    await Promise.all(chunk.map(async (lead) => {
+      const current = [...new Set(leadAssigneeIds(lead))];
+      const next = [...new Set([...current, ...assigneeIds])];
+      const unchanged = lead.assignedToId && next.length === current.length && next.every((id) => current.includes(id));
+      if (unchanged) return;
+      await prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          assignedToId: lead.assignedToId || next[0] || null,
+          assignedToIds: next,
+        },
+      });
+    }));
+  }
+}
+
 export const leadService = {
   async getAll(req) {
     // Do not soft-delete "duplicate" company rows on list. That merge made newly
@@ -2360,33 +2394,8 @@ export const leadService = {
       for (const targetUserId of uniqueAssignees) {
         await assertCanAssignCrm(req.user.id, targetUserId, { req, modules: ['Leads'] });
       }
-      if (assignMode === 'replace') {
-        await prisma.lead.updateMany({
-          where,
-          data: {
-            assignedToId: uniqueAssignees[0],
-            assignedToIds: uniqueAssignees,
-          },
-        });
-      } else {
-        for (const targetUserId of uniqueAssignees) {
-          await prisma.lead.updateMany({
-            where: {
-              AND: [
-                where,
-                { OR: [{ assignedToId: null }, { assignedToId: { isSet: false } }] },
-              ],
-            },
-            data: { assignedToId: targetUserId },
-          });
-          await prisma.lead.updateMany({
-            where: {
-              AND: [where, { NOT: { assignedToIds: { has: targetUserId } } }],
-            },
-            data: { assignedToIds: { push: targetUserId } },
-          });
-        }
-      }
+      // Bulk assign always adds. A later assignment to another person keeps the first person.
+      await addAssigneesToMatchingLeads(where, uniqueAssignees);
     }
 
     if (status === 'Converted') {
