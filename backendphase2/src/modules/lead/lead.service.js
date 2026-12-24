@@ -2460,11 +2460,14 @@ export const leadService = {
         convertedCount += 1;
       }
 
-      dbLogger.log({
-        model: 'Lead',
-        action: 'updateMany',
-        detail: `bulkUpdate convert count=${convertedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length}`,
-      });
+      try {
+        dbLogger.logUpdate('Lead', 'bulk', {
+          action: 'updateMany',
+          detail: `bulkUpdate convert count=${convertedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length}`,
+        });
+      } catch (error) {
+        console.warn('[leads] bulk convert log failed:', error?.message || error);
+      }
 
       return {
         updatedCount: convertedCount,
@@ -2482,11 +2485,14 @@ export const leadService = {
       });
     }
 
-    dbLogger.log({
-      model: 'Lead',
-      action: 'updateMany',
-      detail: `bulkUpdate count=${matchedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length} status=${status || '-'}`,
-    });
+    try {
+      dbLogger.logUpdate('Lead', 'bulk', {
+        action: 'updateMany',
+        detail: `bulkUpdate count=${matchedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length} status=${status || '-'}`,
+      });
+    } catch (error) {
+      console.warn('[leads] bulk update log failed:', error?.message || error);
+    }
 
     return {
       updatedCount: matchedCount,

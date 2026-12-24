@@ -4,6 +4,14 @@
  */
 
 export const dbLogger = {
+  log(payload) {
+    if (payload && typeof payload === 'object') {
+      this.logUpdate(payload.model || 'DB', payload.action || payload.id || 'update', payload);
+      return;
+    }
+    console.log(payload);
+  },
+
   logCreate(entity, data) {
     console.log('\n' + '='.repeat(80));
     console.log(`📝 [CREATE] ${entity.toUpperCase()}`);
