@@ -19,6 +19,53 @@ import {
   normalizeExtractedJobTitle,
   isImplausibleJobLocation,
 } from './jobCreationPipelineSchema.js';
+import { extractJobWithDeterministicEngine } from './jdFallbackEngine.service.js';
+
+function buildBestDeterministicFallback(cleanedText) {
+  const engineData = extractJobWithDeterministicEngine(cleanedText);
+  const legacyRegex = extractJobRegexFallback(cleanedText);
+  if (!engineData) return legacyRegex;
+  const pick = (a, b) => {
+    if (Array.isArray(a)) return a.length ? a : b;
+    if (typeof a === 'number') return a > 0 ? a : b;
+    return String(a || '').trim() ? a : b;
+  };
+  return {
+    ...legacyRegex,
+    nationality: pick(engineData.nationality, legacyRegex.nationality),
+    jobTitle: pick(engineData.jobTitle, legacyRegex.jobTitle),
+    priority: pick(engineData.priority, legacyRegex.priority),
+    companyName: pick(engineData.companyName, legacyRegex.companyName),
+    numberOfOpenings: pick(engineData.numberOfOpenings, legacyRegex.numberOfOpenings),
+    country: pick(engineData.country, legacyRegex.country),
+    state: pick(engineData.state, legacyRegex.state),
+    city: pick(engineData.city, legacyRegex.city),
+    industryType: pick(engineData.industryType, legacyRegex.industryType),
+    employmentType: pick(engineData.employmentType, legacyRegex.employmentType),
+    targetHireDate: pick(engineData.targetHireDate, legacyRegex.targetHireDate),
+    minExperience: pick(engineData.minExperience, legacyRegex.minExperience),
+    maxExperience: pick(engineData.maxExperience, legacyRegex.maxExperience),
+    payRangeMin: pick(engineData.payRangeMin, legacyRegex.payRangeMin),
+    payRangeMax: pick(engineData.payRangeMax, legacyRegex.payRangeMax),
+    salaryCurrency: pick(engineData.salaryCurrency, legacyRegex.salaryCurrency),
+    salaryInput: pick(engineData.salaryInput, legacyRegex.salaryInput),
+    jobLocation: pick(engineData.jobLocation, legacyRegex.jobLocation),
+    jobLocationType: pick(engineData.jobLocationType, legacyRegex.jobLocationType),
+    jobType: pick(engineData.jobType, legacyRegex.jobType),
+    languages: pick(engineData.languages, legacyRegex.languages),
+    skills: pick(engineData.skills, legacyRegex.skills),
+    jobDescriptionHtml: pick(engineData.jobDescriptionHtml, legacyRegex.jobDescriptionHtml),
+    jobSummary: pick(engineData.jobSummary, legacyRegex.jobSummary),
+    keyResponsibilitiesText: pick(engineData.keyResponsibilitiesText, legacyRegex.keyResponsibilitiesText),
+    qualificationsExperienceText: pick(engineData.qualificationsExperienceText, legacyRegex.qualificationsExperienceText),
+    candidateRequirementsText: pick(engineData.candidateRequirementsText, legacyRegex.candidateRequirementsText),
+    compensationBenefitsText: pick(engineData.compensationBenefitsText, legacyRegex.compensationBenefitsText),
+    educationalQualification: pick(engineData.educationalQualification, legacyRegex.educationalQualification),
+    educationalSpecialization: pick(engineData.educationalSpecialization, legacyRegex.educationalSpecialization),
+    aboutCompany: pick(engineData.aboutCompany, legacyRegex.aboutCompany || ''),
+    additionalSections: Array.isArray(engineData.additionalSections) ? engineData.additionalSections : [],
+  };
+}
 
 const TEXT_CAP = 8000;
 const AI_EXTRACT_TIMEOUT_MS = 20000;
@@ -192,6 +239,8 @@ function normalizeJobPipelineOutput(merged, clients = []) {
     compensationBenefitsText: String(merged.compensationBenefitsText || '').trim(),
     educationalQualification: String(merged.educationalQualification || '').trim(),
     educationalSpecialization: String(merged.educationalSpecialization || '').trim(),
+    aboutCompany: String(merged.aboutCompany || '').trim(),
+    additionalSections: Array.isArray(merged.additionalSections) ? merged.additionalSections : [],
   };
 }
 
@@ -211,7 +260,7 @@ async function extractJobStructuredWithAi(cleanedText, currentForm = {}, options
         model: env.OPENAI_CHAT_MODEL,
         temperature: 0.2,
         // Fields only — full JD HTML is taken from the source document after merge.
-        max_tokens: 1800,
+        max_tokens: 3000,
         response_format: {
           type: 'json_schema',
           json_schema: jobCreationJsonSchema,
@@ -261,8 +310,8 @@ export async function processJobCreationPipeline(file, options = {}) {
     logTag: JOB_CREATION_PIPELINE_NAME,
   });
 
-  logStageBanner(4, 'Regex Safety Net (job fields only)');
-  const fallbackData = extractJobRegexFallback(textStage.cleaned);
+  logStageBanner(4, 'Deterministic Engine Safety Net (job fields only)');
+  const fallbackData = buildBestDeterministicFallback(textStage.cleaned);
   logLines(logJobRegexFieldExtraction(fallbackData));
 
   logStageBanner(5, 'AI Structured Extraction (job creation pipeline)');
@@ -270,7 +319,7 @@ export async function processJobCreationPipeline(file, options = {}) {
 
   let ai = null;
   let usage = null;
-  let parseRoute = 'regex-only';
+  let parseRoute = 'deterministic-engine';
   let aiError = null;
 
   try {
@@ -284,16 +333,19 @@ export async function processJobCreationPipeline(file, options = {}) {
   } catch (err) {
     aiError = err?.message || String(err);
     console.error(`[${JOB_CREATION_PIPELINE_NAME}] AI stage failed:`, aiError);
-    logLines([`AI failed — using regex fallback only: ${aiError}`]);
+    logLines([`AI failed — using deterministic engine fallback: ${aiError}`]);
   }
 
   logStageBanner(6, 'Validate + Merge');
-  const merged = preferFullSourceJobDescription(
-    enrichJobFieldsAfterMerge(
-      mergeJobAiWithFallback(ai || {}, fallbackData, textStage.cleaned),
-    ),
-    textStage.cleaned,
+  const mergedBase = enrichJobFieldsAfterMerge(
+    mergeJobAiWithFallback(ai || {}, fallbackData, textStage.cleaned),
   );
+  if (!mergedBase.additionalSections?.length && fallbackData.additionalSections?.length) {
+    mergedBase.additionalSections = fallbackData.additionalSections;
+  }
+  const merged = fallbackData.jobDescriptionHtml
+    ? { ...mergedBase, jobDescriptionHtml: ai ? mergedBase.jobDescriptionHtml : fallbackData.jobDescriptionHtml }
+    : preferFullSourceJobDescription(mergedBase, textStage.cleaned);
   const normalized = normalizeJobPipelineOutput(merged, clients);
 
   logStageBanner(7, 'Response payload');
@@ -344,8 +396,8 @@ export async function processJobCreationFromPrompt(promptText, options = {}) {
     throw new Error('Job prompt is required');
   }
 
-  logStageBanner(4, 'Regex Safety Net (job fields from prompt)');
-  const fallbackData = extractJobRegexFallback(cleaned);
+  logStageBanner(4, 'Deterministic Engine Safety Net (job fields from prompt)');
+  const fallbackData = buildBestDeterministicFallback(cleaned);
   logLines(logJobRegexFieldExtraction(fallbackData));
 
   logStageBanner(5, 'AI Structured Extraction (job prompt)');
@@ -353,7 +405,7 @@ export async function processJobCreationFromPrompt(promptText, options = {}) {
 
   let ai = null;
   let usage = null;
-  let parseRoute = 'regex-only';
+  let parseRoute = 'deterministic-engine';
   let aiError = null;
 
   try {
@@ -365,14 +417,17 @@ export async function processJobCreationFromPrompt(promptText, options = {}) {
   } catch (err) {
     aiError = err?.message || String(err);
     console.error(`[${JOB_CREATION_PIPELINE_NAME}] prompt AI stage failed:`, aiError);
-    logLines([`AI failed — using regex fallback only: ${aiError}`]);
+    logLines([`AI failed — using deterministic engine fallback: ${aiError}`]);
   }
 
   logStageBanner(6, 'Validate + Merge');
-  const merged = preferFullSourceJobDescription(
-    enrichJobFieldsAfterMerge(mergeJobAiWithFallback(ai || {}, fallbackData, cleaned)),
-    cleaned,
-  );
+  const mergedBase = enrichJobFieldsAfterMerge(mergeJobAiWithFallback(ai || {}, fallbackData, cleaned));
+  if (!mergedBase.additionalSections?.length && fallbackData.additionalSections?.length) {
+    mergedBase.additionalSections = fallbackData.additionalSections;
+  }
+  const merged = fallbackData.jobDescriptionHtml
+    ? { ...mergedBase, jobDescriptionHtml: ai ? mergedBase.jobDescriptionHtml : fallbackData.jobDescriptionHtml }
+    : preferFullSourceJobDescription(mergedBase, cleaned);
   const normalized = normalizeJobPipelineOutput(merged, clients);
 
   logStageBanner(7, 'Response payload (prompt)');

@@ -245,6 +245,126 @@ async function hydrateApplyJobPublicProfile(job) {
   return job;
 }
 
+function normalizePublicHtmlEntities(value) {
+  let text = String(value || '');
+  // Collapse double-escaped entities saved by rich-text editors (e.g. &amp;nbsp; -> space).
+  for (let i = 0; i < 2; i += 1) {
+    text = text
+      .replace(/&amp;nbsp;/gi, ' ')
+      .replace(/&amp;amp;/gi, '&amp;')
+      .replace(/&amp;lt;/gi, '&lt;')
+      .replace(/&amp;gt;/gi, '&gt;')
+      .replace(/&amp;quot;/gi, '&quot;')
+      .replace(/&amp;#39;/gi, '&#39;')
+      .replace(/&amp;#x27;/gi, '&#x27;');
+  }
+  return text.replace(/&nbsp;/gi, ' ');
+}
+
+function toPlainCompareText(value) {
+  return normalizePublicHtmlEntities(value)
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isRawDuplicatedJdBlock(rawBody, { hasStructuredLists = false, titleNorm = '', overviewPlain = '' } = {}) {
+  if (!hasStructuredLists) return false;
+  const plain = toPlainCompareText(rawBody);
+  if (!plain || plain.length < 80) return false;
+  const looksLikeWholeJdDump =
+    /\bkey responsibilities\b/i.test(plain) &&
+    (/\brequirements\b/i.test(plain) || /\bdepartment\s*:/i.test(plain) || /\bposition\s*:/i.test(plain));
+  if (looksLikeWholeJdDump) return true;
+  if (overviewPlain && overviewPlain.length >= 80 && plain.startsWith(overviewPlain.slice(0, 80))) {
+    if (/\b(department|position|employment type)\s*:/i.test(plain) || /\bjob overview\b/i.test(plain)) {
+      return true;
+    }
+  }
+  if (titleNorm && plain.startsWith(titleNorm) && /\bdepartment\s*:\s*/i.test(plain) && /\bposition\s*:\s*/i.test(plain)) {
+    return true;
+  }
+  return false;
+}
+
+function stripLeadingRawRoleDetailsHtml(rawHtml) {
+  const source = String(rawHtml || '').trim();
+  if (!source) return source;
+  // Match a leading raw <p>...</p> dump pasted from a JD containing "Role Details" + "Job Title:" + metadata.
+  const leadMatch = source.match(/^<p[^>]*>([\s\S]*?)<\/p>/i);
+  if (!leadMatch) return source;
+  const plain = toPlainCompareText(leadMatch[1]);
+  const isRawMetadataDump =
+    /\brole details\b/i.test(plain) &&
+    /\bjob title\s*:/i.test(plain) &&
+    (/\b(department|organization name|client|number of positions|salary range|target hire date)\s*:/i.test(plain));
+  if (!isRawMetadataDump) return source;
+
+  const rest = source.slice(leadMatch[0].length).trim();
+  // Preserve just the readable Job Overview paragraph if it was fused at the end of that <p>.
+  const innerClean = normalizePublicHtmlEntities(leadMatch[1]).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const overviewMatch = innerClean.match(/\bJob\s+(?:Overview|Summary)\s+([\s\S]+)$/i);
+  if (overviewMatch?.[1] && overviewMatch[1].trim().length >= 30) {
+    const cleanOverview = overviewMatch[1]
+      .trim()
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return `<h3>Job Overview</h3><p>${cleanOverview}</p>${rest}`;
+  }
+  return rest;
+}
+
+function sanitizePublicJobDescription(rawDescription, job) {
+  let source = normalizePublicHtmlEntities(rawDescription).trim();
+  if (!source) return null;
+  source = stripLeadingRawRoleDetailsHtml(source).trim();
+  if (!source) return null;
+  const hasStructuredLists =
+    (Array.isArray(job?.keyResponsibilities) && job.keyResponsibilities.length > 0) ||
+    (Array.isArray(job?.requirements) && job.requirements.length > 0) ||
+    (Array.isArray(job?.candidateRequirements) && job.candidateRequirements.length > 0);
+  if (!hasStructuredLists) return source;
+
+  const titleNorm = toPlainCompareText(job?.title || '');
+  const overviewPlain = toPlainCompareText(job?.overview || '');
+
+  if (!/<h[1-3][^>]*>/i.test(source)) {
+    return isRawDuplicatedJdBlock(source, { hasStructuredLists, titleNorm, overviewPlain }) ? null : source;
+  }
+
+  const parts = source.split(/(?=<h[1-3][^>]*>)/i);
+  const kept = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const headingMatch = trimmed.match(/^<h([1-3])[^>]*>([\s\S]*?)<\/h\1>/i);
+    if (!headingMatch) {
+      if (!isRawDuplicatedJdBlock(trimmed, { hasStructuredLists, titleNorm, overviewPlain })) {
+        kept.push(trimmed);
+      }
+      continue;
+    }
+    const headingNorm = toPlainCompareText(headingMatch[2]);
+    const body = trimmed.replace(/^<h[1-3][^>]*>[\s\S]*?<\/h[1-3]>/i, '').trim();
+    const isTitleHeading = Boolean(titleNorm && headingNorm === titleNorm);
+    if (isRawDuplicatedJdBlock(body, { hasStructuredLists, titleNorm, overviewPlain })) {
+      continue;
+    }
+    if (isTitleHeading && overviewPlain && toPlainCompareText(body).startsWith(overviewPlain.slice(0, 80)) && overviewPlain.length >= 80) {
+      continue;
+    }
+    kept.push(trimmed);
+  }
+  return kept.join('').trim() || null;
+}
+
 function formatPublicJob(job) {
   const client = job.client;
   const showClient = isPortalFieldVisible(job, 'client');
@@ -279,8 +399,21 @@ function formatPublicJob(job) {
         ? job.publicFieldVisibility
         : null,
     location: job.location || [job.city, job.state, job.country].filter(Boolean).join(', ') || null,
-    description: job.description || job.overview || null,
-    overview: job.overview || null,
+    description: sanitizePublicJobDescription(job.description || job.overview || null, job),
+    overview: (() => {
+      const hasStructuredLists =
+        (Array.isArray(job?.keyResponsibilities) && job.keyResponsibilities.length > 0) ||
+        (Array.isArray(job?.requirements) && job.requirements.length > 0) ||
+        (Array.isArray(job?.candidateRequirements) && job.candidateRequirements.length > 0);
+      const rawOverview = job.overview ? normalizePublicHtmlEntities(job.overview).trim() : '';
+      if (!rawOverview) return null;
+      return isRawDuplicatedJdBlock(rawOverview, {
+        hasStructuredLists,
+        titleNorm: toPlainCompareText(job?.title || ''),
+      })
+        ? null
+        : rawOverview;
+    })(),
     keyResponsibilities: job.keyResponsibilities || [],
     requirements: job.requirements || [],
     candidateRequirements: job.candidateRequirements || [],

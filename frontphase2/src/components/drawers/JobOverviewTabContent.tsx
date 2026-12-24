@@ -1,24 +1,124 @@
 'use client';
 
 import { useState } from 'react';
-import { Briefcase, Banknote, FileText, GraduationCap, Link2 } from 'lucide-react';
+import { Briefcase, Banknote, Building2, FileText, GraduationCap, Link2 } from 'lucide-react';
 import { formatDateDMY } from '../../utils/dateDisplay';
 import { formatIndustriesDisplay } from '../../lib/industryOptions';
 import { formatJobSalaryCurrencyLabel, formatJobSalaryDisplay } from '../../constants/jobSalary';
 import { DrawerSectionCard } from './drawerFormUi';
 import type { JobForDrawer } from './JobDetailsDrawer';
 
+function decodeEntitiesTwice(value: string): string {
+  let out = String(value || '');
+  for (let i = 0; i < 2; i += 1) {
+    const next = out
+      .replace(/&amp;/gi, '&')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&#x27;/gi, "'");
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
 function stripHtml(value: string): string {
-  return String(value || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
+  return decodeEntitiesTwice(
+    String(value || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/li>/gi, '\n')
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<[^>]+>/g, ''),
+  )
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+const CORE_HTML_HEADINGS = [
+  /^job description$/i,
+  /^job overview$/i,
+  /^overview$/i,
+  /^job summary$/i,
+  /^key responsibilities$/i,
+  /^responsibilities$/i,
+  /^preferred education\s*\/\s*qualifications$/i,
+  /^preferred qualifications$/i,
+  /^educational qualifications$/i,
+  /^qualifications$/i,
+  /^candidate requirements$/i,
+  /^requirements$/i,
+  /^required skills$/i,
+  /^preferred skills$/i,
+  /^key skills$/i,
+  /^skills$/i,
+  /^compensation\s*(?:&|and)\s*benefits$/i,
+  /^benefits$/i,
+  /^about the company$/i,
+  /^about company$/i,
+  /^language requirements$/i,
+  /^languages$/i,
+];
+
+function dedupeJobDescriptionHtml(html: string): string {
+  const cleaned = String(html || '')
+    .replace(/&amp;nbsp;/gi, ' ')
+    .replace(/&amp;amp;/gi, '&amp;')
+    .trim();
+  if (!cleaned || !/<h[1-3][^>]*>/i.test(cleaned)) return cleaned;
+  const parts = cleaned.split(/(?=<h[1-3][^>]*>)/i);
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const m = trimmed.match(/^<h([1-3])[^>]*>([\s\S]*?)<\/h\1>/i);
+    if (!m) {
+      kept.push(trimmed);
+      continue;
+    }
+    const key = stripHtml(m[2]).toLowerCase();
+    if (!key) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(trimmed);
+  }
+  return kept.join('');
+}
+
+function extractExtraSectionsFromDescription(
+  html: string,
+  jobTitle?: string,
+): Array<{ title: string; items: string[] }> {
+  if (!html || !/<h[1-3][^>]*>/i.test(html)) return [];
+  const titleKey = String(jobTitle || '').trim().toLowerCase();
+  const parts = html.split(/(?=<h[1-3][^>]*>)/i);
+  const seen = new Set<string>();
+  const out: Array<{ title: string; items: string[] }> = [];
+  for (const part of parts) {
+    const m = part.trim().match(/^<h([1-3])[^>]*>([\s\S]*?)<\/h\1>([\s\S]*)$/i);
+    if (!m) continue;
+    const title = stripHtml(m[2]).trim();
+    const key = title.toLowerCase();
+    if (!title || key === titleKey) continue;
+    if (CORE_HTML_HEADINGS.some((re) => re.test(title))) continue;
+    if (seen.has(key)) continue;
+    const bodyHtml = m[3] || '';
+    const liMatches = [...bodyHtml.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)]
+      .map((x) => stripHtml(x[1]).trim())
+      .filter(Boolean);
+    const items = liMatches.length
+      ? liMatches
+      : stripHtml(bodyHtml)
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+    if (!items.length) continue;
+    seen.add(key);
+    out.push({ title, items });
+  }
+  return out;
 }
 
 function displayValue(value: unknown, fallback = '—'): string {
@@ -121,14 +221,27 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
   const requiredSkills = job.requiredSkills || [];
   const preferredSkills = job.preferredSkills || [];
   const hasHtmlDescription = Boolean(job.description && /<[^>]+>/.test(job.description));
-  const descriptionPlain = job.description ? stripHtml(job.description) : '';
+  const cleanDescriptionHtml = hasHtmlDescription
+    ? dedupeJobDescriptionHtml(job.description || '')
+    : '';
+  const descriptionPlain = cleanDescriptionHtml
+    ? stripHtml(cleanDescriptionHtml)
+    : job.description
+      ? stripHtml(job.description)
+      : '';
   const overviewPlain = job.overview ? stripHtml(job.overview) : '';
+  const extraSections = hasHtmlDescription
+    ? extractExtraSectionsFromDescription(cleanDescriptionHtml, job.title)
+    : [];
+  const aboutCompanyText = String(job.aboutCompany || '').trim();
   const workModeLabel = displayValue(job.workMode || job.jobLocationType, '—');
   const [openSections, setOpenSections] = useState({
     description: false,
     details: true,
     compensation: true,
     requirements: true,
+    additional: true,
+    aboutCompany: true,
     apply: true,
   });
   const toggleSection = (key: keyof typeof openSections) => {
@@ -177,7 +290,7 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
         {hasHtmlDescription ? (
           <div
             className="prose prose-sm max-w-none min-h-[80px] rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-slate-800 prose-p:my-2 prose-ul:my-2"
-            dangerouslySetInnerHTML={{ __html: job.description || '' }}
+            dangerouslySetInnerHTML={{ __html: cleanDescriptionHtml }}
           />
         ) : (
           <div className="min-h-[80px] whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm text-slate-700">
@@ -317,6 +430,40 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
           )}
         </div>
       </DrawerSectionCard>
+
+      {extraSections.length > 0 ? (
+        <DrawerSectionCard
+          title="Additional JD Sections"
+          subtitle="KPIs, deliverables, reporting structure, working conditions, and more"
+          icon={FileText}
+          accent="blue"
+          collapsible
+          open={openSections.additional}
+          onOpenChange={() => toggleSection('additional')}
+        >
+          <div className="space-y-4">
+            {extraSections.map((sec, idx) => (
+              <OverviewList key={`${sec.title}-${idx}`} label={sec.title} items={sec.items} />
+            ))}
+          </div>
+        </DrawerSectionCard>
+      ) : null}
+
+      {aboutCompanyText ? (
+        <DrawerSectionCard
+          title="About the Company"
+          subtitle="Company overview shown on the public job page"
+          icon={Building2}
+          accent="indigo"
+          collapsible
+          open={openSections.aboutCompany}
+          onOpenChange={() => toggleSection('aboutCompany')}
+        >
+          <p className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm leading-relaxed text-slate-700">
+            {aboutCompanyText}
+          </p>
+        </DrawerSectionCard>
+      ) : null}
 
       <DrawerSectionCard
         title="Application Form & Apply Link"

@@ -520,8 +520,11 @@ const COMPOSE_KNOWN_SECTION_HEADINGS = [
  * from structured fields (otherwise custom h2/h3 blocks were wiped on every save).
  * Frontend historically wrote Additional JD as <h2>; job title is also <h2>.
  */
-function extractAdditionalDescriptionSectionsHtml(html, jobTitle = '') {
-  const source = String(html || '').trim();
+function extractAdditionalDescriptionSectionsHtml(html, jobTitle = '', overview = '') {
+  const source = String(html || '')
+    .replace(/&amp;nbsp;/gi, ' ')
+    .replace(/&amp;amp;/gi, '&amp;')
+    .trim();
   if (!source) return '';
   const parts = source.split(/(?=<h[1-3][^>]*>)/i);
   if (parts.length <= 1) return '';
@@ -529,7 +532,14 @@ function extractAdditionalDescriptionSectionsHtml(html, jobTitle = '') {
     .replace(/<[^>]+>/g, '')
     .trim()
     .toLowerCase();
+  const overviewNorm = String(overview || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;nbsp;|&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
   const kept = [];
+  const seenHeadings = new Set();
   let sawFirstHeading = false;
   for (const part of parts) {
     const headingMatch = part.match(/^<h([1-3])[^>]*>([\s\S]*?)<\/h\1>/i);
@@ -546,9 +556,28 @@ function extractAdditionalDescriptionSectionsHtml(html, jobTitle = '') {
     if (isFirstHeading && titleNorm && headingNorm === titleNorm) continue;
     const isKnown = COMPOSE_KNOWN_SECTION_HEADINGS.some((pattern) => pattern.test(headingText));
     if (isKnown) continue;
+    if (seenHeadings.has(headingNorm)) continue;
     // Normalize preserved extras to h3 so apply parsing treats them as JD sections.
     const body = part.replace(/^<h[1-3][^>]*>[\s\S]*?<\/h[1-3]>/i, '').trim();
     if (!body) continue;
+    const bodyNorm = body
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;nbsp;|&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+    // Drop duplicated full-JD blobs re-appended under the job title heading.
+    if (titleNorm && headingNorm === titleNorm) {
+      const duplicatesOverview =
+        overviewNorm.length >= 80 && bodyNorm.startsWith(overviewNorm.slice(0, 80));
+      const looksLikeWholeJdDump =
+        /\bkey responsibilities\b/i.test(bodyNorm) &&
+        (/\brequirements\b/i.test(bodyNorm) ||
+          /\bdepartment\s*:/i.test(bodyNorm) ||
+          /\bposition\s*:/i.test(bodyNorm));
+      if (duplicatesOverview || looksLikeWholeJdDump) continue;
+    }
+    seenHeadings.add(headingNorm);
     kept.push(`<h3>${escapeHtmlText(headingText)}</h3>${body}`);
   }
   return kept.join('').trim();
@@ -575,7 +604,7 @@ function composeJobDescriptionHtml({
   const benefitItems = asStringList(benefits);
   const skillItems = asStringList(skills);
   const cleanTitle = String(title || '').trim();
-  const additionalHtml = extractAdditionalDescriptionSectionsHtml(fallbackDescription, cleanTitle);
+  const additionalHtml = extractAdditionalDescriptionSectionsHtml(fallbackDescription, cleanTitle, overview);
   const hasStructured =
     responsibilities.length > 0 ||
     qualifications.length > 0 ||

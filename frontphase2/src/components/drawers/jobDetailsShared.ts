@@ -423,6 +423,7 @@ export interface JobForDrawer {
   managerName?: string;
   visibility?: string;
   showClientNamePublicly?: boolean;
+  aboutCompany?: string;
   supportingRecruiters?: string[];
   auditMeta?: AuditMeta;
 }

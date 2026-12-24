@@ -95,6 +95,213 @@ export const jobCreationJsonSchema = {
   strict: true,
 };
 
+const INLINE_JD_FIELD_LABELS = [
+  'Job Title',
+  'Role Title',
+  'Position Title',
+  'Organization Name',
+  'Company Name',
+  'Client Name',
+  'Client',
+  'Department',
+  'Number of Positions',
+  'No of Positions',
+  'Number of Openings',
+  'Openings',
+  'Priority',
+  'Job Location',
+  'Work Location',
+  'Location',
+  'Employment Type',
+  'Job Type',
+  'Target Hire Date',
+  'Hire Date',
+  'Nationality',
+  'Minimum Experience',
+  'Maximum Experience',
+  'Work Experience',
+  'Experience',
+  'Salary Range',
+  'Expected Salary',
+  'Pay Range',
+  'Salary',
+  'Compensation',
+  'Industry Type',
+  'Industry',
+  'Contact Person',
+  'Reports To',
+  'Team Supervision',
+];
+
+const INLINE_JD_SECTION_HEADERS = [
+  'Role Details',
+  'Job Overview',
+  'Job Summary',
+  'Key Responsibilities',
+  'Responsibilities',
+  'Educational Qualifications',
+  'Preferred Education / Qualifications',
+  'Qualifications and Experience',
+  'Qualifications',
+  'Work Experience',
+  'Candidate Requirements',
+  'Language Requirements',
+  'Languages',
+  'Required Skills',
+  'Preferred Skills',
+  'Key Skills',
+  'Key Performance Indicators \\(KPIs\\)',
+  'Key Performance Indicators',
+  'Job-Specific Deliverables',
+  'Reporting Structure',
+  'Decision-Making Authority',
+  'Compensation and Benefits',
+  'Compensation & Benefits',
+  'Benefits',
+  'Working Conditions',
+  'Key Professional Competencies',
+  'Selection Process',
+  'About the Company',
+  'About Company',
+  'Overall Job Objective',
+  'End of Job Description',
+];
+
+const REJECTED_SINGLE_WORD_TITLES = new Set([
+  'dynamic',
+  'experienced',
+  'motivated',
+  'passionate',
+  'talented',
+  'proactive',
+  'dedicated',
+  'energetic',
+  'driven',
+  'skilled',
+  'qualified',
+  'strong',
+  'versatile',
+  'ambitious',
+  'creative',
+  'detail-oriented',
+  'target-oriented',
+  'result-oriented',
+  'results-oriented',
+  'self-motivated',
+]);
+
+function decodeBasicEntities(value) {
+  let out = String(value || '');
+  for (let i = 0; i < 2; i += 1) {
+    out = out
+      .replace(/&amp;/gi, '&')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&#x27;/gi, "'");
+  }
+  return out;
+}
+
+/**
+ * Re-insert line breaks into single-line/collapsed pasted JDs so labeled fields
+ * and section headers can be reliably extracted even when AI providers fail.
+ */
+export function normalizeStructuredJdText(rawText) {
+  let text = decodeBasicEntities(rawText).replace(/\r\n/g, '\n').replace(/\u00a0/g, ' ');
+  if (!text.trim()) return '';
+
+  // Sort longest-first so shorter headers/labels never split longer ones
+  // (e.g. "Qualifications" must not split "Educational Qualifications",
+  //  and "Experience" must not split "Maximum Experience").
+  const sortedFields = [...INLINE_JD_FIELD_LABELS].sort((a, b) => b.length - a.length);
+  const fieldAlt = sortedFields.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  text = text.replace(new RegExp(`(?<!^)(?<!\\n)\\s+(?=(?:${fieldAlt})\\s*:)`, 'gi'), '\n');
+
+  // Put newlines around known section headers when collapsed into a single line.
+  const sortedHeaders = [...INLINE_JD_SECTION_HEADERS].sort((a, b) => b.length - a.length);
+  const headerAlt = sortedHeaders.join('|');
+  text = text.replace(
+    new RegExp(`(?<!^)(?<!\\n)\\s+(?=(?:${headerAlt})(?=\\s|$))`, 'gi'),
+    '\n',
+  );
+  // Undo accidental split inside compound headings like "Educational\nQualifications".
+  text = text.replace(/\b(Educational|Preferred\s+Education\s*\/|Key|Candidate|Language|Required|Preferred|Work|Minimum|Maximum)\s*\n\s*(Qualifications|Responsibilities|Requirements|Skills|Experience)\b/gi, '$1 $2');
+  text = text.replace(new RegExp(`^(${headerAlt})\\s+(?=[^\\n:])`, 'gim'), '$1\n');
+
+  // Break header line like "JOB DESCRIPTION – SALES MANAGER" away from "Role Details".
+  text = text.replace(/\n{3,}/g, '\n\n').trim();
+  return text;
+}
+
+function isKnownSectionHeadingLine(line) {
+  const t = String(line || '').trim().replace(/[:：\s]+$/, '');
+  if (!t) return false;
+  if (/^end of job description$/i.test(t)) return true;
+  return INLINE_JD_SECTION_HEADERS.some((h) => new RegExp(`^${h}$`, 'i').test(t));
+}
+
+function extractSectionTextByHeaders(normalizedText, headerPatterns) {
+  const lines = String(normalizedText || '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim().replace(/[:：\s]+$/, '');
+    if (!trimmed) continue;
+    const matched = headerPatterns.some((p) => p.test(trimmed));
+    if (!matched) continue;
+    const body = [];
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const next = lines[j].trim();
+      if (!next) continue;
+      if (isKnownSectionHeadingLine(next)) break;
+      if (/^(?:job\s+title|organization\s+name|client|department|number\s+of\s+positions|location|employment\s+type|target\s+hire\s+date|salary\s+range|industry\s+type)\s*:/i.test(next)) {
+        break;
+      }
+      body.push(next.replace(/^[-•*]\s*/, '').trim());
+    }
+    const result = body.filter(Boolean).join('\n').trim();
+    if (result) return result;
+  }
+  return '';
+}
+
+function parseLanguagesFromBlock(rawBlock) {
+  const raw = String(rawBlock || '').trim();
+  if (!raw) return [];
+  const items = raw
+    .split(/\n|\.(?=\s+[A-Z]|\s*$)|;/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out = [];
+  for (const item of items) {
+    const m = item.match(/^([A-Za-z][A-Za-z\s]{1,24}?)\s*[–—\-:]\s*(.+)$/);
+    if (m?.[1] && m?.[2]) {
+      out.push({
+        language: m[1].trim(),
+        proficiency: m[2].trim().replace(/\.$/, ''),
+      });
+    }
+  }
+  return out;
+}
+
+function parseTargetHireDateToIso(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const iso = s.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return iso[0];
+  const dmy = s.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const month = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 2000) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
 function extractLabeledValue(text, labels) {
   const sortedLabels = [...labels].sort((a, b) => b.length - a.length);
   const lines = String(text || '').split(/\r?\n/);
@@ -348,12 +555,26 @@ function parseSalaryFields(salaryInput, contextText = '') {
   if (!raw && !blob) return { payRangeMin: '', payRangeMax: '', salaryCurrency: '', salaryInput: '' };
 
   const inferCurrency = () => {
-    if (/\bINR\b/i.test(blob) || /\bIndia\b/i.test(blob) || /\b₹\b/.test(blob) || /\bLPA\b/i.test(blob)) {
+    if (/\bINR\b/i.test(blob) || /\bIndia\b/i.test(blob) || /₹/.test(blob) || /\bRs\.?\b/i.test(blob) || /\bLPA\b/i.test(blob)) {
       return 'INR';
     }
     if (/\bUSD\b/i.test(blob) || /\$/.test(blob)) return 'USD';
     return '';
   };
+
+  const inrSymbolRange = raw.match(/(?:₹|Rs\.?|INR)\s*(\d[\d,]*)\s*(?:to|-|–|—)\s*(?:₹|Rs\.?|INR)?\s*(\d[\d,]*)/i);
+  if (inrSymbolRange) {
+    const min = inrSymbolRange[1].replace(/,/g, '');
+    const max = inrSymbolRange[2].replace(/,/g, '');
+    if (Number(min) >= 1000 && Number(max) >= Number(min)) {
+      return {
+        payRangeMin: min,
+        payRangeMax: max,
+        salaryCurrency: 'INR',
+        salaryInput: raw,
+      };
+    }
+  }
 
   const kRange = blob.match(/(\d+(?:\.\d+)?)\s*k\s*(?:to|-|–)\s*(\d+(?:\.\d+)?)\s*k/i);
   if (kRange) {
@@ -384,6 +605,15 @@ function parseSalaryFields(salaryInput, contextText = '') {
       payRangeMin: usd[1].replace(/,/g, ''),
       payRangeMax: usd[2].replace(/,/g, ''),
       salaryCurrency: 'USD',
+      salaryInput: raw,
+    };
+  }
+  const plainLargeRange = raw.match(/(\d[\d,]{3,})\s*(?:to|-|–|—)\s*(\d[\d,]{3,})/i);
+  if (plainLargeRange) {
+    return {
+      payRangeMin: plainLargeRange[1].replace(/,/g, ''),
+      payRangeMax: plainLargeRange[2].replace(/,/g, ''),
+      salaryCurrency: inferCurrency() || 'INR',
       salaryInput: raw,
     };
   }
@@ -521,7 +751,15 @@ export function applyPromptConstraintsToMerged(merged, promptText) {
   const c = extractPromptConstraints(text);
   const next = { ...merged };
 
-  if (c.jobTitle) next.jobTitle = normalizeExtractedJobTitle(c.jobTitle);
+  if (c.jobTitle && (!next.jobTitle || REJECTED_SINGLE_WORD_TITLES.has(String(next.jobTitle).toLowerCase()))) {
+    next.jobTitle = normalizeExtractedJobTitle(c.jobTitle);
+  } else if (
+    c.jobTitle &&
+    !REJECTED_SINGLE_WORD_TITLES.has(String(c.jobTitle).toLowerCase()) &&
+    extractLabeledValue(normalizeStructuredJdText(text), ['job title', 'role title', 'position title'])
+  ) {
+    next.jobTitle = normalizeExtractedJobTitle(c.jobTitle);
+  }
   if (c.city && !isImplausibleJobLocation(c.city)) {
     next.city = c.city;
     next.state = sanitizeLocationField(c.state || next.state);
@@ -856,7 +1094,8 @@ function inferJobTitleFromNaturalText(text) {
   const clean = String(text || '').trim().replace(/\s+/g, ' ');
   if (!clean) return '';
 
-  const labeled = extractLabeledValue(clean, [
+  const normalizedText = normalizeStructuredJdText(text);
+  const labeled = extractLabeledValue(normalizedText, [
     'job title',
     'role title',
     'position title',
@@ -874,7 +1113,10 @@ function inferJobTitleFromNaturalText(text) {
   for (const pattern of patterns) {
     const match = clean.match(pattern);
     if (match?.[1]) {
-      return normalizeExtractedJobTitle(match[1].replace(/[.!,]$/, ''));
+      const candidate = normalizeExtractedJobTitle(match[1].replace(/[.!,]$/, ''));
+      if (candidate && !REJECTED_SINGLE_WORD_TITLES.has(candidate.toLowerCase())) {
+        return candidate;
+      }
     }
   }
   return '';
@@ -898,23 +1140,34 @@ function inferCityFromNaturalText(text) {
 }
 
 function inferSalaryFromNaturalText(text) {
-  const labeled = extractLabeledValue(text, ['salary', 'compensation', 'ctc', 'pay', 'package']);
+  const normalized = normalizeStructuredJdText(text);
+  const labeled = extractLabeledValue(normalized, [
+    'salary range',
+    'pay range',
+    'annual salary',
+    'salary',
+    'compensation',
+    'ctc',
+    'pay',
+    'package',
+  ]);
   if (labeled) return labeled;
 
   const patterns = [
-    /salary\s+(?:is\s+)?(\d+\s*k\s*(?:to|-|–)\s*\d+\s*k)/i,
+    /salary\s+(?:is\s+|range\s*:?\s*)?((?:₹|Rs\.?|INR|\$)?\s*\d[\d,]*\s*k?\s*(?:to|-|–|—)\s*(?:₹|Rs\.?|INR|\$)?\s*\d[\d,]*\s*k?(?:\s*(?:lpa|inr|usd|per\s+annum))?)/i,
+    /((?:₹|Rs\.?|INR|\$)\s*\d[\d,]*\s*(?:to|-|–|—)\s*(?:₹|Rs\.?|INR|\$)?\s*\d[\d,]*(?:\s*(?:per\s+annum|lpa|p\.?a\.?))?)/i,
     /(\d+\s*k\s*(?:to|-|–)\s*\d+\s*k)/i,
-    /(\d[\d,]*\s*(?:to|-|–)\s*\d[\d,]*\s*(?:lpa|inr|₹)?)/i,
+    /(\d+(?:\.\d+)?\s*(?:to|-|–)\s*\d+(?:\.\d+)?\s*lpa)/i,
   ];
   for (const pattern of patterns) {
-    const match = String(text || '').match(pattern);
+    const match = normalized.match(pattern);
     if (match?.[1]) return match[1].trim();
   }
   return '';
 }
 
 export function extractJobRegexFallback(cleanedText) {
-  const text = String(cleanedText || '');
+  const text = normalizeStructuredJdText(cleanedText);
   const labeledTitle = extractLabeledValue(text, [
     'job title',
     'role title',
@@ -968,40 +1221,62 @@ export function extractJobRegexFallback(cleanedText) {
   if (country === 'India' && loc.city && !loc.jobLocation.includes(loc.city)) {
     loc.jobLocation = [loc.city, loc.state, country].filter(Boolean).join(', ');
   }
-  const experienceLine = extractLabeledValue(text, ['experience', 'exp', 'years of experience']);
+  const minExpRaw = extractLabeledValue(text, ['minimum experience', 'min experience']);
+  const maxExpRaw = extractLabeledValue(text, ['maximum experience', 'max experience']);
+  const experienceLine =
+    extractLabeledValue(text, ['experience', 'exp', 'years of experience']) ||
+    extractSectionTextByHeaders(text, [/^work experience$/i]);
   const exp = parseExperienceRange(experienceLine);
-  const skillsLine = extractLabeledValue(text, ['skills', 'skill set', 'tech stack', 'technologies']);
-  const skills = skillsLine
+  const parsedMinExp = minExpRaw ? Number((minExpRaw.match(/\d+/) || [])[0]) : exp.min;
+  const parsedMaxExp = maxExpRaw ? Number((maxExpRaw.match(/\d+/) || [])[0]) : exp.max;
+  if (Number.isFinite(parsedMinExp)) exp.min = parsedMinExp;
+  if (Number.isFinite(parsedMaxExp)) exp.max = parsedMaxExp;
+
+  const skillsLine =
+    extractLabeledValue(text, ['skills', 'skill set', 'tech stack', 'technologies']) ||
+    extractSectionTextByHeaders(text, [/^required skills$/i, /^key skills$/i, /^skills$/i]);
+  let skills = skillsLine
     ? skillsLine
-        .split(/[,;|]/)
+        .split(/[\n,;|•]+/)
         .map((s) => s.trim())
-        .filter(Boolean)
+        .filter((s) => s && s.length <= 60)
     : [];
-  const salaryInput = extractLabeledValue(text, ['salary', 'compensation', 'ctc', 'pay', 'package']) || inferSalaryFromNaturalText(text);
+  if (!skills.length && skillsLine && !/[\n,;|•]/.test(skillsLine)) {
+    const cleaned = skillsLine.replace(/\s+/g, ' ').trim();
+    if (cleaned.length <= 60) skills = [cleaned];
+  }
+  const salaryInput =
+    extractLabeledValue(text, ['salary range', 'pay range', 'annual salary', 'salary', 'compensation', 'ctc', 'pay', 'package']) ||
+    inferSalaryFromNaturalText(text);
   const targetHireDateRaw = extractLabeledValue(text, [
     'target hire date',
     'hire date',
     'expected closure',
     'closing date',
   ]);
-  const isoDate = targetHireDateRaw.match(/\d{4}-\d{2}-\d{2}/)?.[0] || defaultTargetHireDateIso();
+  const isoDate = parseTargetHireDateToIso(targetHireDateRaw) || defaultTargetHireDateIso();
   const salaryFields = parseSalaryFields(salaryInput, text);
-  const responsibilities = extractLabeledSectionBlock(text, [
-    'responsibilities',
-    'responsibility',
-    'key responsibilities',
-  ]);
-  const requirements = extractLabeledSectionBlock(text, [
-    'requirements',
-    'requirement',
-    'qualifications',
-  ]);
-  const benefits = extractLabeledSectionBlock(text, ['benefits', 'benefit']);
-  const candidateRequirements = extractLabeledSectionBlock(text, [
-    'candidate requirements',
-    'candidate requirement',
-    'additional requirements',
-  ]);
+  const responsibilities =
+    extractSectionTextByHeaders(text, [/^key responsibilities$/i, /^responsibilities$/i]) ||
+    extractLabeledSectionBlock(text, ['responsibilities', 'responsibility', 'key responsibilities']);
+  const requirements =
+    extractSectionTextByHeaders(text, [
+      /^educational qualifications$/i,
+      /^preferred education \/ qualifications$/i,
+      /^qualifications and experience$/i,
+      /^qualifications$/i,
+    ]) ||
+    extractLabeledSectionBlock(text, ['requirements', 'requirement', 'qualifications']);
+  const benefits =
+    extractSectionTextByHeaders(text, [/^compensation and benefits$/i, /^compensation & benefits$/i, /^benefits$/i]) ||
+    extractLabeledSectionBlock(text, ['benefits', 'benefit']);
+  const candidateRequirements =
+    extractSectionTextByHeaders(text, [/^candidate requirements$/i, /^additional requirements$/i]) ||
+    extractLabeledSectionBlock(text, ['candidate requirements', 'candidate requirement', 'additional requirements']);
+  const overviewSection = extractSectionTextByHeaders(text, [/^job overview$/i, /^job summary$/i, /^overview$/i]);
+  const aboutCompanySection = extractSectionTextByHeaders(text, [/^about the company$/i, /^about company$/i]);
+  const languagesBlock = extractSectionTextByHeaders(text, [/^language requirements$/i, /^languages$/i]);
+  const languages = parseLanguagesFromBlock(languagesBlock);
   const eduMatch = requirements.match(/\b(B\.?\s*E\.?|B\.?\s*Tech|M\.?\s*Tech|MBA|Bachelor|Master)[^.\n]*/i);
   const educationalQualification = eduMatch ? eduMatch[0].trim() : '';
   const jobSummaryParts = [
@@ -1019,6 +1294,11 @@ export function extractJobRegexFallback(cleanedText) {
     loc.workMode ||
     (/\bhybrid\b/i.test(text) ? 'Hybrid' : /\bremote\b/i.test(text) ? 'Remote' : /\bon-?site\b/i.test(text) ? 'On-site' : '');
 
+  const minExpMatch = String(minExpRaw || '').match(/\d+/);
+  const maxExpMatch = String(maxExpRaw || '').match(/\d+/);
+  const expMinVal = minExpMatch ? Number(minExpMatch[0]) : Number.isFinite(exp.min) ? exp.min : 0;
+  const expMaxVal = maxExpMatch ? Number(maxExpMatch[0]) : Number.isFinite(exp.max) ? exp.max : expMinVal;
+
   return {
     nationality: nationality || '',
     jobTitle,
@@ -1031,8 +1311,8 @@ export function extractJobRegexFallback(cleanedText) {
     industryType,
     employmentType,
     targetHireDate: isoDate,
-    minExperience: Number.isFinite(exp.min) ? exp.min : 0,
-    maxExperience: Number.isFinite(exp.max) ? exp.max : exp.min || 0,
+    minExperience: expMinVal,
+    maxExperience: expMaxVal,
     payRangeMin: salaryFields.payRangeMin,
     payRangeMax: salaryFields.payRangeMax,
     salaryCurrency: salaryFields.salaryCurrency,
@@ -1040,10 +1320,11 @@ export function extractJobRegexFallback(cleanedText) {
     jobLocation: loc.jobLocation || locationLine,
     jobLocationType: workMode,
     jobType: employmentType || 'Full Time',
-    languages: [],
+    languages,
     skills,
     jobDescriptionHtml: '',
-    jobSummary: jobSummaryParts.join(' '),
+    jobSummary: overviewSection || jobSummaryParts.join(' '),
+    aboutCompany: aboutCompanySection || '',
     keyResponsibilitiesText: responsibilities,
     qualificationsExperienceText: requirements,
     candidateRequirementsText: candidateRequirements,
@@ -1133,6 +1414,7 @@ export function mergeJobAiWithFallback(ai, fallback, promptText = '') {
     compensationBenefitsText: pick(ai?.compensationBenefitsText, fallback.compensationBenefitsText),
     educationalQualification: pick(ai?.educationalQualification, fallback.educationalQualification),
     educationalSpecialization: pick(ai?.educationalSpecialization, fallback.educationalSpecialization),
+    aboutCompany: pick(ai?.aboutCompany, fallback.aboutCompany || ''),
   };
   return applyPromptConstraintsToMerged(merged, promptText);
 }

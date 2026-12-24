@@ -453,6 +453,7 @@ function mapBackendJobToJobForDrawer(backendJob: Record<string, any>, fallbackJo
     applicationFormLogo: backendJob.applicationFormLogo || undefined,
     applicationFormQuestions: backendJob.applicationFormQuestions || [],
     applicationFormNote: backendJob.applicationFormNote || undefined,
+    aboutCompany: String((backendJob as { aboutCompany?: string | null }).aboutCompany || '').trim() || undefined,
     preScreenAssessments: Array.isArray(backendJob.preScreenAssessments)
       ? backendJob.preScreenAssessments
       : undefined,

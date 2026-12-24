@@ -526,6 +526,8 @@ function pipelineToDraft(
     ),
     skills: data.skills?.length ? data.skills : base.skills,
     languages: data.languages?.length ? data.languages : base.languages,
+    aboutCompany:
+      String((data as { aboutCompany?: string }).aboutCompany || '').trim() || base.aboutCompany,
   };
 }
 
@@ -1285,8 +1287,20 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
     ) => {
       setDraft((prev) => {
         const base = options?.replaceDescription ? { ...prev, jobDescriptionHtml: '' } : prev;
+        const hasStructuredPipelineHtml =
+          Boolean(data.jobDescriptionHtml && /<h[2-4][^>]*>/i.test(data.jobDescriptionHtml)) &&
+          Boolean(
+            data.keyResponsibilitiesText?.trim() ||
+              data.qualificationsExperienceText?.trim() ||
+              data.candidateRequirementsText?.trim() ||
+              (Array.isArray((data as { additionalSections?: unknown[] }).additionalSections) &&
+                (data as { additionalSections?: unknown[] }).additionalSections!.length > 0),
+          );
         const withSource =
-          !options?.replaceDescription && sourceJdText && sourceJdText.trim().length >= 50
+          !options?.replaceDescription &&
+          !hasStructuredPipelineHtml &&
+          sourceJdText &&
+          sourceJdText.trim().length >= 50
             ? {
                 ...base,
                 jobDescriptionHtml: preferFullJobDescriptionHtml(
@@ -1296,7 +1310,9 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
               }
             : base;
         const next = pipelineToDraft(withSource, data);
-        if (!options?.replaceDescription && sourceJdText && sourceJdText.trim().length >= 50) {
+        if (hasStructuredPipelineHtml && data.jobDescriptionHtml) {
+          next.jobDescriptionHtml = data.jobDescriptionHtml;
+        } else if (!options?.replaceDescription && sourceJdText && sourceJdText.trim().length >= 50) {
           next.jobDescriptionHtml = preferFullJobDescriptionHtml(
             sourceJdText,
             next.jobDescriptionHtml,
