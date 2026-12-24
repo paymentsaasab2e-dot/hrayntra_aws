@@ -35,6 +35,8 @@ export const LONG_RUNNING_API_PATH_PREFIXES = [
   // Create Placement posts a PDF through FormData. The same-origin Vercel proxy
   // 502s that upload as "Unable to connect right now".
   '/placements',
+  '/leads/bulk-update',
+  '/leads/bulk-delete',
 ];
 
 export function isLongRunningApiPath(path: string): boolean {

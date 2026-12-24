@@ -274,6 +274,50 @@ export const apiDeleteLead = async (id: string) => {
   });
 };
 
+export interface LeadBulkFilterParams {
+  status?: string;
+  source?: string;
+  assignedToId?: string;
+  search?: string;
+  type?: string;
+  priority?: string;
+  ids?: string[] | string;
+}
+
+export const apiBulkUpdateLeads = async (payload: {
+  leadIds?: string[];
+  selectAllMatching?: boolean;
+  filters?: LeadBulkFilterParams;
+  status?: string;
+  assignedToId?: string;
+  assignedToIds?: string[];
+  assignMode?: 'add' | 'replace';
+}) => {
+  return apiFetch<{
+    updatedCount: number;
+    matchedCount: number;
+    assignedToIds?: string[];
+    assignMode?: 'add' | 'replace';
+    status?: string | null;
+  }>('/leads/bulk-update', {
+    method: 'POST',
+    body: payload,
+    auth: true,
+  });
+};
+
+export const apiBulkDeleteLeads = async (payload: {
+  leadIds?: string[];
+  selectAllMatching?: boolean;
+  filters?: LeadBulkFilterParams;
+}) => {
+  return apiFetch<{ deletedCount: number }>('/leads/bulk-delete', {
+    method: 'POST',
+    body: payload,
+    auth: true,
+  });
+};
+
 /** Merge a duplicate lead into a primary lead (notes/files/activities move; duplicate soft-deleted). */
 export const apiMergeLeads = async (payload: {
   primaryId: string;

@@ -70,6 +70,8 @@ import {
   apiGetLeadStatusCatalog,
   apiUpdateLead,
   apiDeleteLead,
+  apiBulkUpdateLeads,
+  apiBulkDeleteLeads,
   apiConvertLeadToClient,
   apiSubmitLeadConversionRequest,
   apiGetLeadConversionCapabilities,
@@ -647,6 +649,8 @@ export default function RecruitmentAgencyDashboard() {
   const [teamMembers, setTeamMembers] = useState<BackendUser[]>([]);
   const [bulkStatus, setBulkStatus] = useState('');
   const [bulkAssignedTo, setBulkAssignedTo] = useState('');
+  const [selectAllMatching, setSelectAllMatching] = useState(false);
+  const [bulkAssignMode, setBulkAssignMode] = useState<'add' | 'replace'>('add');
   const [bulkActionLoading, setBulkActionLoading] = useState(false);
   const [canDirectConvertLead, setCanDirectConvertLead] = useState(false);
   const { getStatusForLead, refresh: refreshConversionStatuses } = useLeadConversionStatuses();
@@ -1311,6 +1315,8 @@ export default function RecruitmentAgencyDashboard() {
   }, [adjustLeadMetricCounts, leads, selectedLeadId]);
 
   const allVisibleSelected = filteredLeads.length > 0 && filteredLeads.every((lead) => selectedLeadIds.includes(lead.id));
+  const hasMoreMatchingLeads = totalEntries > filteredLeads.length;
+  const showBulkBar = selectedLeadIds.length > 0 || selectAllMatching || (hasMoreMatchingLeads && totalEntries > 0);
 
   const openExportModal = async () => {
     setExportLeadsLoading(true);
@@ -1387,7 +1393,8 @@ export default function RecruitmentAgencyDashboard() {
   );
 
   const toggleSelectAll = () => {
-    if (allVisibleSelected) {
+    if (selectAllMatching || allVisibleSelected) {
+      setSelectAllMatching(false);
       setSelectedLeadIds((prev) => prev.filter((id) => !filteredLeads.some((lead) => lead.id === id)));
       return;
     }
@@ -1395,9 +1402,19 @@ export default function RecruitmentAgencyDashboard() {
   };
 
   const toggleLeadSelection = (leadId: string) => {
+    if (selectAllMatching) {
+      setSelectAllMatching(false);
+      setSelectedLeadIds(filteredLeads.map((lead) => lead.id).filter((id) => id !== leadId));
+      return;
+    }
     setSelectedLeadIds((prev) => (
       prev.includes(leadId) ? prev.filter((id) => id !== leadId) : [...prev, leadId]
     ));
+  };
+
+  const selectAllMatchingLeads = () => {
+    setSelectedLeadIds(filteredLeads.map((lead) => lead.id));
+    setSelectAllMatching(true);
   };
 
   const handleStatusCardClick = (nextStatus: LeadStatus | 'All') => {
@@ -1754,10 +1771,39 @@ export default function RecruitmentAgencyDashboard() {
 
   const clearBulkSelection = () => {
     setSelectedLeadIds([]);
+    setSelectAllMatching(false);
     setBulkStatus('');
     setBulkAssignedTo('');
     setMergeLeadsOpen(false);
   };
+
+  useEffect(() => {
+    setSelectAllMatching(false);
+  }, [debouncedSearchQuery, statusFilter, sourceFilter, recruiterFilter, priorityFilter, smartSearchLeadIds, duplicatesOnly]);
+
+  const buildActiveBulkFilters = () => {
+    const params = buildLeadsListApiParams({
+      statusFilter,
+      sourceFilter,
+      recruiterFilter,
+      priorityFilter,
+      searchQuery: debouncedSearchQuery,
+      matchingLeadIds: smartSearchLeadIds,
+      duplicatesOnly,
+      currentPage: 1,
+      pageSize: 100,
+    });
+    return {
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.source ? { source: params.source } : {}),
+      ...(params.assignedToId ? { assignedToId: params.assignedToId } : {}),
+      ...(params.search ? { search: params.search } : {}),
+      ...(params.priority ? { priority: params.priority } : {}),
+      ...(params.ids ? { ids: params.ids } : {}),
+    };
+  };
+
+  const effectiveSelectedCount = selectAllMatching ? totalEntries : selectedLeadIds.length;
 
   const selectedLeadsForMerge = useMemo(
     () => selectedLeadIds.map((id) => leads.find((lead) => lead.id === id)).filter(Boolean) as Lead[],
@@ -1765,16 +1811,20 @@ export default function RecruitmentAgencyDashboard() {
   );
 
   const canMergeSelectedLeads =
-    canUpdateLead && canDeleteLead && selectedLeadIds.length === 2 && selectedLeadsForMerge.length === 2;
+    !selectAllMatching && canUpdateLead && canDeleteLead && selectedLeadIds.length === 2 && selectedLeadsForMerge.length === 2;
 
   const executeBulkLeadDelete = async () => {
     try {
       setBulkActionLoading(true);
-      const deletedCount = selectedLeadIds.length;
-      await Promise.all(selectedLeadIds.map((id) => apiDeleteLead(id)));
+      const res = await apiBulkDeleteLeads(
+        selectAllMatching
+          ? { selectAllMatching: true, filters: buildActiveBulkFilters() }
+          : { leadIds: selectedLeadIds },
+      );
+      const deletedCount = res?.data?.deletedCount ?? effectiveSelectedCount;
       clearBulkSelection();
       await handleRefresh({ silent: true });
-      toast.success(`Deleted ${deletedCount} lead${deletedCount === 1 ? '' : 's'} successfully`);
+      toast.success(`Deleted ${deletedCount.toLocaleString()} lead${deletedCount === 1 ? '' : 's'} successfully`);
       return true;
     } catch (err: any) {
       console.error('Failed to bulk delete leads:', err);
@@ -1786,10 +1836,10 @@ export default function RecruitmentAgencyDashboard() {
   };
 
   const handleBulkLeadDelete = () => {
-    if (selectedLeadIds.length === 0) return;
+    if (selectedLeadIds.length === 0 && !selectAllMatching) return;
     setDeleteConfirmState({
       mode: 'bulk',
-      count: selectedLeadIds.length,
+      count: effectiveSelectedCount,
     });
   };
 
@@ -1812,7 +1862,7 @@ export default function RecruitmentAgencyDashboard() {
   };
 
   const handleBulkLeadUpdate = async (updates: { status?: LeadStatus; assignedToId?: string }) => {
-    if (selectedLeadIds.length === 0) return;
+    if (selectedLeadIds.length === 0 && !selectAllMatching) return;
 
     if (updates.status === 'Converted' && !canDirectConvertLead) {
       void requestError(
@@ -1824,21 +1874,30 @@ export default function RecruitmentAgencyDashboard() {
 
     try {
       setBulkActionLoading(true);
-      const newlyConvertedCount =
-        updates.status === 'Converted'
-          ? selectedLeadIds.filter((id) => {
-              const row = leads.find((l) => l.id === id);
-              return row && row.status !== 'Converted';
-            }).length
-          : 0;
-      await Promise.all(selectedLeadIds.map((id) => apiUpdateLead(id, updates)));
+      const res = await apiBulkUpdateLeads({
+        ...(selectAllMatching
+          ? { selectAllMatching: true, filters: buildActiveBulkFilters() }
+          : { leadIds: selectedLeadIds }),
+        ...(updates.status ? { status: updates.status } : {}),
+        ...(updates.assignedToId ? { assignedToId: updates.assignedToId, assignMode: bulkAssignMode } : {}),
+      });
+      const updatedCount = res?.data?.updatedCount ?? effectiveSelectedCount;
+      const memberName = updates.assignedToId
+        ? teamMembers.find((u) => u.id === updates.assignedToId)?.name || 'selected member'
+        : '';
       clearBulkSelection();
       await handleRefresh({ silent: true });
-      if (newlyConvertedCount > 0) {
+      if (updates.assignedToId) {
         toast.success(
-          newlyConvertedCount === 1
+          bulkAssignMode === 'add'
+            ? `Added ${memberName} to ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`
+            : `Assigned ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'} to ${memberName}.`,
+        );
+      } else if (updates.status === 'Converted') {
+        toast.success(
+          updatedCount === 1
             ? '1 lead was converted and added as a client.'
-            : `${newlyConvertedCount} leads were converted and added as clients.`,
+            : `${updatedCount.toLocaleString()} leads were converted and added as clients.`,
           {
             action: {
               label: 'Open CRM Clients',
@@ -1846,6 +1905,8 @@ export default function RecruitmentAgencyDashboard() {
             },
           }
         );
+      } else if (updates.status) {
+        toast.success(`Updated status to ${updates.status} for ${updatedCount.toLocaleString()} lead${updatedCount === 1 ? '' : 's'}.`);
       }
     } catch (err: any) {
       console.error('Failed to bulk update leads:', err);
@@ -2374,7 +2435,7 @@ export default function RecruitmentAgencyDashboard() {
                       <tr className="border-b border-slate-100 bg-white text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-400">
                         <th className={LEADS_STICKY_SELECT}>
                           <SelectionCheckbox
-                            checked={allVisibleSelected}
+                            checked={selectAllMatching || allVisibleSelected}
                             onChange={toggleSelectAll}
                           />
                         </th>
@@ -2486,7 +2547,7 @@ export default function RecruitmentAgencyDashboard() {
                           >
                             <td className={LEADS_STICKY_SELECT} onClick={(e) => e.stopPropagation()}>
                               <SelectionCheckbox
-                                checked={selectedLeadIds.includes(lead.id)}
+                                checked={selectAllMatching || selectedLeadIds.includes(lead.id)}
                                 onChange={() => toggleLeadSelection(lead.id)}
                               />
                             </td>
@@ -3004,21 +3065,54 @@ export default function RecruitmentAgencyDashboard() {
           getRowKey={(lead) => lead.id}
           onExport={handleExportLeadsCsv}
         />
-        {selectedLeadIds.length > 0 && (canUpdateLead || canDeleteLead) && (
-          <div className="fixed bottom-6 left-1/2 z-40 w-[min(94vw,980px)] -translate-x-1/2 rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-3 text-white shadow-2xl shadow-slate-950/40 backdrop-blur">
-            <div className="flex items-center justify-between gap-4">
+        {showBulkBar && (canUpdateLead || canDeleteLead) && (
+          <div className="fixed bottom-6 left-1/2 z-40 w-[min(96vw,1120px)] -translate-x-1/2 rounded-2xl border border-slate-800 bg-slate-950/95 px-4 py-3 text-white shadow-2xl shadow-slate-950/40 backdrop-blur">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
                   <BadgeCheck className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white">
-                    {selectedLeadIds.length} lead{selectedLeadIds.length > 1 ? 's' : ''} selected
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-white">
+                      {selectAllMatching
+                        ? `All ${totalEntries.toLocaleString()} matching leads selected`
+                        : selectedLeadIds.length > 0
+                          ? `${selectedLeadIds.length} lead${selectedLeadIds.length > 1 ? 's' : ''} selected`
+                          : `${totalEntries.toLocaleString()} matching lead${totalEntries === 1 ? '' : 's'}`}
+                    </p>
+                    {!selectAllMatching && totalEntries > selectedLeadIds.length && (
+                      <button
+                        type="button"
+                        onClick={selectAllMatchingLeads}
+                        disabled={bulkActionLoading}
+                        className="rounded-lg bg-blue-500 px-3 py-1 text-xs font-semibold text-white transition hover:bg-blue-400 disabled:opacity-50"
+                      >
+                        Select all {totalEntries.toLocaleString()}
+                      </button>
+                    )}
+                    {selectAllMatching && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectAllMatching(false);
+                          setSelectedLeadIds(filteredLeads.map((lead) => lead.id));
+                        }}
+                        disabled={bulkActionLoading}
+                        className="rounded-lg bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300 transition hover:bg-slate-700 hover:text-white disabled:opacity-50"
+                      >
+                        Select page only
+                      </button>
+                    )}
+                  </div>
                   <p className="truncate text-xs text-slate-300/95">
-                    {canMergeSelectedLeads
-                      ? 'Select Merge to combine these two leads into one.'
-                      : 'Use bulk actions to update or remove the selected leads. Select exactly 2 to merge.'}
+                    {selectAllMatching
+                      ? `Assign or update will apply to all ${totalEntries.toLocaleString()} matching leads, including every page of this search.`
+                      : canMergeSelectedLeads
+                        ? 'Select Merge to combine these two leads into one.'
+                        : hasMoreMatchingLeads
+                          ? `This page is not the full result. Click Select all ${totalEntries.toLocaleString()} to include every matching lead, then assign.`
+                          : 'Use bulk actions to update or remove the selected leads. Select exactly 2 to merge.'}
                   </p>
                 </div>
               </div>
@@ -3026,11 +3120,27 @@ export default function RecruitmentAgencyDashboard() {
               <div className="flex flex-shrink-0 items-center gap-2">
                 {canUpdateLead && (
                   <div className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkAssignMode((m) => (m === 'add' ? 'replace' : 'add'))}
+                      title={
+                        bulkAssignMode === 'add'
+                          ? 'Add mode: keeps existing assignees and adds the selected person. Click to switch to Replace.'
+                          : 'Replace mode: replaces all existing assignees with the selected person. Click to switch to Add.'
+                      }
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                        bulkAssignMode === 'add'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {bulkAssignMode}
+                    </button>
                     <UserPlus className="w-4 h-4 text-blue-500/85" />
                     <select
                       value={bulkAssignedTo}
                       onChange={(e) => handleBulkLeadAssignChange(e.target.value)}
-                      disabled={bulkActionLoading}
+                      disabled={bulkActionLoading || (!selectAllMatching && selectedLeadIds.length === 0)}
                       className="bg-transparent text-sm text-slate-100 outline-none"
                       style={{ WebkitTextFillColor: '#f1f5f9' }}
                     >
@@ -3050,7 +3160,7 @@ export default function RecruitmentAgencyDashboard() {
                     <select
                       value={bulkStatus}
                       onChange={(e) => handleBulkLeadStatusChange(e.target.value)}
-                      disabled={bulkActionLoading}
+                      disabled={bulkActionLoading || (!selectAllMatching && selectedLeadIds.length === 0)}
                       className="bg-transparent text-sm text-slate-100 outline-none"
                       style={{ WebkitTextFillColor: '#f1f5f9' }}
                     >
@@ -3081,7 +3191,7 @@ export default function RecruitmentAgencyDashboard() {
                   <button
                     type="button"
                     onClick={handleBulkLeadDelete}
-                    disabled={bulkActionLoading}
+                    disabled={bulkActionLoading || (!selectAllMatching && selectedLeadIds.length === 0)}
                     className="flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <Trash2 className="w-4 h-4" />

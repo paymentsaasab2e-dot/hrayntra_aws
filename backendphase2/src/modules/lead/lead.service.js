@@ -934,6 +934,63 @@ async function attachAssignees(leads) {
   return isArray ? list : list[0];
 }
 
+async function buildLeadListWhere(req, query = req?.query || {}) {
+  const { status, source, assignedToId, search, type, priority, ids } = query;
+  const baseFilters = {};
+  if (status) baseFilters.status = status;
+  if (source) {
+    const normalizedSource = normalizeImportSource(source);
+    if (normalizedSource) baseFilters.source = normalizedSource;
+  }
+  if (type) baseFilters.type = type;
+  if (priority) baseFilters.priority = priority;
+  if (assignedToId) {
+    baseFilters.OR = [
+      { assignedToId },
+      { assignedToIds: { has: assignedToId } },
+    ];
+  }
+
+  const andParts = [{ ...baseFilters }];
+
+  if (ids) {
+    const idList = Array.isArray(ids)
+      ? ids.map((value) => String(value || '').trim()).filter((value) => isValidObjectId(value))
+      : String(ids)
+          .split(',')
+          .map((value) => value.trim())
+          .filter((value) => isValidObjectId(value));
+    if (idList.length) {
+      andParts.push({ id: { in: idList } });
+    }
+  }
+
+  andParts.push({ isDeleted: { not: true } });
+  const searchFilter = buildLeadDatabaseSearchFilter(search);
+  if (searchFilter) {
+    andParts.push(searchFilter);
+  }
+  if (!canViewAllLeads(req) && req.user?.id) {
+    andParts.push(await applyMemberLeadScope({}, req));
+  }
+
+  const filteredParts = andParts.filter((part) => part && Object.keys(part).length > 0);
+  let where =
+    filteredParts.length === 0
+      ? {}
+      : filteredParts.length === 1
+        ? filteredParts[0]
+        : { AND: filteredParts };
+
+  // Company switcher (x-org-unit-id): Super Admin viewing Comp B must not see Comp A leads.
+  where = await mergeOrgCompanyListScope(where, req, {
+    assignedToIdField: 'assignedToId',
+    assignedToIdsField: 'assignedToIds',
+    createdByField: 'createdBy',
+  });
+  return where;
+}
+
 export const leadService = {
   async getAll(req) {
     // Do not soft-delete "duplicate" company rows on list. That merge made newly
@@ -944,62 +1001,8 @@ export const leadService = {
     const page = Math.max(Number.parseInt(String(req.query.page ?? '1'), 10) || 1, 1);
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '100'), 10) || 100, 1), 500);
     const skip = (page - 1) * limit;
-    const { status, source, assignedToId, search, type, priority, ids, duplicates } = req.query;
-    const duplicatesOnly = ['1', 'true', 'yes'].includes(String(duplicates || '').trim().toLowerCase());
-
-    const baseFilters = {};
-    if (status) baseFilters.status = status;
-    if (source) {
-      const normalizedSource = normalizeImportSource(source);
-      if (normalizedSource) baseFilters.source = normalizedSource;
-    }
-    if (type) baseFilters.type = type;
-    if (priority) baseFilters.priority = priority;
-    if (assignedToId) {
-      baseFilters.OR = [
-        { assignedToId },
-        { assignedToIds: { has: assignedToId } },
-      ];
-    }
-
-    const andParts = [{ ...baseFilters }];
-
-    if (ids) {
-      const idList = String(ids)
-        .split(',')
-        .map((value) => value.trim())
-        .filter((value) => isValidObjectId(value));
-      if (idList.length) {
-        andParts.push({ id: { in: idList } });
-      }
-    }
-
-    // Recycle Bin: hide soft-deleted rows from the normal Leads page (always opt-in via /trash).
-    // `not: true` matches false, null, and missing-field documents (legacy rows from before
-    // the soft-delete column existed) without tripping Prisma's "Argument isDeleted is missing".
-    andParts.push({ isDeleted: { not: true } });
-    const searchFilter = buildLeadDatabaseSearchFilter(search);
-    if (searchFilter) {
-      andParts.push(searchFilter);
-    }
-    if (!canViewAllLeads(req) && req.user?.id) {
-      andParts.push(await applyMemberLeadScope({}, req));
-    }
-
-    const filteredParts = andParts.filter((part) => part && Object.keys(part).length > 0);
-    let where =
-      filteredParts.length === 0
-        ? {}
-        : filteredParts.length === 1
-          ? filteredParts[0]
-          : { AND: filteredParts };
-
-    // Company switcher (x-org-unit-id): Super Admin viewing Comp B must not see Comp A leads.
-    where = await mergeOrgCompanyListScope(where, req, {
-      assignedToIdField: 'assignedToId',
-      assignedToIdsField: 'assignedToIds',
-      createdByField: 'createdBy',
-    });
+    const duplicatesOnly = ['1', 'true', 'yes'].includes(String(req.query.duplicates || '').trim().toLowerCase());
+    const where = await buildLeadListWhere(req, req.query);
 
     const leadListInclude = {
       assignedTo: {
@@ -2298,6 +2301,175 @@ export const leadService = {
       primary: merged,
       duplicateId: duplicate.id,
     };
+  },
+
+  async bulkUpdate(payload, req) {
+    const {
+      leadIds = [],
+      selectAllMatching = false,
+      filters = {},
+      status,
+      assignedToId,
+      assignedToIds,
+      assignMode = 'add',
+    } = payload || {};
+
+    let where;
+    if (selectAllMatching) {
+      where = await buildLeadListWhere(req, filters || {});
+    } else {
+      const cleanLeadIds = (Array.isArray(leadIds) ? leadIds : [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => isValidObjectId(id));
+      if (!cleanLeadIds.length) {
+        const err = new Error('No leads selected for bulk update');
+        err.statusCode = 400;
+        throw err;
+      }
+      where = await buildLeadListWhere(req, { ids: cleanLeadIds });
+    }
+
+    const matchedCount = await prisma.lead.count({ where });
+    if (matchedCount === 0) {
+      return { updatedCount: 0, matchedCount: 0 };
+    }
+
+    const rawAssignees = [
+      ...(Array.isArray(assignedToIds) ? assignedToIds : []),
+      ...(assignedToId ? [assignedToId] : []),
+    ]
+      .map((id) => String(id || '').trim())
+      .filter((id) => isValidObjectId(id));
+    const uniqueAssignees = [...new Set(rawAssignees)];
+
+    if (status === 'Converted') {
+      const isHead = req?.user?.id ? await isDepartmentHeadUser(req.user.id) : false;
+      const isSuperAdmin = Boolean(
+        req?.userWithPermissions?.isSuperAdmin ||
+          String(req?.user?.role || '').toUpperCase().includes('SUPER'),
+      );
+      if (!isHead && !isSuperAdmin) {
+        const err = new Error('Bulk convert requires department head access. Submit conversion requests instead.');
+        err.statusCode = 403;
+        throw err;
+      }
+      await assertCanDirectConvertLead(req, req?.user?.id);
+    }
+
+    if (uniqueAssignees.length) {
+      for (const targetUserId of uniqueAssignees) {
+        await assertCanAssignCrm(req.user.id, targetUserId, { req, modules: ['Leads'] });
+      }
+      if (assignMode === 'replace') {
+        await prisma.lead.updateMany({
+          where,
+          data: {
+            assignedToId: uniqueAssignees[0],
+            assignedToIds: uniqueAssignees,
+          },
+        });
+      } else {
+        for (const targetUserId of uniqueAssignees) {
+          await prisma.lead.updateMany({
+            where: {
+              AND: [
+                where,
+                { OR: [{ assignedToId: null }, { assignedToId: { isSet: false } }] },
+              ],
+            },
+            data: { assignedToId: targetUserId },
+          });
+          await prisma.lead.updateMany({
+            where: {
+              AND: [where, { NOT: { assignedToIds: { has: targetUserId } } }],
+            },
+            data: { assignedToIds: { push: targetUserId } },
+          });
+        }
+      }
+    }
+
+    if (status === 'Converted') {
+      const leadsToConvert = await prisma.lead.findMany({
+        where,
+        select: { id: true, convertedToClientId: true, assignedToId: true },
+      });
+      let convertedCount = 0;
+      for (const lead of leadsToConvert) {
+        if (lead.convertedToClientId) {
+          convertedCount += 1;
+          continue;
+        }
+        await this.convertToClient(lead.id, {
+          performedById: req?.user?.id || null,
+          assignedToId: uniqueAssignees[0] || lead.assignedToId,
+        });
+        convertedCount += 1;
+      }
+
+      dbLogger.log({
+        model: 'Lead',
+        action: 'updateMany',
+        detail: `bulkUpdate convert count=${convertedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length}`,
+      });
+
+      return {
+        updatedCount: convertedCount,
+        matchedCount,
+        assignedToIds: uniqueAssignees,
+        assignMode,
+        status,
+      };
+    }
+
+    if (status) {
+      await prisma.lead.updateMany({
+        where,
+        data: { status },
+      });
+    }
+
+    dbLogger.log({
+      model: 'Lead',
+      action: 'updateMany',
+      detail: `bulkUpdate count=${matchedCount} selectAllMatching=${Boolean(selectAllMatching)} assignMode=${assignMode} assignees=${uniqueAssignees.length} status=${status || '-'}`,
+    });
+
+    return {
+      updatedCount: matchedCount,
+      matchedCount,
+      assignedToIds: uniqueAssignees,
+      assignMode,
+      status: status || null,
+    };
+  },
+
+  async bulkDelete(payload, performedById, req) {
+    const { leadIds = [], selectAllMatching = false, filters = {} } = payload || {};
+    let where;
+    if (selectAllMatching) {
+      where = await buildLeadListWhere(req, filters || {});
+    } else {
+      const cleanLeadIds = (Array.isArray(leadIds) ? leadIds : [])
+        .map((id) => String(id || '').trim())
+        .filter((id) => isValidObjectId(id));
+      if (!cleanLeadIds.length) {
+        const err = new Error('No leads selected for bulk delete');
+        err.statusCode = 400;
+        throw err;
+      }
+      where = await buildLeadListWhere(req, { ids: cleanLeadIds });
+    }
+
+    const res = await prisma.lead.updateMany({
+      where,
+      data: {
+        isDeleted: true,
+        deletedAt: new Date(),
+        deletedBy: performedById || null,
+      },
+    });
+    return { deletedCount: res.count || 0 };
   },
 
   async delete(id, performedById, req = null) {

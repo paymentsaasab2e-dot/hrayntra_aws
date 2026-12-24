@@ -268,6 +268,34 @@ export const leadController = {
     }
   },
 
+  async bulkUpdate(req, res) {
+    try {
+      const result = await leadService.bulkUpdate(req.body || {}, req);
+      sendResponse(
+        res,
+        200,
+        `${result.updatedCount} lead${result.updatedCount === 1 ? '' : 's'} updated`,
+        result,
+      );
+    } catch (error) {
+      sendError(res, error?.statusCode || 400, error.message, error);
+    }
+  },
+
+  async bulkDelete(req, res) {
+    try {
+      const result = await leadService.bulkDelete(req.body || {}, req.user?.id, req);
+      sendResponse(
+        res,
+        200,
+        `${result.deletedCount} lead${result.deletedCount === 1 ? '' : 's'} deleted`,
+        result,
+      );
+    } catch (error) {
+      sendError(res, error?.statusCode || 400, error.message, error);
+    }
+  },
+
   async bulkPurge(req, res) {
     try {
       const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];

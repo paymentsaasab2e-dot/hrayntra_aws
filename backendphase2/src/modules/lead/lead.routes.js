@@ -32,6 +32,8 @@ router.get('/', requireAnyPermission(['leads_read']), leadController.getAll);
 // Recycle Bin endpoints — registered BEFORE the `/:id` routes so '/trash' isn't read as an id.
 router.get('/trash', requireAnyPermission(['leads_read', 'leads_update', 'leads_delete']), leadController.listTrash);
 router.post('/trash/bulk-purge', requireAnyPermission(['leads_delete']), leadController.bulkPurge);
+router.post('/bulk-update', requireAnyPermission(['leads_update']), leadController.bulkUpdate);
+router.post('/bulk-delete', requireAnyPermission(['leads_delete']), leadController.bulkDelete);
 router.post('/:id/restore', requireAnyPermission(['leads_update', 'leads_create']), leadController.restore);
 router.delete('/:id/purge', requireAnyPermission(['leads_delete']), leadController.purge);
 router.post('/duplicate-check', requireAnyPermission(['leads_create']), leadController.checkCreateDuplicate);
