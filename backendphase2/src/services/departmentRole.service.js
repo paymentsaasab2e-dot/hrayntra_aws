@@ -3,6 +3,7 @@ import { syncDefaultPermissions } from '../modules/role/permission-sync.service.
 import {
   saveRoleCompanyAccess,
   stripViewAllCompaniesPermissionIds,
+  resolvePermissionRecordIds,
 } from '../modules/role/roleCompanyAccess.service.js';
 
 async function applyRolePermissionsAndCompanyAccess(client, roleId, permissionIds, companyAccess) {
@@ -10,21 +11,7 @@ async function applyRolePermissionsAndCompanyAccess(client, roleId, permissionId
     const rawPermissionValues = await stripViewAllCompaniesPermissionIds(
       permissionIds.map((id) => String(id).trim()).filter(Boolean),
     );
-    const permissionRecords = await client.permission.findMany({
-      where: {
-        OR: [{ id: { in: rawPermissionValues } }, { permissionName: { in: rawPermissionValues } }],
-      },
-      select: { id: true, permissionName: true },
-    });
-    const permissionById = new Map(permissionRecords.map((p) => [p.id, p.id]));
-    const permissionByName = new Map(permissionRecords.map((p) => [p.permissionName, p.id]));
-    const uniquePermissionIds = [
-      ...new Set(
-        rawPermissionValues
-          .map((value) => permissionById.get(value) || permissionByName.get(value))
-          .filter(Boolean),
-      ),
-    ];
+    const uniquePermissionIds = await resolvePermissionRecordIds(rawPermissionValues, client);
     if (uniquePermissionIds.length > 0) {
       await client.rolePermission.deleteMany({ where: { roleId } });
       await client.rolePermission.createMany({

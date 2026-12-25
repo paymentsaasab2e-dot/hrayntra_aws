@@ -23,6 +23,7 @@ type PeopleAccessSectionProps = {
   disabled?: boolean;
   embedded?: boolean;
   scope?: 'member' | 'role';
+  hideEnableToggle?: boolean;
   onChange: (next: PeopleAccessPayload) => void;
 };
 
@@ -32,6 +33,7 @@ export function PeopleAccessSection({
   disabled = false,
   embedded = false,
   scope = 'member',
+  hideEnableToggle = false,
   onChange,
 }: PeopleAccessSectionProps) {
   const selectedIsSuperAdmin = isSuperAdminRoleName(crmRoleName);
@@ -70,6 +72,7 @@ export function PeopleAccessSection({
 
   const body = (
       <div className="space-y-4">
+        {hideEnableToggle ? null : (
         <label
           className={`flex items-start gap-3 rounded-xl border px-3 py-3 ${
             selectedIsSuperAdmin
@@ -105,6 +108,7 @@ export function PeopleAccessSection({
             </span>
           </span>
         </label>
+        )}
 
         {enabled ? (
           <div className="space-y-3">

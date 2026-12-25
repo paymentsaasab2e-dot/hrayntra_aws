@@ -19,6 +19,7 @@ import {
   saveRoleCompanyAccess,
   stripViewAllCompaniesPermissionIds,
   assertSwitchCompaniesHavePicks,
+  resolvePermissionRecordIds,
 } from '../modules/role/roleCompanyAccess.service.js';
 import {
   applyRolePeopleAccessToMembers,
@@ -26,6 +27,38 @@ import {
   ensureSuperAdminPeopleAccess,
   saveRolePeopleAccess,
 } from '../hrms/rolePeopleAccess.js';
+
+let roleCatalogRefresh = null;
+
+async function refreshRoleCatalog() {
+  await syncDefaultPermissions();
+  await ensureSuperAdminHasAllPermissions();
+  await ensureSuperAdminPeopleAccess();
+  await ensureDefaultSystemRoles();
+  await syncDefaultRolePresets();
+  await syncMissingRolePresetPermissions();
+  await syncAgencySalesHeadHandoffPermissions();
+  await syncEveryoneDefaultPermissions();
+}
+
+function scheduleRoleCatalogRefresh() {
+  if (roleCatalogRefresh) return roleCatalogRefresh;
+  roleCatalogRefresh = refreshRoleCatalog()
+    .catch((error) => {
+      logger.warn({ message: error?.message || 'Role catalog refresh failed' });
+    })
+    .finally(() => {
+      roleCatalogRefresh = null;
+    });
+  return roleCatalogRefresh;
+}
+
+async function ensureRoleCatalogForRead() {
+  const permissionCount = await prisma.permission.count();
+  if (permissionCount === 0) {
+    await scheduleRoleCatalogRefresh();
+  }
+}
 
 function getRolesCacheKey(page = 1, limit = 20) {
   const tenant = getActiveTenantDbName() || 'default';
@@ -48,22 +81,14 @@ function getPermissionCachePattern() {
  */
 export async function getAllRoles(req, res) {
   try {
-    await syncDefaultPermissions();
-    await ensureSuperAdminHasAllPermissions();
-    await ensureSuperAdminPeopleAccess();
-    await ensureDefaultSystemRoles();
-    await syncDefaultRolePresets();
-    await syncMissingRolePresetPermissions();
-    await syncAgencySalesHeadHandoffPermissions();
-    await syncEveryoneDefaultPermissions();
-    await deleteCacheByPattern(getPermissionCachePattern());
-
     const page = Math.max(Number.parseInt(String(req.query.page || '1'), 10) || 1, 1);
     const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit || '20'), 10) || 20, 1), 100);
     const skip = (page - 1) * limit;
 
     const cacheKey = getRolesCacheKey(page, limit);
     const cached = await getCache(cacheKey);
+    await ensureRoleCatalogForRead();
+
     if (cached) {
       const parsed = JSON.parse(cached);
       res.setHeader('Cache-Control', 'private, no-store');
@@ -299,35 +324,28 @@ export async function createRole(req, res) {
       ]),
     ]);
     if (rawPermissionValues.length > 0) {
-      const permissionRecords = await prisma.permission.findMany({
-        where: {
-          OR: [
-            { id: { in: rawPermissionValues } },
-            { permissionName: { in: rawPermissionValues } },
-          ],
-        },
-        select: { id: true, permissionName: true },
-      });
-      const permissionById = new Map(permissionRecords.map((permission) => [permission.id, permission.id]));
-      const permissionByName = new Map(permissionRecords.map((permission) => [permission.permissionName, permission.id]));
-      const uniquePermissionIds = [
-        ...new Set(
-          rawPermissionValues
-            .map((value) => permissionById.get(value) || permissionByName.get(value))
-            .filter(Boolean),
-        ),
-      ];
-      await prisma.rolePermission.createMany({
-        data: uniquePermissionIds.map((permissionId) => ({
-          roleId: role.id,
-          permissionId,
-        })),
-      });
+      const uniquePermissionIds = await resolvePermissionRecordIds(rawPermissionValues);
+      if (uniquePermissionIds.length) {
+        await prisma.rolePermission.createMany({
+          data: uniquePermissionIds.map((permissionId) => ({
+            roleId: role.id,
+            permissionId,
+          })),
+        });
+      }
     }
 
     // Fetch created role with permissions
-    await saveRoleCompanyAccess(role.id, companyAccess);
-    await saveRolePeopleAccess(role.id, peopleAccess, roleName);
+    try {
+      await saveRoleCompanyAccess(role.id, companyAccess);
+    } catch (accessErr) {
+      logger.warn({ route: req.originalUrl || req.url, message: accessErr?.message || 'Role company access save failed' });
+    }
+    try {
+      await saveRolePeopleAccess(role.id, peopleAccess, roleName);
+    } catch (peopleErr) {
+      logger.warn({ route: req.originalUrl || req.url, message: peopleErr?.message || 'Role HRMS access save failed' });
+    }
     const createdRoleRaw = await prisma.systemRole.findUnique({
       where: { id: role.id },
       include: {
@@ -366,14 +384,18 @@ export async function createRole(req, res) {
     console.log('==============================================\n');
 
     if (req.user?.id) {
-      await activityService.logTeamActivity({
-        entityId: createdRole.id,
-        performedById: req.user.id,
-        action: 'Role created',
-        description: `Role "${createdRole.roleName}" was created with ${lines.length} permission(s).`,
-        relatedLabel: createdRole.roleName,
-        metadata: { roleId: createdRole.id, permissions: lines },
-      });
+      try {
+        await activityService.logTeamActivity({
+          entityId: createdRole.id,
+          performedById: req.user.id,
+          action: 'Role created',
+          description: `Role "${createdRole.roleName}" was created with ${lines.length} permission(s).`,
+          relatedLabel: createdRole.roleName,
+          metadata: { roleId: createdRole.id, permissions: lines },
+        });
+      } catch (activityErr) {
+        logger.warn({ route: req.originalUrl || req.url, message: activityErr?.message || 'Role activity log failed' });
+      }
     }
 
     return res.status(201).json({
@@ -383,9 +405,9 @@ export async function createRole(req, res) {
     });
   } catch (error) {
     logger.error({ route: req.originalUrl || req.url, message: error?.message || 'Failed to create role' });
-    return res.status(500).json({
+    return res.status(error?.statusCode || 500).json({
       success: false,
-      message: 'Failed to create role',
+      message: error?.message || 'Failed to create role',
     });
   }
 }
@@ -456,24 +478,7 @@ export async function updateRole(req, res) {
         const rawPermissionValues = await stripViewAllCompaniesPermissionIds(
           permissionIds.map((v) => String(v).trim()).filter(Boolean),
         );
-        const permissionRecords = await prisma.permission.findMany({
-          where: {
-            OR: [
-              { id: { in: rawPermissionValues } },
-              { permissionName: { in: rawPermissionValues } },
-            ],
-          },
-          select: { id: true, permissionName: true },
-        });
-        const permissionById = new Map(permissionRecords.map((p) => [p.id, p.id]));
-        const permissionByName = new Map(permissionRecords.map((p) => [p.permissionName, p.id]));
-        const uniquePermissionIds = [
-          ...new Set(
-            rawPermissionValues
-              .map((value) => permissionById.get(value) || permissionByName.get(value))
-              .filter(Boolean),
-          ),
-        ];
+        const uniquePermissionIds = await resolvePermissionRecordIds(rawPermissionValues);
         if (uniquePermissionIds.length) {
           await prisma.rolePermission.createMany({
             data: uniquePermissionIds.map((permissionId) => ({
@@ -659,14 +664,7 @@ export async function deleteRole(req, res) {
  */
 export async function getAllPermissions(req, res) {
   try {
-    await syncDefaultPermissions();
-    await ensureSuperAdminHasAllPermissions();
-    await ensureDefaultSystemRoles();
-    await syncDefaultRolePresets();
-    await syncMissingRolePresetPermissions();
-    await syncAgencySalesHeadHandoffPermissions();
-    await syncEveryoneDefaultPermissions();
-    await deleteCacheByPattern(getPermissionCachePattern());
+    await ensureRoleCatalogForRead();
 
     const permissions = await prisma.permission.findMany({
       select: {

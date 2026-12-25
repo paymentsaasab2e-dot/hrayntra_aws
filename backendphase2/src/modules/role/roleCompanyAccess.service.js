@@ -20,6 +20,35 @@ export function uniqueIds(values) {
   return [...new Set((Array.isArray(values) ? values : []).map((id) => String(id || '').trim()).filter(Boolean))];
 }
 
+function isObjectId(value) {
+  return /^[a-fA-F0-9]{24}$/.test(String(value || '').trim());
+}
+
+/** Resolve catalog ids and permission names without sending names into an ObjectId filter. */
+export async function resolvePermissionRecordIds(values, client = prisma) {
+  const raw = uniqueIds(values);
+  if (!raw.length) return [];
+  const objectIds = raw.filter(isObjectId);
+  const names = raw.filter((value) => !isObjectId(value));
+  const or = [];
+  if (objectIds.length) or.push({ id: { in: objectIds } });
+  if (names.length) or.push({ permissionName: { in: names } });
+  if (!or.length) return [];
+  const permissionRecords = await client.permission.findMany({
+    where: { OR: or },
+    select: { id: true, permissionName: true },
+  });
+  const permissionById = new Map(permissionRecords.map((permission) => [permission.id, permission.id]));
+  const permissionByName = new Map(permissionRecords.map((permission) => [permission.permissionName, permission.id]));
+  return [
+    ...new Set(
+      raw
+        .map((value) => permissionById.get(value) || permissionByName.get(value))
+        .filter(Boolean),
+    ),
+  ];
+}
+
 export function normalizeRoleCompanyAccess(raw, allowedCompanyIds = null) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const allow = Array.isArray(allowedCompanyIds) && allowedCompanyIds.length
@@ -142,10 +171,14 @@ export async function stripViewAllCompaniesPermissionIds(permissionIds) {
 export async function assertSwitchCompaniesHavePicks(permissionIds, companyAccess) {
   const values = uniqueIds(permissionIds);
   if (!values.length) return;
+  const objectIds = values.filter(isObjectId);
+  const permissionNames = values.filter((value) => !isObjectId(value));
+  const or = [];
+  if (objectIds.length) or.push({ id: { in: objectIds } });
+  if (permissionNames.length) or.push({ permissionName: { in: permissionNames } });
+  if (!or.length) return;
   const records = await prisma.permission.findMany({
-    where: {
-      OR: [{ id: { in: values } }, { permissionName: { in: values } }],
-    },
+    where: { OR: or },
     select: { permissionName: true },
   });
   const names = new Set(records.map((row) => String(row.permissionName || '')));

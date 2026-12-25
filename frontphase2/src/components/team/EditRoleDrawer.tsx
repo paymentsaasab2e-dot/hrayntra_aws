@@ -6,11 +6,12 @@ import { toast } from 'sonner';
 import { updateRole } from '../../lib/api/teamApi';
 import type { PeopleAccessPayload, SystemRole, Permission, RoleCompanyAccess } from '../../types/team';
 import { emptyRoleCompanyAccess } from '../../types/team';
-import { isSuperAdminRoleName, peopleAccessFromRole } from '../../lib/peoplePermissions';
+import { defaultPeoplePermissionsForRole, isSuperAdminRoleName, peopleAccessFromRole } from '../../lib/peoplePermissions';
 import {
   buildFallbackPermissionsMap,
   isDashboardHiddenTickPermission,
   mergePermissionMaps,
+  permissionIdsForGroups,
   RBAC_CATALOG_TOTAL,
 } from './permissionCatalog';
 import { PermissionPicker, selectedSetHasSwitchCompanies, companyAccessHasPicks } from './PermissionPicker';
@@ -20,6 +21,7 @@ import {
   MemberRoleAccessTabs,
   RECRUITMENT_ACCESS_GROUPS,
   ROLE_ACCESS_TABS,
+  RoleTabSelectBox,
 } from './MemberRoleAccessTabs';
 import { DrawerFormShell, DrawerFormCancelButton } from '../drawers/DrawerFormShell';
 import {
@@ -78,6 +80,7 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [accessTab, setAccessTab] = useState<'crm' | 'recruitment' | 'hrms'>('crm');
+  const [revealedTabs, setRevealedTabs] = useState({ crm: false, recruitment: false, hrms: false });
 
   // Initialize selected permissions from role (Super Admin = all catalog permissions)
   useEffect(() => {
@@ -93,6 +96,7 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
         if (rp.permission?.id) selected.add(rp.permission.id);
       });
     }
+    const peopleAccess = peopleAccessFromRole(role);
     setFormData((prev) => ({
       ...prev,
       roleName: role.roleName,
@@ -105,8 +109,15 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
             recruitment: [...(role.companyAccess.recruitment || [])],
           }
         : emptyRoleCompanyAccess(),
-      peopleAccess: peopleAccessFromRole(role),
+      peopleAccess,
     }));
+    const crmIds = permissionIdsForGroups(effectivePermissions, CRM_ACCESS_GROUPS);
+    const recruitmentIds = permissionIdsForGroups(effectivePermissions, RECRUITMENT_ACCESS_GROUPS);
+    setRevealedTabs({
+      crm: isSuperAdmin || crmIds.some((id) => selected.has(id)),
+      recruitment: isSuperAdmin || recruitmentIds.some((id) => selected.has(id)),
+      hrms: isSuperAdmin || Boolean(peopleAccess?.enabled),
+    });
   }, [isOpen, role, isSuperAdmin, effectivePermissions]);
 
   // Calculate selected permission count
@@ -157,6 +168,41 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
     });
   };
 
+  const groupIds = (groups: string[]) => permissionIdsForGroups(effectivePermissions, groups);
+  const groupFullySelected = (groups: string[]) => {
+    const ids = groupIds(groups);
+    return ids.length > 0 && ids.every((id) => formData.selectedPermissions.has(id));
+  };
+  const groupAnySelected = (groups: string[]) => groupIds(groups).some((id) => formData.selectedPermissions.has(id));
+
+  const setGroupSelected = (groups: string[], selected: boolean) => {
+    if (isSuperAdmin) return;
+    const ids = groupIds(groups);
+    setFormData((prev) => {
+      const next = new Set(prev.selectedPermissions);
+      ids.forEach((id) => {
+        if (selected) next.add(id);
+        else next.delete(id);
+      });
+      return { ...prev, selectedPermissions: next };
+    });
+  };
+
+  const setHrmsSelected = (selected: boolean) => {
+    if (isSuperAdmin) return;
+    setFormData((prev) => ({
+      ...prev,
+      peopleAccess: selected
+        ? {
+            enabled: true,
+            hrmsRole: 'ADMIN',
+            permissions: defaultPeoplePermissionsForRole('ADMIN'),
+            fromRole: true,
+          }
+        : { enabled: false, hrmsRole: null, permissions: null, fromRole: true },
+    }));
+  };
+
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
 
@@ -166,8 +212,8 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
     if (!formData.color) {
       newErrors.color = 'Color is required';
     }
-    if (formData.selectedPermissions.size === 0) {
-      newErrors.permissions = 'At least one permission is required';
+    if (formData.selectedPermissions.size === 0 && !formData.peopleAccess?.enabled) {
+      newErrors.permissions = 'Select CRM, Recruitment, or HRMS access';
     }
     if (
       selectedSetHasSwitchCompanies(formData.selectedPermissions, effectivePermissions) &&
@@ -311,33 +357,74 @@ export const EditRoleDrawer: React.FC<EditRoleDrawerProps> = ({ isOpen, role, pe
           {errors.permissions && <p className="text-xs text-red-600">{errors.permissions}</p>}
           <MemberRoleAccessTabs tab={accessTab} onTabChange={setAccessTab} items={ROLE_ACCESS_TABS}>
             {accessTab === 'hrms' ? (
-              <PeopleAccessSection
-                embedded
-                scope="role"
-                crmRoleName={formData.roleName}
-                value={formData.peopleAccess}
-                disabled={isSuperAdmin || isSubmitting}
-                onChange={(peopleAccess) => setFormData((prev) => ({ ...prev, peopleAccess }))}
-              />
+              <div className="space-y-3">
+                <RoleTabSelectBox
+                  checked={Boolean(formData.peopleAccess?.enabled && formData.peopleAccess?.hrmsRole === 'ADMIN')}
+                  disabled={isSuperAdmin || isSubmitting}
+                  title="Select all HRMS"
+                  hint="Tick this to give the role full HRMS access. The HRMS fields open below so you can change them."
+                  onChange={(checked) => {
+                    setRevealedTabs((prev) => ({ ...prev, hrms: checked }));
+                    setHrmsSelected(checked);
+                  }}
+                />
+                {revealedTabs.hrms || formData.peopleAccess?.enabled ? (
+                  <PeopleAccessSection
+                    embedded
+                    scope="role"
+                    crmRoleName={formData.roleName}
+                    value={formData.peopleAccess}
+                    disabled={isSuperAdmin || isSubmitting}
+                    hideEnableToggle
+                    onChange={(peopleAccess) => setFormData((prev) => ({ ...prev, peopleAccess }))}
+                  />
+                ) : null}
+              </div>
             ) : (
-              <PermissionPicker
-                permissionsByModule={effectivePermissions}
-                selectedIds={formData.selectedPermissions}
-                onToggle={handlePermissionToggle}
-                onModuleSelectAll={handleModuleSelectAll}
-                onSelectionChange={(next) =>
-                  setFormData((prev) => ({ ...prev, selectedPermissions: next }))
-                }
-                companyAccess={formData.companyAccess}
-                onCompanyAccessChange={(next) =>
-                  setFormData((prev) => ({ ...prev, companyAccess: next }))
-                }
-                disabled={isSuperAdmin}
-                flush
-                dense
-                showDashboardLevel={accessTab === 'crm'}
-                visibleGroups={accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS}
-              />
+              <div className="space-y-3">
+                <RoleTabSelectBox
+                  checked={groupFullySelected(accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS)}
+                  disabled={isSuperAdmin || isSubmitting}
+                  title={accessTab === 'recruitment' ? 'Select all Recruitment' : 'Select all CRM'}
+                  hint={
+                    accessTab === 'recruitment'
+                      ? 'Tick this to give the role every Recruitment permission. The fields open below so you can change them.'
+                      : 'Tick this to give the role every CRM permission. The fields open below so you can change them.'
+                  }
+                  onChange={(checked) => {
+                    const key = accessTab === 'recruitment' ? 'recruitment' : 'crm';
+                    setRevealedTabs((prev) => ({
+                      ...prev,
+                      [key]: checked || groupAnySelected(key === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS),
+                    }));
+                    setGroupSelected(
+                      key === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS,
+                      checked,
+                    );
+                  }}
+                />
+                {revealedTabs[accessTab === 'recruitment' ? 'recruitment' : 'crm'] ||
+                groupAnySelected(accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS) ? (
+                  <PermissionPicker
+                    permissionsByModule={effectivePermissions}
+                    selectedIds={formData.selectedPermissions}
+                    onToggle={handlePermissionToggle}
+                    onModuleSelectAll={handleModuleSelectAll}
+                    onSelectionChange={(next) =>
+                      setFormData((prev) => ({ ...prev, selectedPermissions: next }))
+                    }
+                    companyAccess={formData.companyAccess}
+                    onCompanyAccessChange={(next) =>
+                      setFormData((prev) => ({ ...prev, companyAccess: next }))
+                    }
+                    disabled={isSuperAdmin}
+                    flush
+                    dense
+                    showDashboardLevel={accessTab === 'crm'}
+                    visibleGroups={accessTab === 'recruitment' ? RECRUITMENT_ACCESS_GROUPS : CRM_ACCESS_GROUPS}
+                  />
+                ) : null}
+              </div>
             )}
           </MemberRoleAccessTabs>
         </div>

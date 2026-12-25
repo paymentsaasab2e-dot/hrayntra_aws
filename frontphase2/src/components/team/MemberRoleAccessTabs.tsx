@@ -24,6 +24,40 @@ export const ROLE_ACCESS_TABS: AccessTabItem<'crm' | 'recruitment' | 'hrms'>[] =
   { id: 'hrms', label: 'HRMS', hint: 'Default People access for members on this role', icon: Shield },
 ];
 
+export function RoleTabSelectBox({
+  checked,
+  disabled,
+  title,
+  hint,
+  onChange,
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  title: string;
+  hint: string;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label
+      className={`flex items-start gap-3 rounded-xl border px-3 py-3 ${
+        checked ? 'border-violet-200 bg-violet-50/70' : 'border-slate-200 bg-white'
+      } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-violet-200'}`}
+    >
+      <input
+        type="checkbox"
+        className="mt-1 size-4 rounded border-slate-300 text-violet-600 focus:ring-violet-500"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-slate-900">{title}</span>
+        <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
 export function MemberRoleAccessTabs<T extends string = MemberAccessTab>({
   tab,
   onTabChange,

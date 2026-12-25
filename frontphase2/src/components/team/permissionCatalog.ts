@@ -42,6 +42,22 @@ export function defaultEveryonePermissionIds(
   return permissionIdsForNames(permissions, DEFAULT_EVERYONE_PERMISSION_NAMES);
 }
 
+export function permissionIdsForGroups(
+  permissions: Record<string, Permission[]>,
+  groups: string[],
+): string[] {
+  const allowed = new Set(
+    RBAC_MODULE_GROUPS.filter((entry) => groups.includes(entry.group)).flatMap((entry) => entry.modules),
+  );
+  return Object.entries(permissions || {})
+    .filter(([module]) => allowed.has(module))
+    .flatMap(([, list]) => list || [])
+    .filter((permission) => !isDashboardHiddenTickPermission(permission.permissionName))
+    .filter((permission) => permission.permissionName !== 'switch_companies')
+    .map((permission) => permission.id)
+    .filter(Boolean);
+}
+
 export function buildFallbackPermissionsMap(): Record<string, Permission[]> {
   return RBAC_PERMISSION_SEED.reduce<Record<string, Permission[]>>((acc, permission) => {
     if (!acc[permission.module]) acc[permission.module] = [];

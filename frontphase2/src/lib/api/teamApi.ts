@@ -80,6 +80,23 @@ function getTeamAuthHeaders(): Record<string, string> {
   return headers;
 }
 
+const TEAM_LIST_TIMEOUT_MS = 60_000;
+
+async function fetchTeamList(url: string, headers: Record<string, string>) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TEAM_LIST_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function parseTeamFetchJson(res: Response): Promise<Record<string, unknown>> {
   const text = await res.text();
   if (!text.trim()) {
@@ -1032,11 +1049,7 @@ export async function getRoles() {
   const headers = getTeamAuthHeaders();
 
   try {
-    const res = await fetch(`${API_BASE_NEW}${path}`, {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-    });
+    const res = await fetchTeamList(`${API_BASE_NEW}${path}`, headers);
 
     const json = await res.json();
     if (!res.ok || json?.success === false) {
@@ -1068,11 +1081,7 @@ export async function getDepartments() {
   const headers = getTeamAuthHeaders();
 
   try {
-    const res = await fetch(`${API_BASE_NEW}${path}`, {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-    });
+    const res = await fetchTeamList(`${API_BASE_NEW}${path}`, headers);
 
     const json = await res.json();
     if (!res.ok || json?.success === false) {
@@ -1287,11 +1296,7 @@ export async function getAllPermissions() {
   const headers = getTeamAuthHeaders();
 
   try {
-    const res = await fetch(`${API_BASE_NEW}${path}`, {
-      method: 'GET',
-      headers,
-      cache: 'no-store',
-    });
+    const res = await fetchTeamList(`${API_BASE_NEW}${path}`, headers);
 
     const json = await res.json();
     if (!res.ok || json?.success === false) {
