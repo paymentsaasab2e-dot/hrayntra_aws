@@ -13,6 +13,7 @@ import {
 } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
 import { api } from '@/shared/api'
+import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import { ComplianceProfileEditor } from '@/modules/compensation/components/ComplianceProfileEditor'
 import { CountryPackManager } from '@/modules/payroll/components/CountryPackManager'
 import { EmployeePayrollPanel } from '@/modules/payroll/components/EmployeePayrollPanel'
@@ -353,6 +354,20 @@ function PayrollPageInner() {
     }
   }
 
+  const handleForceRunWithConfirm = async () => {
+    const count = checklist?.blockers ?? 0
+    const ok = await hrmsConfirm(
+      `Pre-run checklist has ${count} blocker${count === 1 ? '' : 's'} (missing bank details, statutory IDs, or CTC). Run ${period} as a draft anyway? Employees without CTC will need compensation updated before locking or paying.`,
+      {
+        title: 'Run Draft Payroll Anyway',
+        tone: 'warning',
+        confirmLabel: 'Run Draft Anyway',
+      }
+    )
+    if (!ok) return
+    await processRegularRun(true)
+  }
+
   const currentMain = MAIN_TABS.find((t) => t.key === main)!
 
   return (
@@ -444,6 +459,11 @@ function PayrollPageInner() {
                 <Play className="size-3.5" />
                 {running ? 'Processing…' : 'Process run'}
               </Button>
+              {checklist && !checklist.ready && (
+                <Button size="sm" variant="outline" disabled={running} onClick={handleForceRunWithConfirm}>
+                  Run draft anyway ({checklist.blockers} blockers)
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -843,7 +863,7 @@ function PayrollPageInner() {
           <p className="text-xs text-slate-500">
             Validates country documents, CTC, joiners/exits, and attendance before you process the register.
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Input value={period} onChange={(e) => setPeriod(e.target.value)} className="h-9 max-w-[10rem] text-xs" />
             <Button
               variant="outline"
@@ -855,10 +875,26 @@ function PayrollPageInner() {
             >
               Re-check
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setMain('setup')
+                setSub('profiles')
+                router.replace('/payroll?main=setup&sub=profiles')
+              }}
+            >
+              Fix employee pay
+            </Button>
             <Button size="sm" disabled={running || (checklist && !checklist.ready)} onClick={() => processRegularRun(false)}>
               <Play className="size-3.5" />
               Process if ready
             </Button>
+            {checklist && !checklist.ready && (
+              <Button size="sm" variant="outline" disabled={running} onClick={handleForceRunWithConfirm}>
+                Run draft anyway
+              </Button>
+            )}
           </div>
           {checklist ? (
             <div className="space-y-2">

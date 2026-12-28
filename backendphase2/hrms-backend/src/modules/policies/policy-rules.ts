@@ -526,10 +526,98 @@ export type ShiftType = {
   secondSlotEndTime?: string;
   // For ROTATIONAL shifts:
   rotationCycleDays?: number;
+  // Optional IANA time zone (e.g. "Africa/Douala", "Asia/Kolkata", "UTC")
+  timeZone?: string;
   gracePeriodMinutes?: number;
   halfDayHours?: number;
   isCustom?: boolean;
 };
+
+export function isValidTimeZone(tz?: string | null): boolean {
+  const value = String(tz || '').trim();
+  if (!value) return false;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getZonedClockParts(
+  date: Date,
+  timeZone?: string | null
+): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  minutesOfDay: number;
+  dateStr: string;
+  dayOfWeek: number;
+} {
+  if (timeZone && isValidTimeZone(timeZone)) {
+    const formatter = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      weekday: 'short',
+    });
+    const parts = formatter.formatToParts(date);
+    const map: Record<string, string> = {};
+    for (const part of parts) {
+      if (part.type !== 'literal') map[part.type] = part.value;
+    }
+    const year = Number(map.year) || date.getUTCFullYear();
+    const month = Number(map.month) || date.getUTCMonth() + 1;
+    const day = Number(map.day) || date.getUTCDate();
+    const rawHour = Number(map.hour);
+    const hour = rawHour === 24 ? 0 : (Number.isFinite(rawHour) ? rawHour : date.getUTCHours());
+    const minute = Number(map.minute) || 0;
+    const second = Number(map.second) || 0;
+    const weekdayMap: Record<string, number> = {
+      Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+    };
+    const dayOfWeek = weekdayMap[map.weekday] ?? date.getUTCDay();
+    const dateStr = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return {
+      year,
+      month,
+      day,
+      hour,
+      minute,
+      second,
+      minutesOfDay: hour * 60 + minute,
+      dateStr,
+      dayOfWeek,
+    };
+  }
+
+  const year = date.getFullYear();
+  const month = date.getMonth() + 1;
+  const day = date.getDate();
+  const hour = date.getHours();
+  const minute = date.getMinutes();
+  const second = date.getSeconds();
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    second,
+    minutesOfDay: hour * 60 + minute,
+    dateStr: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    dayOfWeek: date.getDay(),
+  };
+}
 
 export const STANDARD_SHIFTS: ShiftType[] = [
   {

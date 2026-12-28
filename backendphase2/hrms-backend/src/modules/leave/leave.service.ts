@@ -16,6 +16,7 @@ import {
   WorkWeekPattern,
   WorkWeekConfig,
   isDateWeekOff,
+  isValidTimeZone,
 } from '../policies/policy-rules';
 import { SeparationService } from '../separation/separation.service';
 import { NotificationService } from '../notifications/notification.service';
@@ -891,6 +892,9 @@ export class LeaveService {
     const color = shiftData.color || (category === 'SPLIT' ? '#0891b2' : category === 'NIGHT' ? '#7c3aed' : '#2563eb');
     const badgeClass = shiftData.badgeClass || (category === 'SPLIT' ? 'bg-cyan-100 text-cyan-800 border-cyan-300 font-bold' : 'bg-blue-100 text-blue-800 border-blue-300 font-bold');
 
+    const timeZoneRaw = String(shiftData.timeZone || '').trim();
+    const timeZone = timeZoneRaw && isValidTimeZone(timeZoneRaw) ? timeZoneRaw : undefined;
+
     const normalized: ShiftType = {
       code,
       name: shiftData.name.trim(),
@@ -906,6 +910,7 @@ export class LeaveService {
       secondSlotStartTime: shiftData.secondSlotStartTime,
       secondSlotEndTime: shiftData.secondSlotEndTime,
       rotationCycleDays: shiftData.rotationCycleDays,
+      timeZone,
       gracePeriodMinutes: shiftData.gracePeriodMinutes || 15,
       halfDayHours: shiftData.halfDayHours || 4,
       isCustom: true,

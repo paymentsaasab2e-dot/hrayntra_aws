@@ -46,6 +46,7 @@ export interface TodayAttendanceStatus {
     code?: string
     name?: string
     timings?: string
+    timeZone?: string
     startTime?: string
     endTime?: string
     graceMinutes?: number
@@ -132,7 +133,7 @@ export function useWebClockIn() {
   // Fetch status from backend
   const fetchStatus = React.useCallback(async (empId?: string) => {
     try {
-      const targetId = empId || activeEmployeeId
+      const targetId = empId || activeEmployeeId || undefined
       const res = await api.attendance.getTodayStatus(targetId)
       if (res && res.success) {
         setStatus({
@@ -147,7 +148,11 @@ export function useWebClockIn() {
         }
       }
     } catch (err: any) {
-      console.warn('Failed to fetch today attendance status:', err?.message)
+      const msg = String(err?.message || '')
+      if (/employee|profile/i.test(msg)) {
+        setError(msg)
+      }
+      console.warn('Failed to fetch today attendance status:', msg)
     } finally {
       setLoading(false)
     }
@@ -221,7 +226,8 @@ export function useWebClockIn() {
       const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'Web Browser'
 
       const res = await api.attendance.checkIn({
-        employeeId: activeEmployeeId,
+        employeeId: activeEmployeeId || undefined,
+        selfPunch: true,
         lat: coords?.lat,
         lng: coords?.lng,
         accuracy: coords?.accuracy,
@@ -299,7 +305,8 @@ export function useWebClockIn() {
     try {
       const res = await api.attendance.startBreak({
         breakType,
-        employeeId: activeEmployeeId,
+        employeeId: activeEmployeeId || undefined,
+        selfPunch: true,
       })
       if (res && res.success) {
         setSuccessMessage(`Started ${breakType} break`)
@@ -319,7 +326,8 @@ export function useWebClockIn() {
     setError(null)
     try {
       const res = await api.attendance.endBreak({
-        employeeId: activeEmployeeId,
+        employeeId: activeEmployeeId || undefined,
+        selfPunch: true,
       })
       if (res && res.success) {
         setSuccessMessage('Break ended. Welcome back to work!')

@@ -6,6 +6,7 @@ import { PolicyService } from '../policies/policy.service';
 import {
   isDateWeekOff,
   matchesIpAllowlist,
+  getZonedClockParts,
   STANDARD_SHIFTS,
   ShiftType,
   ShiftCategory,
@@ -18,6 +19,7 @@ export interface EffectiveShiftInfo {
   name: string;
   timings: string;
   category?: ShiftCategory;
+  timeZone?: string;
   startTime: string;
   endTime: string;
   firstSlotStartTime?: string;
@@ -102,14 +104,79 @@ function getLocalDayRange(d: Date = new Date()): { today: Date; tomorrow: Date; 
 
 export class AttendanceService {
   static async resolveEmployeeId(employeeId: string): Promise<string> {
-    if (!employeeId) throw new Error('Employee ID is required');
-    const str = String(employeeId);
-    if (str.match(/^[0-9a-fA-F]{24}$/)) {
-      return str;
+    if (!employeeId || !String(employeeId).trim()) {
+      const err: any = new Error('Employee ID is required');
+      err.statusCode = 400;
+      throw err;
     }
-    const emp = await prisma.employee.findUnique({ where: { employeeId } });
-    if (!emp) throw new Error(`Employee with ID ${employeeId} not found`);
-    return emp.id;
+    const str = String(employeeId).trim();
+    if (str.match(/^[0-9a-fA-F]{24}$/)) {
+      const byId = await prisma.employee.findUnique({ where: { id: str }, select: { id: true } });
+      if (byId) return byId.id;
+      const byUserId = await prisma.employee.findFirst({ where: { userId: str }, select: { id: true } });
+      if (byUserId) return byUserId.id;
+      const byCode = await prisma.employee.findUnique({ where: { employeeId: str }, select: { id: true } });
+      if (byCode) return byCode.id;
+      const err: any = new Error('Employee not found');
+      err.statusCode = 404;
+      throw err;
+    }
+    const emp = await prisma.employee.findUnique({ where: { employeeId: str }, select: { id: true } });
+    if (emp) return emp.id;
+    if (str.includes('@')) {
+      const byEmail = await prisma.employee.findFirst({
+        where: { email: { equals: str.toLowerCase(), mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (byEmail) return byEmail.id;
+    }
+    const err: any = new Error(`Employee with ID ${str} not found`);
+    err.statusCode = 404;
+    throw err;
+  }
+
+  static async resolveSelfEmployeeId(
+    rawEmployeeId?: string | null,
+    user?: { id?: string; email?: string; employeeId?: string } | null
+  ): Promise<string> {
+    const candidate = String(rawEmployeeId || '').trim();
+    if (candidate) {
+      try {
+        return await this.resolveEmployeeId(candidate);
+      } catch (err: any) {
+        if (err?.statusCode !== 404) throw err;
+      }
+    }
+
+    const tokenEmpId = String(user?.employeeId || '').trim();
+    if (tokenEmpId && tokenEmpId !== candidate) {
+      try {
+        return await this.resolveEmployeeId(tokenEmpId);
+      } catch (err: any) {
+        if (err?.statusCode !== 404) throw err;
+      }
+    }
+
+    const userId = String(user?.id || '').trim();
+    if (userId && userId.match(/^[0-9a-fA-F]{24}$/)) {
+      const byUserId = await prisma.employee.findFirst({ where: { userId }, select: { id: true } });
+      if (byUserId) return byUserId.id;
+    }
+
+    const email = String(user?.email || '').trim().toLowerCase();
+    if (email) {
+      const byEmail = await prisma.employee.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (byEmail) return byEmail.id;
+    }
+
+    const err: any = new Error(
+      `No employee profile is linked to your account${email ? ` (${email})` : ''}. Please contact HR or add your profile under Employees.`
+    );
+    err.statusCode = 404;
+    throw err;
   }
 
   static async loadEmployeeWithLocation(empId: string) {
@@ -121,7 +188,11 @@ export class AttendanceService {
         user: { select: { tenantId: true } },
       },
     });
-    if (!employee) throw new Error('Employee not found');
+    if (!employee) {
+      const err: any = new Error('Employee not found');
+      err.statusCode = 404;
+      throw err;
+    }
     return employee;
   }
 
@@ -263,6 +334,7 @@ export class AttendanceService {
         name: shift.name,
         timings: shift.timings || `${startTime} – ${endTime}`,
         category: shift.category || 'GENERAL',
+        timeZone: shift.timeZone,
         startTime,
         endTime,
         firstSlotStartTime: shift.firstSlotStartTime,
@@ -331,6 +403,7 @@ export class AttendanceService {
       name: shift.name,
       timings: shift.timings || `${startTime} – ${endTime}`,
       category: shift.category || 'GENERAL',
+      timeZone: shift.timeZone,
       startTime,
       endTime,
       firstSlotStartTime: shift.firstSlotStartTime,
@@ -697,16 +770,16 @@ export class AttendanceService {
 
     let calculatedStatus: 'PRESENT' | 'LATE' | 'HALFDAY' = 'PRESENT';
     if (effectiveShift.startTime && !effectiveShift.isWeeklyOff && !effectiveShift.isHoliday) {
+      const zonedNow = getZonedClockParts(now, effectiveShift.timeZone);
+      const nowMinutes = zonedNow.minutesOfDay;
       if (effectiveShift.isFlexiHours) {
         // Flexi hours: Within flexi window, no late penalty applies
         const [wStartH, wStartM] = (effectiveShift.flexiWindowStartTime || '08:00').split(':').map(Number);
         const [wEndH, wEndM] = (effectiveShift.flexiWindowEndTime || '20:00').split(':').map(Number);
-        const windowStart = new Date(now);
-        windowStart.setHours(wStartH || 8, wStartM || 0, 0, 0);
-        const windowEnd = new Date(now);
-        windowEnd.setHours(wEndH || 20, wEndM || 0, 0, 0);
+        const windowStartMinutes = (wStartH || 8) * 60 + (wStartM || 0);
+        const windowEndMinutes = (wEndH || 20) * 60 + (wEndM || 0);
 
-        if (now < windowStart || now > windowEnd) {
+        if (nowMinutes < windowStartMinutes || nowMinutes > windowEndMinutes) {
           calculatedStatus = 'LATE';
         } else {
           calculatedStatus = 'PRESENT';
@@ -717,17 +790,23 @@ export class AttendanceService {
         auditNote = `Short-Leave Approved (Late Entry: ${approvedShortLeaveLate.shortLeaveHours || 2}h)`;
       } else {
         const [shH, shM] = effectiveShift.startTime.split(':').map(Number);
-        const shiftStartTime = new Date(now);
-        shiftStartTime.setHours(shH || 9, shM || 30, 0, 0);
+        const shiftStartMinutes = (Number.isFinite(shH) ? shH : 9) * 60 + (Number.isFinite(shM) ? shM : 30);
+        let diffMinutes = nowMinutes - shiftStartMinutes;
+        // Handle overnight night shifts cleanly (e.g. 22:00 shift, punch at 00:15 -> +135 mins)
+        if (effectiveShift.endTime) {
+          const [eH, eM] = effectiveShift.endTime.split(':').map(Number);
+          const shiftEndMinutes = (Number.isFinite(eH) ? eH : 18) * 60 + (Number.isFinite(eM) ? eM : 30);
+          if (shiftEndMinutes <= shiftStartMinutes && diffMinutes < -12 * 60) {
+            diffMinutes += 24 * 60;
+          }
+        }
 
         const graceMinutes = effectiveShift.gracePeriodMinutes;
-        const lateThreshold = new Date(shiftStartTime.getTime() + graceMinutes * 60000);
-        const halfDayHours = effectiveShift.halfDayThresholdHours;
-        const halfDayThreshold = new Date(shiftStartTime.getTime() + halfDayHours * 3600000);
+        const halfDayMinutes = effectiveShift.halfDayThresholdHours * 60;
 
-        if (now > halfDayThreshold) {
+        if (diffMinutes > halfDayMinutes) {
           calculatedStatus = 'HALFDAY';
-        } else if (now > lateThreshold) {
+        } else if (diffMinutes > graceMinutes) {
           calculatedStatus = 'LATE';
         }
       }
@@ -1013,6 +1092,11 @@ export class AttendanceService {
         user: { select: { tenantId: true } },
       },
     });
+    if (!employee) {
+      const err: any = new Error('Employee not found');
+      err.statusCode = 404;
+      throw err;
+    }
     const tenantId = tenantIdOverride || employee?.tenantId || employee?.orgUnit?.tenantId || employee?.user?.tenantId || 'default-tenant';
     const rules = await PolicyService.getActiveRules(tenantId);
     const attRules = rules.attendance;
@@ -1159,6 +1243,7 @@ export class AttendanceService {
         code: effectiveShift.code,
         name: effectiveShift.name,
         timings: effectiveShift.timings,
+        timeZone: effectiveShift.timeZone,
         startTime: effectiveShift.startTime,
         endTime: effectiveShift.endTime,
         gracePeriodMinutes: effectiveShift.gracePeriodMinutes,
@@ -2230,13 +2315,18 @@ export class AttendanceService {
     };
   }
 
-  static async setEmployeeWebPunchPermission(tenantId: string, employeeId: string, allowed: boolean) {
+  static async setEmployeeWebPunchPermission(
+    tenantId: string,
+    employeeId: string,
+    allowed: boolean,
+    actorUserId?: string | null
+  ) {
     const empId = await this.resolveEmployeeId(employeeId);
     const rules = await PolicyService.getActiveRules(tenantId);
     const overrides = (rules as any).employeeWebPunchOverrides || {};
     overrides[empId] = Boolean(allowed);
 
-    await PolicyService.updateActiveRules(tenantId, 'system', {
+    await PolicyService.updateActiveRules(tenantId, actorUserId || null, {
       ...rules,
       employeeWebPunchOverrides: overrides,
     } as any);

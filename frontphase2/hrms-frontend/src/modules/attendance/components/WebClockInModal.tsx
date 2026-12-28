@@ -7,6 +7,11 @@ import {
   formatSecondsToHms,
 } from '../hooks/useWebClockIn'
 import {
+  formatCurrentTimeInTimeZone,
+  formatDateInTimeZone,
+  formatShortTimeZoneBadge,
+} from '@/shared/timezones'
+import {
   Clock,
   Play,
   Square,
@@ -131,23 +136,17 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
     }
   }, [isOpen, onClose])
 
-  // Real-time wall clock
+  const shiftTimeZone = status?.shiftInfo?.timeZone
+
+  // Real-time wall clock (follows assigned shift's timezone when configured)
   React.useEffect(() => {
     const updateTime = () => {
-      const now = new Date()
-      setCurrentTime(
-        now.toLocaleTimeString('en-US', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-          hour12: true,
-        })
-      )
+      setCurrentTime(formatCurrentTimeInTimeZone(shiftTimeZone))
     }
     updateTime()
     const interval = setInterval(updateTime, 1000)
     return () => clearInterval(interval)
-  }, [])
+  }, [shiftTimeZone])
 
   if (!isOpen || typeof document === 'undefined') return null
 
@@ -249,12 +248,8 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
                 {currentTime || '--:--:--'}
               </div>
               <div className="text-[11px] text-white/70">
-                {new Date().toLocaleDateString('en-US', {
-                  weekday: 'short',
-                  day: 'numeric',
-                  month: 'short',
-                  year: 'numeric',
-                })}
+                {formatDateInTimeZone(shiftTimeZone)}
+                {shiftTimeZone ? ` · ${formatShortTimeZoneBadge(shiftTimeZone)}` : ''}
               </div>
             </div>
 
@@ -270,6 +265,11 @@ export function WebClockInModal({ isOpen, onClose }: WebClockInModalProps) {
                   ? `${status.shiftInfo.startTime} – ${status.shiftInfo.endTime}`
                   : '09:30 – 18:30'}
               </div>
+              {shiftTimeZone && (
+                <div className="text-[10px] text-purple-200/90 font-medium mt-0.5">
+                  {shiftTimeZone}
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -29,16 +29,74 @@ export class HolidayService {
 
   static async bulkCreate(scope: OrgScopeContext, holidays: any[]) {
     const tenantId = requireTenantId(scope);
-    return prisma.holiday.createMany({
-      data: holidays.map((h) => ({
-        name: h.name,
-        date: new Date(h.date),
-        type: h.type,
-        description: h.description,
-        isActive: h.isActive !== undefined ? h.isActive : true,
-        tenantId,
-      })),
-    });
+    if (!Array.isArray(holidays) || holidays.length === 0) {
+      throw new Error('No holidays provided to import');
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const saved: any[] = [];
+
+    for (const h of holidays) {
+      const name = String(h?.name || '').trim();
+      const rawDate = String(h?.date || '').trim();
+      if (!name || !rawDate) {
+        skippedCount += 1;
+        continue;
+      }
+
+      // Normalize YYYY-MM-DD to UTC midnight so @@unique([tenantId, date]) matches consistently
+      const dateMatch = rawDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const parsedDate = dateMatch
+        ? new Date(Date.UTC(Number(dateMatch[1]), Number(dateMatch[2]) - 1, Number(dateMatch[3])))
+        : new Date(rawDate);
+
+      if (Number.isNaN(parsedDate.getTime())) {
+        skippedCount += 1;
+        continue;
+      }
+
+      const existing = await prisma.holiday.findFirst({
+        where: { tenantId, date: parsedDate },
+        select: { id: true },
+      });
+
+      const record = await prisma.holiday.upsert({
+        where: {
+          tenantId_date: {
+            tenantId,
+            date: parsedDate,
+          },
+        },
+        update: {
+          name,
+          type: h?.type ? String(h.type).trim() : 'Public Holiday',
+          description: h?.description ? String(h.description).trim() : null,
+          isActive: h?.isActive !== undefined ? Boolean(h.isActive) : true,
+        },
+        create: {
+          name,
+          date: parsedDate,
+          type: h?.type ? String(h.type).trim() : 'Public Holiday',
+          description: h?.description ? String(h.description).trim() : null,
+          isActive: h?.isActive !== undefined ? Boolean(h.isActive) : true,
+          tenantId,
+        },
+      });
+
+      saved.push(record);
+      if (existing) updatedCount += 1;
+      else createdCount += 1;
+    }
+
+    return {
+      count: saved.length,
+      createdCount,
+      updatedCount,
+      skippedCount,
+      holidays: saved,
+    };
   }
 
   static async update(scope: OrgScopeContext, id: string, data: any) {

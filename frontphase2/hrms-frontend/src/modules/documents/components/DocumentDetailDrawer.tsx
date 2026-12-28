@@ -1,10 +1,11 @@
 "use client"
 import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
-import { DrawerWrapper, Button, StatusBadge, SectionCard } from '@hryantra/ui'
+import { DrawerWrapper, Button, StatusBadge } from '@hryantra/ui'
 import { Document } from '../types'
-import { FileText, Download, Archive, User, Calendar, Tag, ShieldCheck, HardDrive } from 'lucide-react'
+import { FileText, Download, Archive, User, Calendar, Tag, ShieldCheck, HardDrive, ExternalLink, AlertTriangle } from 'lucide-react'
 import { useStore } from '@/store/StoreProvider'
+import { api, resolveHrmsApiBase } from '@/shared/api'
 
 interface DocumentDetailDrawerProps {
   document: Document | null
@@ -14,14 +15,78 @@ interface DocumentDetailDrawerProps {
   onDelete?: () => void
 }
 
+function resolveDocumentFileUrl(rawUrl?: string | null): { url: string | null; isLegacyMissing: boolean } {
+  const value = String(rawUrl || '').trim()
+  if (!value) return { url: null, isLegacyMissing: true }
+  // Old placeholder records created before binary upload existed: "/documents/1798441072868"
+  if (/^\/documents\/\d+$/.test(value)) {
+    return { url: null, isLegacyMissing: true }
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return { url: value, isLegacyMissing: false }
+  }
+  if (value.startsWith('/api/hrms/')) {
+    return { url: value, isLegacyMissing: false }
+  }
+  if (value.startsWith('/uploads/')) {
+    return { url: `${resolveHrmsApiBase()}${value}`, isLegacyMissing: false }
+  }
+  return { url: value, isLegacyMissing: false }
+}
+
 export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete }: DocumentDetailDrawerProps) {
   const { archiveDocument } = useStore()
-  
+  const [downloading, setDownloading] = React.useState(false)
+
   if (!document) return null
+
+  const { url: resolvedUrl, isLegacyMissing } = resolveDocumentFileUrl(document.url)
+  const lowerUrl = (resolvedUrl || '').toLowerCase()
+  const lowerType = String(document.type || '').toLowerCase()
+  const isPdf = lowerType.includes('pdf') || lowerUrl.endsWith('.pdf')
+  const isImage =
+    lowerType.includes('image') ||
+    ['png', 'jpg', 'jpeg', 'gif', 'webp'].some((ext) => lowerType === ext || lowerUrl.endsWith(`.${ext}`))
 
   const handleArchive = () => {
     archiveDocument(document.id)
     onClose()
+  }
+
+  const handleOpenInBrowser = () => {
+    if (isLegacyMissing || !resolvedUrl) {
+      hrmsAlert('No file was attached to this older document. Please delete it and re-upload the file.')
+      return
+    }
+    window.open(resolvedUrl, '_blank', 'noopener,noreferrer')
+  }
+
+  const handleDownload = async () => {
+    if (isLegacyMissing || !resolvedUrl) {
+      hrmsAlert('No downloadable file is attached to this older document. Please delete it and re-upload the file.')
+      return
+    }
+    // External URLs open directly
+    if (/^https?:\/\//i.test(resolvedUrl) && !resolvedUrl.includes('/uploads/documents/')) {
+      window.open(resolvedUrl, '_blank', 'noopener,noreferrer')
+      return
+    }
+    setDownloading(true)
+    try {
+      const { blob, fileName } = await api.documents.downloadBlob(document.id)
+      const blobUrl = URL.createObjectURL(blob)
+      const link = window.document.createElement('a')
+      link.href = blobUrl
+      link.download = fileName || document.name
+      window.document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000)
+    } catch (err: any) {
+      hrmsAlert(err?.message || 'Failed to download document')
+    } finally {
+      setDownloading(false)
+    }
   }
 
   return (
@@ -45,17 +110,8 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
               <Archive className="size-4 mr-2" /> Archive
             </Button>
           )}
-          <Button
-            variant="default"
-            onClick={() => {
-              if (document.url) {
-                window.open(document.url, '_blank', 'noopener,noreferrer')
-              } else {
-                hrmsAlert('No downloadable file is attached to this document yet.')
-              }
-            }}
-          >
-            <Download className="size-4 mr-2" /> Download
+          <Button variant="default" onClick={handleDownload} disabled={downloading || isLegacyMissing}>
+            <Download className="size-4 mr-2" /> {downloading ? 'Downloading...' : 'Download'}
           </Button>
         </>
       }
@@ -132,24 +188,50 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
            </div>
         </div>
 
-        {/* Preview Placeholder */}
-        <div className="mt-4">
-           <h4 className="text-ds-label font-bold text-ds-neutral-900 uppercase tracking-wide mb-3">Document Preview</h4>
-           <div className="aspect-[4/5] w-full bg-ds-neutral-100 rounded-xl border-2 border-dashed border-ds-neutral-200 flex flex-col items-center justify-center text-ds-neutral-400 group hover:border-ds-neutral-300 transition-all">
-              <FileText className="size-16 mb-4 opacity-20" />
-              <p className="text-ds-body-sm font-medium">Preview not available for this file type</p>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mt-4"
-                onClick={() => {
-                  if (document.url) window.open(document.url, '_blank', 'noopener,noreferrer')
-                  else hrmsAlert('No file URL available for this document.')
-                }}
-              >
-                Open in browser window
+        {/* Inline Preview */}
+        <div className="mt-2">
+          <div className="mb-3 flex items-center justify-between">
+            <h4 className="text-ds-label font-bold text-ds-neutral-900 uppercase tracking-wide">Document Preview</h4>
+            {!isLegacyMissing && resolvedUrl && (
+              <Button variant="ghost" size="sm" onClick={handleOpenInBrowser} className="h-7 text-xs">
+                <ExternalLink className="size-3.5 mr-1" /> Open in browser window
               </Button>
-           </div>
+            )}
+          </div>
+
+          {isLegacyMissing || !resolvedUrl ? (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-amber-200 bg-amber-50 p-6 text-center text-amber-900">
+              <AlertTriangle className="size-8 mb-2 text-amber-600" />
+              <p className="text-sm font-semibold">No file attached to this older record</p>
+              <p className="mt-1 text-xs text-amber-800">
+                This document was saved before file uploads were enabled (0 KB placeholder). Delete it and upload the file again to enable preview and download.
+              </p>
+            </div>
+          ) : isPdf ? (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+              <iframe
+                src={resolvedUrl}
+                title={document.name}
+                className="h-[460px] w-full border-0 bg-white"
+              />
+            </div>
+          ) : isImage ? (
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2">
+              <img
+                src={resolvedUrl}
+                alt={document.name}
+                className="max-h-[460px] w-full rounded-lg object-contain bg-white"
+              />
+            </div>
+          ) : (
+            <div className="aspect-[4/3] w-full bg-ds-neutral-100 rounded-xl border-2 border-dashed border-ds-neutral-200 flex flex-col items-center justify-center text-ds-neutral-400">
+              <FileText className="size-12 mb-3 opacity-30" />
+              <p className="text-ds-body-sm font-medium">Preview not available for {document.type}</p>
+              <Button variant="ghost" size="sm" className="mt-3" onClick={handleDownload}>
+                Download file
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </DrawerWrapper>

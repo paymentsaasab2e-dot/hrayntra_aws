@@ -20,6 +20,8 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
   const [type, setType] = React.useState('PDF')
   const [tags, setTags] = React.useState('')
   const [fileName, setFileName] = React.useState('')
+  const [selectedFile, setSelectedFile] = React.useState<File | null>(null)
+  const [uploading, setUploading] = React.useState(false)
   const fileInputRef = React.useRef<HTMLInputElement>(null)
 
   React.useEffect(() => {
@@ -29,36 +31,55 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    if (file.size > 10 * 1024 * 1024) {
+      hrmsAlert('File size exceeds the 10MB limit.')
+      return
+    }
+    setSelectedFile(file)
     setFileName(file.name)
     if (!name) setName(file.name.replace(/\.[^.]+$/, ''))
     const ext = file.name.split('.').pop()?.toUpperCase()
     if (ext) setType(ext.slice(0, 8))
   }
 
-  const handleSave = () => {
-    if (!name || !category) return
-    if (!fileName) {
+  const handleSave = async () => {
+    if (!name.trim() || !category) {
+      hrmsAlert('Please enter a document name and category.')
+      return
+    }
+    if (!selectedFile) {
       hrmsAlert('Please select a file first')
       return
     }
-    
-    addDocument({
-      name,
-      category,
-      type,
-      employeeId: employeeId || undefined,
-      tags: tags.split(',').map(t => t.trim()).filter(t => t !== '')
-    })
-    
-    // Reset and close
-    setName('')
-    setCategory('Employee')
-    setEmployeeId(defaultEmployeeId || '')
-    setType('PDF')
-    setTags('')
-    setFileName('')
-    if (fileInputRef.current) fileInputRef.current.value = ''
-    onClose()
+
+    setUploading(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', selectedFile)
+      formData.append('name', name.trim())
+      formData.append('category', category)
+      formData.append('type', type)
+      if (employeeId) formData.append('employeeId', employeeId)
+      const tagList = tags.split(',').map(t => t.trim()).filter(Boolean)
+      formData.append('tags', JSON.stringify(tagList))
+
+      await addDocument(formData)
+
+      // Reset and close
+      setName('')
+      setCategory('Employee')
+      setEmployeeId(defaultEmployeeId || '')
+      setType('PDF')
+      setTags('')
+      setFileName('')
+      setSelectedFile(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      onClose()
+    } catch (err: any) {
+      hrmsAlert(err?.message || 'Failed to upload document')
+    } finally {
+      setUploading(false)
+    }
   }
 
   return (
@@ -70,8 +91,10 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
       size="sm"
       footer={
         <>
-          <Button variant="outline" onClick={onClose} className="mr-auto">Cancel</Button>
-          <Button variant="default" onClick={handleSave}>Upload File</Button>
+          <Button variant="outline" onClick={onClose} disabled={uploading} className="mr-auto">Cancel</Button>
+          <Button variant="default" onClick={handleSave} disabled={uploading}>
+            {uploading ? 'Uploading...' : 'Upload File'}
+          </Button>
         </>
       }
     >
@@ -165,7 +188,9 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
                  {fileName || 'Click to select file'}
                </span>
                <span className="text-ds-caption text-ds-neutral-500 mt-1">
-                 {fileName ? 'Metadata will be saved (binary upload can be added later)' : 'Maximum file size: 10MB'}
+                 {selectedFile
+                   ? `${Math.max(1, Math.round(selectedFile.size / 1024))} KB — ready to upload`
+                   : 'Maximum file size: 10MB'}
                </span>
             </button>
         </div>

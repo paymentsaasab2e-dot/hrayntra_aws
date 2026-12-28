@@ -613,7 +613,7 @@ export function EmployeeProfilePage() {
         )}
         {activeTab === 'history' && <EmployeeCareerHistoryTab employee={employee} />}
         {activeTab === 'compensation' && (
-          <EmployeeCompensationTab employeeId={employee.id} canEdit={canEdit} />
+          <EmployeeCompensationTab employeeId={employee.recordId || employee.id} canEdit={canEdit} />
         )}
         {activeTab === 'beneficiaries' && <EmployeeBeneficiariesTab employee={employee} />}
         {activeTab === 'tasks' && <EmployeeTasksTab employeeId={employee.id} />}

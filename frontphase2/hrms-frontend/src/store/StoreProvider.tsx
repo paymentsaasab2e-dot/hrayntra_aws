@@ -174,7 +174,7 @@ interface StoreContextValue {
   returnAsset: (allocationId: string, conditionOnReturn: AssetCondition, notes?: string) => void
 
   // Document Actions
-  addDocument: (doc: Omit<Document, 'id' | 'uploadedAt' | 'uploadedBy' | 'status' | 'size' | 'url'>) => void
+  addDocument: (doc: Omit<Document, 'id' | 'uploadedAt' | 'uploadedBy' | 'status' | 'size' | 'url'> | FormData) => Promise<void>
   updateDocument: (id: string, data: Partial<Document>) => Promise<void>
   deleteDocument: (id: string) => Promise<void>
   archiveDocument: (id: string) => void
@@ -1157,6 +1157,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const res = await api.holidays.create(data)
       const holiday = res?.data || res
       setHolidays(prev => [holiday, ...prev])
+      notifyDataChanged('roster', { action: 'HOLIDAY_ADDED' })
+      notifyDataChanged('attendance', { action: 'HOLIDAY_ADDED' })
       addNotification('system', 'Holiday Added', `${data.name} added to public holidays.`, '/time-off')
     } catch (err) {
       console.error(err)
@@ -1168,6 +1170,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       await api.holidays.delete(id)
       setHolidays(prev => prev.filter((holiday: any) => holiday.id !== id))
+      notifyDataChanged('roster', { action: 'HOLIDAY_DELETED' })
+      notifyDataChanged('attendance', { action: 'HOLIDAY_DELETED' })
       addNotification('system', 'Holiday Deleted', 'Public holiday removed successfully.', '/time-off')
     } catch (err) {
       console.error(err)
@@ -1661,28 +1665,29 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Document Actions
   const addDocument = React.useCallback(async (docData: any) => {
-    try {
-      const res = await api.documents.create(docData);
-      setDocuments(prev => [
-        {
-          id: res.data.id,
-          name: res.data.name,
-          type: res.data.type,
-          category: res.data.category,
-          employeeId: res.data.employeeId,
-          uploadedBy: res.data.uploadedBy,
-          uploadedAt: res.data.uploadedAt,
-          size: res.data.size,
-          url: res.data.url,
-          status: 'Active',
-          tags: res.data.tags
-        },
-        ...prev
-      ]);
-      addNotification('system', 'Document Uploaded', `Successfully uploaded document: ${docData.name}.`, '/documents');
-    } catch (err) {
-      console.error(err);
-    }
+    const isForm = typeof FormData !== 'undefined' && docData instanceof FormData;
+    const res = isForm ? await api.documents.upload(docData) : await api.documents.create(docData);
+    const created = res?.data;
+    if (!created) throw new Error('Document upload did not return a record');
+    setDocuments(prev => [
+      {
+        id: created.id,
+        name: created.name,
+        type: created.type,
+        category: created.category,
+        employeeId: created.employee?.employeeId || created.employeeId,
+        employeeName: created.employee ? `${created.employee.firstName || ''} ${created.employee.lastName || ''}`.trim() : undefined,
+        uploadedBy: created.uploadedBy,
+        uploadedAt: created.uploadedAt,
+        size: created.size,
+        url: created.url,
+        status: created.status || 'Active',
+        tags: created.tags || []
+      },
+      ...prev
+    ]);
+    const label = isForm ? String(docData.get('name') || created.name) : docData.name;
+    addNotification('system', 'Document Uploaded', `Successfully uploaded document: ${label}.`, '/documents');
   }, [addNotification])
 
   const archiveDocument = React.useCallback(async (id: string) => {

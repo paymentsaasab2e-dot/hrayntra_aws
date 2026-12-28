@@ -5,6 +5,7 @@ import { Button, Input, Select, StatusBadge, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
 import { ArrowLeft, RefreshCw, Save, Wallet } from 'lucide-react'
 import { api } from '@/shared/api'
+import { notifyDataChanged, useDataSync } from '@/shared/events'
 import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 function inr(n: number | null | undefined, currency = 'INR') {
@@ -69,6 +70,10 @@ export function EmployeePayrollPanel() {
     loadList().catch(() => undefined)
   }, [loadList])
 
+  useDataSync(['employees'], () => {
+    loadList().catch(() => undefined)
+  })
+
   const openEmployee = async (id: string) => {
     setSelectedId(id)
     setDetailLoading(true)
@@ -102,7 +107,8 @@ export function EmployeePayrollPanel() {
     try {
       const structure = structures.find((s) => s.id === structureId)
       const anchorType = structure?.anchorType || 'ANNUAL_CTC'
-      const resolvedCountry = countryCode || inferCountryCodeFromName(structure?.country) || 'IN'
+      const structureCountry = inferCountryCodeFromName(structure?.country)
+      const resolvedCountry = structureCountry || countryCode || 'IN'
       await api.compensation.updateEmployee(selectedId, {
         complianceProfileId: structureId,
         anchorType,
@@ -117,6 +123,7 @@ export function EmployeePayrollPanel() {
         ...(existingProfile.ifsc ? { ifsc: existingProfile.ifsc } : {}),
         taxRegime: existingProfile.taxRegime || (resolvedCountry === 'IN' ? 'NEW' : resolvedCountry === 'CM' ? 'CM_IRPP_2026' : 'DEFAULT'),
       })
+      notifyDataChanged('employees', { employeeId: selectedId, action: 'COMPENSATION_UPDATED' })
       setMsg('Salary structure assigned')
       await openEmployee(selectedId)
       await loadList()

@@ -154,39 +154,29 @@ export class PayrollService {
     });
 
     if (input.applyToCompensation !== false) {
-      if (emp.compensation) {
-        await prisma.employeeCompensation.update({
-          where: { id: emp.compensation.id },
-          data: {
-            anchorType: 'ANNUAL_CTC',
-            anchorValue: newCtc,
-            effectiveFrom,
-            computedSnapshot: {
-              annualCtc: newCtc,
-              monthlyGross: round2(newCtc / 12),
-              fromRevisionId: revision.id,
-            },
-          },
+      const { CompensationService } = await import('../compensation/compensation.service');
+      const targetProfileId =
+        emp.compensation?.complianceProfileId ||
+        (
+          await prisma.payrollComplianceProfile.findFirst({
+            where: { tenantId },
+            select: { id: true },
+          })
+        )?.id;
+      if (targetProfileId) {
+        const nextAnchorType = (emp.compensation?.anchorType as any) || 'ANNUAL_CTC';
+        const nextAnchorValue =
+          nextAnchorType === 'MONTHLY_GROSS' || nextAnchorType === 'MONTHLY_CTC'
+            ? round2(newCtc / 12)
+            : newCtc;
+        await CompensationService.upsertCompensation(tenantId, {
+          employeeId: emp.id,
+          complianceProfileId: targetProfileId,
+          anchorType: nextAnchorType,
+          anchorValue: nextAnchorValue,
+          componentOverrides: (emp.compensation?.componentOverrides as Record<string, number>) || undefined,
+          effectiveFrom: effectiveFrom.toISOString(),
         });
-      } else {
-        const profile = await prisma.payrollComplianceProfile.findFirst({
-          where: { tenantId },
-          select: { id: true },
-        });
-        if (profile) {
-          await prisma.employeeCompensation.create({
-            data: {
-              tenantId,
-              employeeId: emp.id,
-              complianceProfileId: profile.id,
-              anchorType: 'ANNUAL_CTC',
-              anchorValue: newCtc,
-              currencyCode: 'INR',
-              effectiveFrom,
-              computedSnapshot: { annualCtc: newCtc, monthlyGross: round2(newCtc / 12) },
-            },
-          });
-        }
       }
     }
 
@@ -512,7 +502,11 @@ export class PayrollService {
       where: { tenantId, status: 'ACTIVE' },
       include: {
         payrollProfile: true,
-        compensation: true,
+        compensation: {
+          include: {
+            complianceProfile: { select: { country: true, currencyCode: true } },
+          },
+        },
         user: { select: { id: true } },
       },
       orderBy: { firstName: 'asc' },
@@ -547,7 +541,8 @@ export class PayrollService {
       const code = emp.employeeId;
       const name = `${emp.firstName} ${emp.lastName}`;
       const p = emp.payrollProfile as any;
-      const pack = getCountryPack(p?.countryCode || 'IN');
+      const structCountry = (emp.compensation as any)?.complianceProfile?.country || '';
+      const pack = getCountryPack(p?.countryCode || structCountry || 'IN');
 
       // Country-pack document requirements (IN PAN/UAN, AE Emirates ID, US SSN, …)
       for (const doc of pack.documents) {
@@ -693,7 +688,7 @@ export class PayrollService {
     const checklist = await this.buildPreRunChecklist(tenantId, period);
     if (runType === 'REGULAR' && !checklist.ready && !opts?.force) {
       throw new Error(
-        `Pre-run checklist has ${checklist.blockers} blocker(s). Fix bank/PAN/CTC or pass force=true.`
+        `Pre-run checklist has ${checklist.blockers} blocker(s) (missing required country docs, bank details, or CTC). Open Pre-run checklist to fix or run draft anyway.`
       );
     }
 
@@ -737,7 +732,11 @@ export class PayrollService {
     const employees = await prisma.employee.findMany({
       where: empWhere,
       include: {
-        compensation: true,
+        compensation: {
+          include: {
+            complianceProfile: { select: { id: true, name: true, country: true, currencyCode: true, anchorType: true } },
+          },
+        },
         payrollProfile: true,
       },
     });
@@ -777,19 +776,27 @@ export class PayrollService {
 
     for (const emp of employees) {
       const profileMeta = ((emp.payrollProfile as any)?.taxIds || {}) as Record<string, any>;
-      const countryCode = normalizeCountryCode((emp.payrollProfile as any)?.countryCode || 'IN');
+      const structCountryRaw = (emp.compensation as any)?.complianceProfile?.country || '';
+      const countryCode = normalizeCountryCode(
+        (emp.payrollProfile as any)?.countryCode || structCountryRaw || 'IN'
+      );
       const pack = getCountryPack(countryCode);
       const isRuleEngine = pack.params.taxEngine === 'RULE_ENGINE';
-      currencySet.add(pack.currency);
+      currencySet.add(emp.compensation?.currencyCode || pack.currency);
       const anchorType = emp.compensation?.anchorType || 'ANNUAL_CTC';
-      const anchorVal = emp.compensation?.anchorValue || 600000;
-      const snapMonthlyGross = Number((emp.compensation?.computedSnapshot as any)?.monthlyGross || 0);
+      const anchorVal = Number(emp.compensation?.anchorValue || 0);
+      const snapObj = (emp.compensation?.computedSnapshot as any) || null;
+      const snapMonthlyGross = Number(
+        snapObj?.monthlyGross ?? snapObj?.totals?.monthlyGross ?? 0
+      );
       const monthlyGrossBase =
         snapMonthlyGross > 0
           ? round2(snapMonthlyGross)
-          : anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC'
-            ? round2(anchorVal)
-            : round2(anchorVal / 12);
+          : anchorVal > 0
+            ? anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC'
+              ? round2(anchorVal)
+              : round2(anchorVal / 12)
+            : 0;
       const monthlyBasic = round2(monthlyGrossBase * pack.params.basicPercentOfGross);
       const daysBasis = pack.params.workingDaysPerMonth || dim;
       const perDayRate = round2(monthlyGrossBase / daysBasis);
@@ -1455,8 +1462,20 @@ export class PayrollService {
             currencyCode: compensation.currencyCode,
             anchorType: compensation.anchorType,
             anchorValue: compensation.anchorValue,
-            annualCtc: snapshot?.annualCtc ?? compensation.anchorValue,
-            monthlyGross: snapshot?.monthlyGross ?? null,
+            annualCtc:
+              snapshot?.annualCtc ??
+              snapshot?.totals?.annualCtc ??
+              (compensation.anchorType === 'MONTHLY_GROSS' || compensation.anchorType === 'MONTHLY_CTC'
+                ? round2((compensation.anchorValue || 0) * 12)
+                : compensation.anchorValue),
+            monthlyGross:
+              snapshot?.monthlyGross ??
+              snapshot?.totals?.monthlyGross ??
+              (compensation.anchorType === 'MONTHLY_GROSS' || compensation.anchorType === 'MONTHLY_CTC'
+                ? compensation.anchorValue
+                : round2((compensation.anchorValue || 0) / 12)),
+            monthlyNet: snapshot?.monthlyNet ?? snapshot?.totals?.monthlyNet ?? null,
+            monthlyDeductions: snapshot?.monthlyDeductions ?? snapshot?.totals?.monthlyDeductions ?? null,
             components: snapshot?.components || compensation.complianceProfile?.components || [],
             effectiveFrom: compensation.effectiveFrom,
           }
@@ -1508,6 +1527,7 @@ export class PayrollService {
         status: true,
         compensation: {
           select: {
+            anchorType: true,
             anchorValue: true,
             currencyCode: true,
             complianceProfile: { select: { id: true, name: true, country: true } },
@@ -1533,6 +1553,26 @@ export class PayrollService {
     return employees.map((e) => {
       const snap = e.compensation?.computedSnapshot as any;
       const latest = latestByEmp.get(e.id);
+      const anchorType = (e.compensation as any)?.anchorType || 'ANNUAL_CTC';
+      const anchorValue = e.compensation?.anchorValue ?? null;
+      const annualCtc =
+        snap?.annualCtc ??
+        snap?.totals?.annualCtc ??
+        (anchorValue != null
+          ? anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC'
+            ? round2(anchorValue * 12)
+            : anchorValue
+          : null);
+      const monthlyGross =
+        snap?.monthlyGross ??
+        snap?.totals?.monthlyGross ??
+        (anchorValue != null
+          ? anchorType === 'MONTHLY_GROSS' || anchorType === 'MONTHLY_CTC'
+            ? anchorValue
+            : round2(anchorValue / 12)
+          : null);
+      const monthlyNet = snap?.monthlyNet ?? snap?.totals?.monthlyNet ?? null;
+      const structCountry = e.compensation?.complianceProfile?.country || null;
       return {
         id: e.id,
         name: `${e.firstName || ''} ${e.lastName || ''}`.trim(),
@@ -1541,11 +1581,13 @@ export class PayrollService {
         designation: e.designation,
         status: e.status,
         structureName: e.compensation?.complianceProfile?.name || null,
-        structureCountry: e.compensation?.complianceProfile?.country || null,
-        annualCtc: snap?.annualCtc ?? e.compensation?.anchorValue ?? null,
-        monthlyGross: snap?.monthlyGross ?? null,
+        structureCountry: structCountry,
+        anchorType,
+        annualCtc,
+        monthlyGross,
+        monthlyNet,
         currencyCode: e.compensation?.currencyCode || 'INR',
-        countryCode: e.payrollProfile?.countryCode || null,
+        countryCode: e.payrollProfile?.countryCode || (structCountry ? normalizeCountryCode(structCountry) : null),
         latestPeriod: latest?.period || null,
         latestNet: latest?.netPay ?? null,
         latestStatus: latest?.run?.status || null,

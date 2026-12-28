@@ -6,16 +6,38 @@ import { logger } from '../../shared/logger';
 export class AttendanceController {
   static async checkIn(req: Request, res: Response) {
     try {
-      // In a real app, employeeId would come from req.user
-      const rawEmployeeId = req.body.employeeId || (req as any).user?.employeeId;
-      if (!rawEmployeeId) {
+      const user = (req as any).user;
+      const bodyEmployeeId = String(req.body.employeeId || '').trim();
+      const rawEmployeeId = bodyEmployeeId || user?.employeeId;
+      const isSelfRequest =
+        req.body.selfPunch === true ||
+        !bodyEmployeeId ||
+        bodyEmployeeId === String(user?.employeeId || '') ||
+        bodyEmployeeId === String(user?.id || '');
+
+      if (!rawEmployeeId && !user?.id && !user?.email) {
         logger.warn('attendance.check_in.validation_failed', { reason: 'employee_id_missing' });
         return res.status(400).json({ success: false, message: "Employee ID is required" });
       }
-      const employeeId = await AttendanceService.resolveEmployeeId(rawEmployeeId);
+      const employeeId = isSelfRequest
+        ? await AttendanceService.resolveSelfEmployeeId(rawEmployeeId, user)
+        : await AttendanceService.resolveEmployeeId(rawEmployeeId);
       const punchMode = req.body.punchMode || (req.file ? 'manual' : 'WEB');
-      const userPermissions = (req as any).user?.permissions;
-      const isSelfPunch = String(employeeId) === String((req as any).user?.employeeId);
+      const userPermissions = user?.permissions;
+      let isSelfPunch = Boolean(user?.employeeId && String(employeeId) === String(user.employeeId));
+      if (!isSelfPunch && (user?.id || user?.email)) {
+        const targetEmp = await prisma.employee.findUnique({
+          where: { id: employeeId },
+          select: { userId: true, email: true },
+        });
+        if (
+          targetEmp &&
+          ((user?.id && targetEmp.userId && String(targetEmp.userId) === String(user.id)) ||
+            (user?.email && targetEmp.email && targetEmp.email.toLowerCase() === String(user.email).toLowerCase()))
+        ) {
+          isSelfPunch = true;
+        }
+      }
       const hrBypass = !isSelfPunch && userPermissions?.actions?.attendance_punch_hr === true;
 
       const canRemoteSelf = userPermissions?.actions?.attendance_punch_remote_self === true;
@@ -123,16 +145,21 @@ export class AttendanceController {
   static async getTodayStatus(req: Request, res: Response) {
     try {
       const user = (req as any).user;
-      const queryEmployeeId = req.query.employeeId as string | undefined;
+      const queryEmployeeId = String(req.query.employeeId || '').trim() || undefined;
       const canViewOthers = user?.role === 'ADMIN' || user?.role === 'HR';
-      const employeeId = canViewOthers && queryEmployeeId ? queryEmployeeId : user?.employeeId;
-      if (!employeeId) {
-        return res.status(400).json({ success: false, message: "Employee ID is required" });
-      }
+      const isSelfQuery =
+        !canViewOthers ||
+        !queryEmployeeId ||
+        queryEmployeeId === String(user?.employeeId || '') ||
+        queryEmployeeId === String(user?.id || '');
+      const rawEmployeeId = canViewOthers && queryEmployeeId ? queryEmployeeId : user?.employeeId;
+      const employeeId = isSelfQuery
+        ? await AttendanceService.resolveSelfEmployeeId(rawEmployeeId, user)
+        : await AttendanceService.resolveEmployeeId(rawEmployeeId || '');
       const status = await AttendanceService.getTodayStatus(employeeId);
       res.json({ success: true, ...status });
     } catch (error: any) {
-      res.status(500).json({ success: false, message: error.message });
+      res.status(error.statusCode || 500).json({ success: false, message: error.message });
     }
   }
 
@@ -211,43 +238,61 @@ export class AttendanceController {
 
   static async startBreak(req: Request, res: Response) {
     try {
-      const tenantId = req.orgScope?.tenantId || (req as any).user?.tenantId || 'default-tenant';
-      const rawEmployeeId = req.body.employeeId || (req as any).user?.employeeId;
-      if (!rawEmployeeId) {
-        return res.status(400).json({ success: false, message: 'Employee ID is required' });
-      }
-      const employeeId = await AttendanceService.resolveEmployeeId(rawEmployeeId);
+      const user = (req as any).user;
+      const tenantId = req.orgScope?.tenantId || user?.tenantId || 'default-tenant';
+      const bodyEmployeeId = String(req.body.employeeId || '').trim();
+      const rawEmployeeId = bodyEmployeeId || user?.employeeId;
+      const isSelfRequest =
+        req.body.selfPunch === true ||
+        !bodyEmployeeId ||
+        bodyEmployeeId === String(user?.employeeId || '') ||
+        bodyEmployeeId === String(user?.id || '');
+      const employeeId = isSelfRequest
+        ? await AttendanceService.resolveSelfEmployeeId(rawEmployeeId, user)
+        : await AttendanceService.resolveEmployeeId(rawEmployeeId);
       const breakType = req.body.breakType || 'TEA';
       const result = await AttendanceService.startBreak(tenantId, employeeId, breakType);
       res.status(200).json({ success: true, message: `Started ${breakType} break`, data: result });
     } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
+      res.status(error.statusCode || 400).json({ success: false, message: error.message });
     }
   }
 
   static async endBreak(req: Request, res: Response) {
     try {
-      const tenantId = req.orgScope?.tenantId || (req as any).user?.tenantId || 'default-tenant';
-      const rawEmployeeId = req.body.employeeId || (req as any).user?.employeeId;
-      if (!rawEmployeeId) {
-        return res.status(400).json({ success: false, message: 'Employee ID is required' });
-      }
-      const employeeId = await AttendanceService.resolveEmployeeId(rawEmployeeId);
+      const user = (req as any).user;
+      const tenantId = req.orgScope?.tenantId || user?.tenantId || 'default-tenant';
+      const bodyEmployeeId = String(req.body.employeeId || '').trim();
+      const rawEmployeeId = bodyEmployeeId || user?.employeeId;
+      const isSelfRequest =
+        req.body.selfPunch === true ||
+        !bodyEmployeeId ||
+        bodyEmployeeId === String(user?.employeeId || '') ||
+        bodyEmployeeId === String(user?.id || '');
+      const employeeId = isSelfRequest
+        ? await AttendanceService.resolveSelfEmployeeId(rawEmployeeId, user)
+        : await AttendanceService.resolveEmployeeId(rawEmployeeId);
       const result = await AttendanceService.endBreak(tenantId, employeeId);
       res.status(200).json({ success: true, message: 'Break ended successfully', data: result });
     } catch (error: any) {
-      res.status(400).json({ success: false, message: error.message });
+      res.status(error.statusCode || 400).json({ success: false, message: error.message });
     }
   }
 
   static async toggleBreak(req: Request, res: Response) {
     try {
-      const tenantId = req.orgScope?.tenantId || (req as any).user?.tenantId || 'default-tenant';
-      const rawEmployeeId = req.body.employeeId || (req as any).user?.employeeId;
-      if (!rawEmployeeId) {
-        return res.status(400).json({ success: false, message: 'Employee ID is required' });
-      }
-      const employeeId = await AttendanceService.resolveEmployeeId(rawEmployeeId);
+      const user = (req as any).user;
+      const tenantId = req.orgScope?.tenantId || user?.tenantId || 'default-tenant';
+      const bodyEmployeeId = String(req.body.employeeId || '').trim();
+      const rawEmployeeId = bodyEmployeeId || user?.employeeId;
+      const isSelfRequest =
+        req.body.selfPunch === true ||
+        !bodyEmployeeId ||
+        bodyEmployeeId === String(user?.employeeId || '') ||
+        bodyEmployeeId === String(user?.id || '');
+      const employeeId = isSelfRequest
+        ? await AttendanceService.resolveSelfEmployeeId(rawEmployeeId, user)
+        : await AttendanceService.resolveEmployeeId(rawEmployeeId);
       const status = await AttendanceService.getTodayStatus(employeeId);
       if (status.onBreak) {
         const result = await AttendanceService.endBreak(tenantId, employeeId);
@@ -292,12 +337,18 @@ export class AttendanceController {
 
   static async setWebPunchPermission(req: Request, res: Response) {
     try {
-      const tenantId = req.orgScope?.tenantId || (req as any).user?.tenantId || 'default-tenant';
+      const user = (req as any).user;
+      const tenantId = req.orgScope?.tenantId || user?.tenantId || 'default-tenant';
       const { employeeId, allowed } = req.body;
       if (!employeeId) {
         return res.status(400).json({ success: false, message: 'Employee ID is required' });
       }
-      const result = await AttendanceService.setEmployeeWebPunchPermission(tenantId, employeeId, Boolean(allowed));
+      const result = await AttendanceService.setEmployeeWebPunchPermission(
+        tenantId,
+        employeeId,
+        Boolean(allowed),
+        user?.id || null
+      );
       res.status(200).json({ success: true, message: 'Web punch permission updated', data: result });
     } catch (error: any) {
       res.status(400).json({ success: false, message: error.message });

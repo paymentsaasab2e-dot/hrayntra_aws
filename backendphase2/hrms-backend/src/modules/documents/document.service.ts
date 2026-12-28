@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import prisma from '../../shared/prisma';
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId, tenantWhereFromScope } from '../../shared/tenant/tenant-scope';
@@ -70,7 +72,7 @@ export class DocumentService {
         employeeId: empId,
         uploadedBy: data.uploadedBy || 'SYSTEM',
         size: data.size || '0 KB',
-        url: data.url || `/documents/${Date.now()}`,
+        url: data.url || '',
         status: 'Active',
         tags: data.tags || [],
         tenantId,
@@ -123,6 +125,14 @@ export class DocumentService {
       where: { id, ...tenantWhereFromScope(scope) },
     });
     if (!existing) throw new Error('Document not found');
+    const match = String(existing.url || '').match(/\/uploads\/documents\/([^/]+)\/([^/?#]+)$/);
+    if (match) {
+      const uploadsRoot = path.resolve(__dirname, '..', '..', '..', 'uploads', 'documents');
+      const filePath = path.resolve(uploadsRoot, match[1], path.basename(match[2]));
+      if (filePath.startsWith(uploadsRoot) && fs.existsSync(filePath)) {
+        fs.unlink(filePath, () => {});
+      }
+    }
     return prisma.document.delete({ where: { id } });
   }
 }

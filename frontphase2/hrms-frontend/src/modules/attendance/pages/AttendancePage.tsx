@@ -4,6 +4,7 @@ import { PageHeroBanner, Button, SectionCard, StatusBadge, MetricStatCard } from
 import { AttendanceDashboard } from '../components/AttendanceDashboard'
 import { WebClockInDashboardCard } from '../components/WebClockInDashboardCard'
 import { LiveEmployeeAttendanceMonitor } from '../components/LiveEmployeeAttendanceMonitor'
+import { MonthlyAttendanceCalendarBoard } from '../components/MonthlyAttendanceCalendarBoard'
 import { AttendanceCalendar } from '../components/AttendanceCalendar'
 import { AttendanceLogsDashboard } from '../components/AttendanceLogsDashboard'
 import { ApprovalPanel } from '../components/ApprovalPanel'
@@ -13,6 +14,7 @@ import { useStore, CURRENT_USER_ID } from '@/store/StoreProvider'
 import { getCurrentPosition } from '@/shared/geolocation'
 import { getOutsideAreaWarning } from '@/shared/geo'
 import {
+  CalendarDays,
   BarChart3,
   CheckCircle2,
   Clock3,
@@ -47,7 +49,7 @@ export function AttendancePage() {
   const [isRequestOpen, setIsRequestOpen] = React.useState(false)
   const [selectedEmployeeId, setSelectedEmployeeId] = React.useState(activeEmployeeId || CURRENT_USER_ID)
   const [isSelfPanelOpen, setIsSelfPanelOpen] = React.useState(currentUserRole === 'Employee')
-  const [hrTab, setHrTab] = React.useState<'live-monitor' | 'logs'>('live-monitor')
+  const [hrTab, setHrTab] = React.useState<'live-monitor' | 'calendar' | 'logs'>('live-monitor')
   const [isBulkImportOpen, setIsBulkImportOpen] = React.useState(false)
 
   useDataSync(['attendance', 'leave'], () => {
@@ -365,6 +367,19 @@ export function AttendancePage() {
 
           <button
             type="button"
+            onClick={() => setHrTab('calendar')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all cursor-pointer ${
+              hrTab === 'calendar'
+                ? 'bg-gradient-to-br from-[#3867ff] to-[#7864ff] text-white shadow-[0_10px_24px_-12px_rgba(56,103,255,0.7)]'
+                : 'border border-white/70 bg-white/80 text-slate-600 shadow-sm hover:border-[#7864FF]/30 hover:bg-white'
+            }`}
+          >
+            <CalendarDays className="size-3.5" />
+            <span>Monthly Calendar</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setHrTab('logs')}
             className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all cursor-pointer ${
               hrTab === 'logs'
@@ -455,6 +470,8 @@ export function AttendancePage() {
 
       {hrTab === 'live-monitor' ? (
         <LiveEmployeeAttendanceMonitor />
+      ) : hrTab === 'calendar' ? (
+        <MonthlyAttendanceCalendarBoard />
       ) : (
         <AttendanceLogsDashboard
           records={attendanceRecords}

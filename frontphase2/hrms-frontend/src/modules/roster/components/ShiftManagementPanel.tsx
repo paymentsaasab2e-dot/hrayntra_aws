@@ -13,6 +13,12 @@ import { useClientPagination } from '@/shared/useClientPagination'
 import { api } from '@/shared/api'
 import { useStore } from '@/store/StoreProvider'
 import {
+  detectDefaultTimeZone,
+  formatCurrentTimeInTimeZone,
+  formatShortTimeZoneBadge,
+  getGroupedTimeZoneOptions,
+} from '@/shared/timezones'
+import {
   Clock,
   Plus,
   Edit2,
@@ -41,6 +47,7 @@ export interface ShiftItem {
   secondSlotStartTime?: string
   secondSlotEndTime?: string
   rotationCycleDays?: number
+  timeZone?: string
   gracePeriodMinutes?: number
   halfDayHours?: number
   isCustom?: boolean
@@ -86,9 +93,11 @@ export function ShiftManagementPanel() {
   const [formSecondSlotStart, setFormSecondSlotStart] = React.useState('17:00')
   const [formSecondSlotEnd, setFormSecondSlotEnd] = React.useState('21:00')
   const [formRotationCycleDays, setFormRotationCycleDays] = React.useState(7)
+  const [formTimeZone, setFormTimeZone] = React.useState(() => detectDefaultTimeZone())
   const [formGrace, setFormGrace] = React.useState(15)
   const [formHalfDay, setFormHalfDay] = React.useState(4)
   const [formColorIdx, setFormColorIdx] = React.useState(0)
+  const timeZoneGroups = React.useMemo(() => getGroupedTimeZoneOptions(), [])
 
   const loadShifts = React.useCallback(async () => {
     try {
@@ -123,6 +132,7 @@ export function ShiftManagementPanel() {
     setFormSecondSlotStart('17:00')
     setFormSecondSlotEnd('21:00')
     setFormRotationCycleDays(7)
+    setFormTimeZone(detectDefaultTimeZone())
     setFormGrace(15)
     setFormHalfDay(4)
     setFormColorIdx(0)
@@ -151,6 +161,7 @@ export function ShiftManagementPanel() {
     setFormSecondSlotStart(shift.secondSlotStartTime || '17:00')
     setFormSecondSlotEnd(shift.secondSlotEndTime || '21:00')
     setFormRotationCycleDays(shift.rotationCycleDays || 7)
+    setFormTimeZone(shift.timeZone || detectDefaultTimeZone())
     setFormGrace(shift.gracePeriodMinutes || 15)
     setFormHalfDay(shift.halfDayHours || 4)
 
@@ -181,6 +192,7 @@ export function ShiftManagementPanel() {
         secondSlotStartTime: formCategory === 'SPLIT' ? formSecondSlotStart : undefined,
         secondSlotEndTime: formCategory === 'SPLIT' ? formSecondSlotEnd : undefined,
         rotationCycleDays: formCategory === 'ROTATIONAL' ? Number(formRotationCycleDays) : undefined,
+        timeZone: formTimeZone || undefined,
         gracePeriodMinutes: Number(formGrace),
         halfDayHours: Number(formHalfDay),
         color: preset.color,
@@ -318,7 +330,12 @@ export function ShiftManagementPanel() {
                       )}
                     </td>
                     <td className="py-3 px-4 text-ds-neutral-600 font-semibold">
-                      {s.timings}
+                      <div>{s.timings}</div>
+                      {s.timeZone && (
+                        <div className="text-[10px] font-medium text-indigo-700 mt-0.5">
+                          {formatShortTimeZoneBadge(s.timeZone)} · {s.timeZone}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-ds-neutral-500">
                       <span>{s.gracePeriodMinutes || 15} mins grace</span>
@@ -448,6 +465,29 @@ export function ShiftManagementPanel() {
                     : formCategory === 'NIGHT'
                     ? 'Night shifts cross over midnight into the following morning.'
                     : 'Standard continuous daytime working hours.'}
+                </span>
+              </div>
+
+              {/* Time Zone Selector */}
+              <div>
+                <label className="font-bold text-ds-brand-navy block mb-1">Time Zone *</label>
+                <select
+                  value={formTimeZone}
+                  onChange={(e) => setFormTimeZone(e.target.value)}
+                  className="w-full rounded-xl border border-ds-neutral-200 bg-white p-2 text-xs font-semibold focus:border-ds-brand-navy focus:outline-none"
+                >
+                  {timeZoneGroups.map((group) => (
+                    <optgroup key={group.region} label={group.region}>
+                      {group.options.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <span className="text-[10px] text-indigo-700 font-medium mt-1 block">
+                  Current time in {formTimeZone}: {formatCurrentTimeInTimeZone(formTimeZone)} — attendance late/half-day rules use this time zone.
                 </span>
               </div>
 
@@ -588,7 +628,9 @@ export function ShiftManagementPanel() {
               <div className="rounded-xl border border-ds-neutral-200 bg-ds-neutral-50/70 p-3 flex items-center justify-between">
                 <div>
                   <span className="text-[11px] font-bold text-ds-brand-navy">Grid Cell Preview:</span>
-                  <p className="text-[10px] text-ds-neutral-500">{formName || 'New Shift'} ({formStartTime} – {formEndTime})</p>
+                  <p className="text-[10px] text-ds-neutral-500">
+                    {formName || 'New Shift'} ({formStartTime} – {formEndTime}){formTimeZone ? ` · ${formatShortTimeZoneBadge(formTimeZone)}` : ''}
+                  </p>
                 </div>
                 <span className={`px-2.5 py-1 rounded-md text-xs font-black border ${COLOR_PRESETS[formColorIdx]?.badgeClass || ''}`}>
                   {formCode || 'SH'}

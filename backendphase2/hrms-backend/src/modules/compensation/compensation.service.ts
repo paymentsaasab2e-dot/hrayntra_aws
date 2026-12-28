@@ -6,6 +6,20 @@ function normalizeLocation(value?: string | null) {
   return (value || '').trim().toLowerCase();
 }
 
+function inferCountryCode(value?: string | null): string | null {
+  const n = normalizeLocation(value);
+  if (!n) return null;
+  if (n === 'cm' || n.includes('cameroon') || n.includes('cameroun')) return 'CM';
+  if (n === 'td' || n.includes('chad') || n.includes('tchad')) return 'TD';
+  if (n === 'in' || n.includes('india')) return 'IN';
+  if (n === 'ae' || n === 'uae' || n.includes('emirates') || n.includes('dubai')) return 'AE';
+  if (n === 'us' || n === 'usa' || n.includes('united states')) return 'US';
+  if (n === 'sg' || n.includes('singapore')) return 'SG';
+  if (n === 'gb' || n === 'uk' || n.includes('united kingdom')) return 'GB';
+  if (/^[a-z]{2}$/.test(n)) return n.toUpperCase();
+  return null;
+}
+
 export class CompensationService {
   static async ensureDefaultProfiles(tenantId: string) {
     const existing = await prisma.payrollComplianceProfile.count({ where: { tenantId } });
@@ -144,9 +158,28 @@ export class CompensationService {
     return calculateCompensation(input);
   }
 
+  static async resolveEmployeeRecordId(employeeId: string, tenantId: string): Promise<string | null> {
+    const raw = String(employeeId || '').trim();
+    if (!raw) return null;
+    if (/^[0-9a-fA-F]{24}$/.test(raw)) {
+      const byId = await prisma.employee.findFirst({
+        where: { id: raw, tenantId },
+        select: { id: true },
+      });
+      if (byId) return byId.id;
+    }
+    const byCode = await prisma.employee.findFirst({
+      where: { employeeId: raw, tenantId },
+      select: { id: true },
+    });
+    return byCode?.id || null;
+  }
+
   static async getEmployeeCompensation(employeeId: string, tenantId: string) {
+    const resolvedId = await this.resolveEmployeeRecordId(employeeId, tenantId);
+    if (!resolvedId) return null;
     return prisma.employeeCompensation.findFirst({
-      where: { employeeId, tenantId },
+      where: { employeeId: resolvedId, tenantId },
       include: { complianceProfile: true },
     });
   }
@@ -187,25 +220,71 @@ export class CompensationService {
       anchorValue: input.anchorValue,
       currencyCode: profile.currencyCode,
       componentOverrides: input.componentOverrides || null,
-      computedSnapshot: JSON.parse(JSON.stringify(snapshot)),
+      computedSnapshot: {
+        ...JSON.parse(JSON.stringify(snapshot)),
+        annualCtc: snapshot.totals.annualCtc,
+        monthlyCtc: snapshot.totals.monthlyCtc,
+        annualGross: snapshot.totals.annualGross,
+        monthlyGross: snapshot.totals.monthlyGross,
+        monthlyDeductions: snapshot.totals.monthlyDeductions,
+        monthlyNet: snapshot.totals.monthlyNet,
+      },
       effectiveFrom: input.effectiveFrom ? new Date(input.effectiveFrom) : new Date(),
     };
 
     if (input.employeeId) {
-      const existing = await prisma.employeeCompensation.findUnique({
-        where: { employeeId: input.employeeId },
-      });
-      if (existing) {
-        return prisma.employeeCompensation.update({
-          where: { id: existing.id },
-          data: payload,
-          include: { complianceProfile: true },
-        });
+      const resolvedId = await this.resolveEmployeeRecordId(input.employeeId, tenantId);
+      if (!resolvedId) {
+        throw new Error(`Employee not found for identifier "${input.employeeId}"`);
       }
-      return prisma.employeeCompensation.create({
-        data: { ...payload, employeeId: input.employeeId },
-        include: { complianceProfile: true },
+      const existing = await prisma.employeeCompensation.findUnique({
+        where: { employeeId: resolvedId },
       });
+      const saved = existing
+        ? await prisma.employeeCompensation.update({
+            where: { id: existing.id },
+            data: payload,
+            include: { complianceProfile: true },
+          })
+        : await prisma.employeeCompensation.create({
+            data: { ...payload, employeeId: resolvedId },
+            include: { complianceProfile: true },
+          });
+
+      // Keep EmployeePayrollProfile.countryCode in sync with the assigned salary structure's country
+      const inferredCountry = inferCountryCode(profile.country);
+      if (inferredCountry) {
+        const existingPp = await prisma.employeePayrollProfile.findFirst({
+          where: { employeeId: resolvedId, tenantId },
+        });
+        const nextRegime =
+          inferredCountry === 'IN'
+            ? existingPp?.taxRegime && existingPp.taxRegime !== 'CM_IRPP_2026'
+              ? existingPp.taxRegime
+              : 'NEW'
+            : inferredCountry === 'CM'
+              ? 'CM_IRPP_2026'
+              : 'DEFAULT';
+        if (existingPp) {
+          if (existingPp.countryCode !== inferredCountry) {
+            await prisma.employeePayrollProfile.update({
+              where: { id: existingPp.id },
+              data: { countryCode: inferredCountry, taxRegime: nextRegime },
+            });
+          }
+        } else {
+          await prisma.employeePayrollProfile.create({
+            data: {
+              tenantId,
+              employeeId: resolvedId,
+              countryCode: inferredCountry,
+              taxRegime: nextRegime,
+            },
+          });
+        }
+      }
+
+      return saved;
     }
 
     if (input.onboardingHireId) {

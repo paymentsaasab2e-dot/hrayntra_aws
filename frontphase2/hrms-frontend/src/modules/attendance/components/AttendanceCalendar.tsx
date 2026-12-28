@@ -17,7 +17,7 @@ interface AttendanceCalendarProps {
 }
 
 export function AttendanceCalendar({ records, employeeId }: AttendanceCalendarProps) {
-  const { remoteRequests, leaveRequests, activeEmployeeId } = useStore()
+  const { remoteRequests, leaveRequests, activeEmployeeId, holidays: storeHolidays } = useStore()
   const [currentDate, setCurrentDate] = React.useState(new Date())
   const [workWeekPattern, setWorkWeekPattern] = React.useState<string>('ALTERNATE_SAT_2ND_4TH')
   const [customDays, setCustomDays] = React.useState<number[]>([0, 6])
@@ -95,7 +95,9 @@ export function AttendanceCalendar({ records, employeeId }: AttendanceCalendarPr
 
   const getHolidayForDate = (day: number) => {
     const safeStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-    return holidays[safeStr] || null
+    if (holidays[safeStr]) return holidays[safeStr]
+    const fromStore = (storeHolidays || []).find((h: any) => String(h?.date || '').slice(0, 10) === safeStr)
+    return fromStore?.name || null
   }
 
   const isDayWeekOff = (day: number) => {

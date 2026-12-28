@@ -88,10 +88,17 @@ function encodeOid(value) {
   return raw;
 }
 
+function isOidLike(value) {
+  return (
+    value != null &&
+    (typeof value !== 'object' || value instanceof ObjectId || typeof value?.toHexString === 'function')
+  );
+}
+
 function encodeFilter(filter = {}) {
   const out = { ...filter };
   for (const key of OID_KEYS) {
-    if (out[key] != null && typeof out[key] !== 'object') out[key] = encodeOid(out[key]);
+    if (isOidLike(out[key])) out[key] = encodeOid(out[key]);
   }
   if (out.email instanceof RegExp) {
     out.email = { $regex: out.email.source, $options: out.email.flags };
@@ -123,7 +130,7 @@ function encodeDate(value) {
 function encodeDoc(doc) {
   const out = { ...doc };
   for (const key of OID_KEYS) {
-    if (out[key] != null && typeof out[key] !== 'object') out[key] = encodeOid(out[key]);
+    if (isOidLike(out[key])) out[key] = encodeOid(out[key]);
   }
   for (const [key, value] of Object.entries(out)) {
     if (value instanceof Date || (typeof value === 'string' && /At$|Date$/.test(key))) {
@@ -145,6 +152,45 @@ function readDateValue(value) {
     return Number.isNaN(parsed.getTime()) ? null : parsed;
   }
   return null;
+}
+
+async function healStringObjectIdDocs(tenantDbName, collection) {
+  await withTenantPrisma(tenantDbName, async () => {
+    if (typeof prisma?.$runCommandRaw !== 'function') return;
+    const result = await prisma.$runCommandRaw({
+      find: collection,
+      filter: { _id: { $type: 'string' } },
+      limit: 500,
+    });
+    const rows = result?.cursor?.firstBatch || [];
+    for (const row of rows) {
+      if (typeof row._id !== 'string' || !/^[a-fA-F0-9]{24}$/.test(row._id)) continue;
+      const healed = { ...row, _id: { $oid: row._id } };
+      for (const key of OID_KEYS) {
+        if (key === '_id') continue;
+        if (typeof healed[key] === 'string' && /^[a-fA-F0-9]{24}$/.test(healed[key])) {
+          healed[key] = { $oid: healed[key] };
+        }
+      }
+      await prisma.$runCommandRaw({
+        delete: collection,
+        deletes: [{ q: { _id: row._id }, limit: 1 }],
+      });
+      try {
+        await prisma.$runCommandRaw({
+          insert: collection,
+          documents: [healed],
+        });
+      } catch (insertErr) {
+        // Restore original document if anything unexpected happens
+        await prisma.$runCommandRaw({
+          insert: collection,
+          documents: [row],
+        }).catch(() => {});
+        throw insertErr;
+      }
+    }
+  });
 }
 
 async function healStringDateFields(tenantDbName, collection, fields) {
@@ -196,7 +242,7 @@ function prismaCollections() {
       return decodeDoc(result?.cursor?.firstBatch?.[0] || null);
     },
     async insertOne(collection, doc) {
-      const _id = doc._id || new ObjectId();
+      const _id = doc._id ? idStr(doc._id) : new ObjectId().toHexString();
       await prisma.$runCommandRaw({
         insert: collection,
         documents: [encodeDoc({ ...doc, _id })],
@@ -363,6 +409,9 @@ function slugify(value) {
  * Ensure HRMS collections exist in the employer tenant DB (CRM-like storage).
  */
 async function ensureHrmsIdentityInTenantDb(tenantDbName, phase2User, displayName) {
+  await healStringObjectIdDocs(tenantDbName, 'Tenant');
+  await healStringObjectIdDocs(tenantDbName, 'User');
+  await healStringObjectIdDocs(tenantDbName, 'Employee');
   await healStringDateFields(tenantDbName, 'User', ['createdAt', 'updatedAt']);
   await healStringDateFields(tenantDbName, 'Employee', ['createdAt', 'updatedAt', 'joiningDate', 'dateOfBirth']);
   await healStringDateFields(tenantDbName, 'Tenant', ['createdAt', 'updatedAt']);

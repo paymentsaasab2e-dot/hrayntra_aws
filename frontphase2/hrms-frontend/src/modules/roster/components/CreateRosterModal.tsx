@@ -9,6 +9,10 @@ import { api } from '@/shared/api'
 import { useStore } from '@/store/StoreProvider'
 import { notifyDataChanged } from '@/shared/events'
 import {
+  detectDefaultTimeZone,
+  getGroupedTimeZoneOptions,
+} from '@/shared/timezones'
+import {
   CalendarDays,
   Clock,
   CheckCircle2,
@@ -223,7 +227,9 @@ export function CreateRosterModal({
   const [newShiftName, setNewShiftName] = React.useState('')
   const [newShiftStart, setNewShiftStart] = React.useState('08:00')
   const [newShiftEnd, setNewShiftEnd] = React.useState('16:30')
+  const [newShiftTimeZone, setNewShiftTimeZone] = React.useState(() => detectDefaultTimeZone())
   const [savingShift, setSavingShift] = React.useState(false)
+  const timeZoneGroups = React.useMemo(() => getGroupedTimeZoneOptions(), [])
 
   // Status
   const [loading, setLoading] = React.useState(false)
@@ -527,6 +533,7 @@ export function CreateRosterModal({
         name: newShiftName.trim(),
         startTime: newShiftStart,
         endTime: newShiftEnd,
+        timeZone: newShiftTimeZone || undefined,
         gracePeriodMinutes: 15,
         halfDayHours: 4,
         color: '#0284c7',
@@ -1123,6 +1130,25 @@ export function CreateRosterModal({
                       className="w-full mt-0.5 rounded-lg border border-ds-neutral-300 bg-white px-2 py-1 text-xs"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-ds-neutral-600 uppercase">Time Zone</label>
+                  <select
+                    value={newShiftTimeZone}
+                    onChange={(e) => setNewShiftTimeZone(e.target.value)}
+                    className="w-full mt-0.5 rounded-lg border border-ds-neutral-300 bg-white px-2 py-1 text-xs font-medium"
+                  >
+                    {timeZoneGroups.map((group) => (
+                      <optgroup key={group.region} label={group.region}>
+                        {group.options.map((tz) => (
+                          <option key={tz.value} value={tz.value}>
+                            {tz.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="flex justify-end gap-2 pt-1">

@@ -60,17 +60,30 @@ async function main() {
     webpack: true,
   });
 
-  const hrmsApp = nextHrms({
-    dev: false,
-    dir: hrmsUi,
-    conf: {
-      basePath: '/hrms-app',
-      assetPrefix: '/hrms-app',
-    },
-    hostname: HOST === '0.0.0.0' ? 'localhost' : HOST,
-    port: PORT,
-    webpack: true,
-  });
+  const createHrmsApp = () =>
+    nextHrms({
+      dev: false,
+      dir: hrmsUi,
+      conf: {
+        basePath: '/hrms-app',
+        assetPrefix: '/hrms-app',
+      },
+      hostname: HOST === '0.0.0.0' ? 'localhost' : HOST,
+      port: PORT,
+      webpack: true,
+    });
+
+  const readHrmsBuildId = () => {
+    try {
+      return fs.readFileSync(hrmsBuildId, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  };
+
+  let hrmsApp = createHrmsApp();
+  let loadedHrmsBuildId = readHrmsBuildId();
+  let hrmsReloadPromise = null;
 
   console.log(
     `[server] Preparing merged FE on :${PORT} — CRM ${dev ? 'dev' : 'prod'} + People/HRMS prod (no :3002) …`,
@@ -78,14 +91,41 @@ async function main() {
   await Promise.all([crmApp.prepare(), hrmsApp.prepare()]);
 
   const crmHandle = crmApp.getRequestHandler();
-  const hrmsHandle = hrmsApp.getRequestHandler();
+  let hrmsHandle = hrmsApp.getRequestHandler();
 
-  const server = http.createServer((req, res) => {
+  // Auto-reload HRMS Next.js instance when `.next/BUILD_ID` changes on disk (no manual restart needed).
+  const ensureFreshHrms = async () => {
+    const diskBuildId = readHrmsBuildId();
+    if (!diskBuildId || diskBuildId === loadedHrmsBuildId) return;
+    if (hrmsReloadPromise) {
+      await hrmsReloadPromise;
+      return;
+    }
+    hrmsReloadPromise = (async () => {
+      try {
+        console.log(`[server] Detected new HRMS build (${loadedHrmsBuildId} -> ${diskBuildId}); reloading in-process…`);
+        const nextInstance = createHrmsApp();
+        await nextInstance.prepare();
+        hrmsApp = nextInstance;
+        hrmsHandle = nextInstance.getRequestHandler();
+        loadedHrmsBuildId = diskBuildId;
+        console.log(`[server] HRMS reloaded on BUILD_ID ${diskBuildId}`);
+      } catch (err) {
+        console.error('[server] HRMS auto-reload failed:', err?.message || err);
+      } finally {
+        hrmsReloadPromise = null;
+      }
+    })();
+    await hrmsReloadPromise;
+  };
+
+  const server = http.createServer(async (req, res) => {
     const parsed = parseUrl(req.url || '/', true);
     const pathname = parsed.pathname || '/';
 
     // People/HRMS UI — same process, no :3002
     if (pathname === '/hrms-app' || pathname.startsWith('/hrms-app/')) {
+      await ensureFreshHrms();
       return hrmsHandle(req, res, parsed);
     }
 

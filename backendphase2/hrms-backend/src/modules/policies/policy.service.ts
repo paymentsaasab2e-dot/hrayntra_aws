@@ -10,6 +10,13 @@ import {
   packsForRegion,
 } from './policy-demo-packs';
 
+const OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
+
+function toOptionalObjectId(value?: string | null): string | null {
+  const str = String(value || '').trim();
+  return OBJECT_ID_RE.test(str) ? str : null;
+}
+
 async function extractPdfText(filePath: string): Promise<string | null> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -176,7 +183,7 @@ export class PolicyService {
           summary: pack.summary,
           draftRules: rules as any,
           status: 'DRAFT',
-          uploadedByUserId: userId,
+          uploadedByUserId: toOptionalObjectId(userId),
         },
       });
     }
@@ -226,7 +233,7 @@ export class PolicyService {
         summary: input.summary ? String(input.summary).trim() : null,
         draftRules: rules as any,
         status: 'DRAFT',
-        uploadedByUserId: userId,
+        uploadedByUserId: toOptionalObjectId(userId),
       },
     });
 
@@ -280,7 +287,7 @@ export class PolicyService {
         extractedText,
         draftRules: DEFAULT_HR_RULES as any,
         status: 'DRAFT',
-        uploadedByUserId: userId,
+        uploadedByUserId: toOptionalObjectId(userId),
       },
     });
 
@@ -336,7 +343,7 @@ export class PolicyService {
         version: nextVersion,
         effectiveFrom: new Date(),
         publishedAt: new Date(),
-        publishedByUserId: userId,
+        publishedByUserId: toOptionalObjectId(userId),
         rules: rules as any,
         isActive: true,
       },
@@ -372,7 +379,7 @@ export class PolicyService {
     };
   }
 
-  static async updateActiveRules(tenantId: string, userId: string, rules: Partial<TenantHrRules>) {
+  static async updateActiveRules(tenantId: string, userId: string | null | undefined, rules: Partial<TenantHrRules>) {
     const active = await prisma.policyVersion.findFirst({
       where: { tenantId, isActive: true },
       include: { policyDocument: true },
@@ -404,7 +411,7 @@ export class PolicyService {
         category: 'LEAVE_ATTENDANCE',
         draftRules: finalRules as any,
         status: 'PUBLISHED',
-        uploadedByUserId: userId,
+        uploadedByUserId: toOptionalObjectId(userId),
       },
     });
 
@@ -415,7 +422,7 @@ export class PolicyService {
         version: 1,
         effectiveFrom: new Date(),
         publishedAt: new Date(),
-        publishedByUserId: userId,
+        publishedByUserId: toOptionalObjectId(userId),
         rules: finalRules as any,
         isActive: true,
       },

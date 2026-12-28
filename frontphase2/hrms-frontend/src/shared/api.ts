@@ -4,7 +4,7 @@ const AUTH_STORAGE_KEY = 'hrms_auth_session';
 export const HRMS_TOKEN_KEY = 'hrms_token';
 export const AUTH_EXPIRED_EVENT = 'hrms:auth-expired';
 
-function resolveHrmsApiBase(): string {
+export function resolveHrmsApiBase(): string {
   const env = (process.env.NEXT_PUBLIC_API_BASE_URL || '').trim().replace(/\/$/, '');
   if (typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
@@ -372,6 +372,7 @@ export const api = {
   attendance: {
     checkIn: (data: {
       employeeId?: string
+      selfPunch?: boolean
       lat?: number
       lng?: number
       latitude?: number
@@ -401,11 +402,11 @@ export const api = {
       }
     ) => apiFetch(`/attendance/check-out/${id}`, { method: 'POST', body: JSON.stringify(data || {}) }),
     getTodayStatus: (employeeId?: string) => apiFetch(`/attendance/today-status${employeeId ? `?employeeId=${employeeId}` : ''}`),
-    startBreak: (data?: { breakType?: string; employeeId?: string }) =>
+    startBreak: (data?: { breakType?: string; employeeId?: string; selfPunch?: boolean }) =>
       apiFetch('/attendance/break/start', { method: 'POST', body: JSON.stringify(data || {}) }),
-    endBreak: (data?: { employeeId?: string }) =>
+    endBreak: (data?: { employeeId?: string; selfPunch?: boolean }) =>
       apiFetch('/attendance/break/end', { method: 'POST', body: JSON.stringify(data || {}) }),
-    toggleBreak: (data?: { breakType?: string; employeeId?: string }) =>
+    toggleBreak: (data?: { breakType?: string; employeeId?: string; selfPunch?: boolean }) =>
       apiFetch('/attendance/break/toggle', { method: 'POST', body: JSON.stringify(data || {}) }),
     getHistory: () => apiFetch('/attendance/history'),
     submitRequest: (data: {
@@ -572,6 +573,7 @@ export const api = {
       secondSlotStartTime?: string
       secondSlotEndTime?: string
       rotationCycleDays?: number
+      timeZone?: string
       gracePeriodMinutes?: number
       halfDayHours?: number
       color?: string
@@ -741,6 +743,38 @@ export const api = {
     },
     getById: (id: string) => apiFetch(`/documents/${id}`),
     create: (data: any) => apiFetch('/documents', { method: 'POST', body: JSON.stringify(data) }),
+    upload: async (formData: FormData) => {
+      const token = readHrmsToken();
+      const apiBase = resolveHrmsApiBase();
+      const response = await fetch(`${apiBase}/documents/upload`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && typeof window !== 'undefined') {
+        clearClientAuth();
+      }
+      if (!response.ok) {
+        throw new Error(data.message || 'Document upload failed');
+      }
+      return data;
+    },
+    downloadBlob: async (id: string) => {
+      const token = readHrmsToken();
+      const apiBase = resolveHrmsApiBase();
+      const response = await fetch(`${apiBase}/documents/${encodeURIComponent(id)}/download`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || 'Document download failed');
+      }
+      const disposition = response.headers.get('content-disposition') || '';
+      const nameMatch = disposition.match(/filename="?([^"]+)"?/i);
+      const blob = await response.blob();
+      return { blob, fileName: nameMatch?.[1] || '' };
+    },
     update: (id: string, data: any) => apiFetch(`/documents/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     archive: (id: string) => apiFetch(`/documents/${id}/archive`, { method: 'PATCH' }),
     delete: (id: string) => apiFetch(`/documents/${id}`, { method: 'DELETE' }),

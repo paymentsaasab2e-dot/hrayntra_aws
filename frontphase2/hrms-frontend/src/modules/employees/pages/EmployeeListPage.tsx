@@ -26,7 +26,36 @@ import { useRouter } from 'next/navigation'
 
 import { useStore } from '@/store/StoreProvider'
 import { api } from '@/shared/api'
+import { useDataSync } from '@/shared/events'
 import { withEmbedQuery } from '@/shared/embedNav'
+import { formatShortTimeZoneBadge } from '@/shared/timezones'
+
+type RosterShiftInfo = {
+  code: string
+  name: string
+  timings?: string
+  timeZone?: string
+  badgeClass?: string
+  isTodayOverride?: boolean
+}
+
+type EmployeeSalaryInfo = {
+  annualCtc: number | null
+  monthlyGross: number | null
+  currencyCode: string
+  structureName: string | null
+  countryCode: string | null
+}
+
+function formatCompactSalary(amount: number | null | undefined, currencyCode = 'INR') {
+  if (amount == null || !Number.isFinite(Number(amount))) return null
+  const c = String(currencyCode || 'INR').toUpperCase()
+  const decimals = c === 'XAF' || c === 'XOF' || c === 'JPY' ? 0 : 0
+  const formatted = new Intl.NumberFormat(c === 'INR' ? 'en-IN' : 'en-US', {
+    maximumFractionDigits: decimals,
+  }).format(Number(amount))
+  return c === 'INR' ? `₹${formatted}` : `${formatted} ${c}`
+}
 
 export function EmployeeListPage() {
   const router = useRouter()
@@ -49,6 +78,85 @@ export function EmployeeListPage() {
   const [isCsvImportOpen, setIsCsvImportOpen] = React.useState(false)
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
   const [bulkDeleting, setBulkDeleting] = React.useState(false)
+  const [shiftByEmployee, setShiftByEmployee] = React.useState<Record<string, RosterShiftInfo>>({})
+  const [salaryByEmployee, setSalaryByEmployee] = React.useState<Record<string, EmployeeSalaryInfo>>({})
+
+  const loadEmployeeSalaries = React.useCallback(async () => {
+    try {
+      const res = await api.payroll.listEmployeeSummaries()
+      if (!res?.success || !Array.isArray(res.data)) return
+      const nextMap: Record<string, EmployeeSalaryInfo> = {}
+      for (const r of res.data) {
+        const info: EmployeeSalaryInfo = {
+          annualCtc: r.annualCtc ?? null,
+          monthlyGross: r.monthlyGross ?? null,
+          currencyCode: r.currencyCode || 'INR',
+          structureName: r.structureName || null,
+          countryCode: r.countryCode || null,
+        }
+        if (r.id) nextMap[r.id] = info
+        if (r.code) nextMap[r.code] = info
+      }
+      setSalaryByEmployee(nextMap)
+    } catch {
+      // keep existing salary map on transient error / restricted role
+    }
+  }, [])
+
+  const loadEmployeeShifts = React.useCallback(async () => {
+    try {
+      const now = new Date()
+      const year = now.getFullYear()
+      const month = now.getMonth() + 1
+      const weekIndex = Math.floor((now.getDate() - 1) / 7)
+      const todayStr = `${year}-${String(month).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+      const res = await api.leaves.getRosterGrid({ year, month, view: 'weekly', weekIndex })
+      if (!res?.success || !res?.data) return
+
+      const shiftsList: any[] = Array.isArray(res.data.shifts) ? res.data.shifts : []
+      const shiftLookup = new Map<string, any>()
+      shiftsList.forEach((s) => shiftLookup.set(s.code, s))
+
+      const nextMap: Record<string, RosterShiftInfo> = {}
+      const rows: any[] = Array.isArray(res.data.rows) ? res.data.rows : []
+      for (const r of rows) {
+        const todayCell = Array.isArray(r.cells)
+          ? r.cells.find((c: any) => c.dateStr === todayStr)
+          : null
+        const effectiveCode =
+          todayCell && todayCell.isOverride && todayCell.status !== 'WO' && todayCell.status !== 'L' && todayCell.status !== 'H'
+            ? todayCell.status
+            : r.assignedShift || 'GS'
+        const meta = shiftLookup.get(effectiveCode)
+        const info: RosterShiftInfo = {
+          code: effectiveCode,
+          name: meta?.name || todayCell?.label || effectiveCode,
+          timings: meta?.timings,
+          timeZone: meta?.timeZone,
+          badgeClass: meta?.badgeClass || 'bg-slate-100 text-slate-800 border-slate-300',
+          isTodayOverride: Boolean(todayCell?.isOverride && effectiveCode !== r.assignedShift),
+        }
+        if (r.id) nextMap[r.id] = info
+        if (r.employeeId) nextMap[r.employeeId] = info
+      }
+      setShiftByEmployee(nextMap)
+    } catch {
+      // keep existing shift map on transient error
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void loadEmployeeShifts()
+    void loadEmployeeSalaries()
+  }, [loadEmployeeShifts, loadEmployeeSalaries, employees.length])
+
+  useDataSync(['roster'], () => {
+    void loadEmployeeShifts()
+  })
+
+  useDataSync(['employees'], () => {
+    void loadEmployeeSalaries()
+  })
   const [formData, setFormData] = React.useState({
     employeeId: '',
     firstName: '',
@@ -291,6 +399,57 @@ export function EmployeeListPage() {
           </span>
         </div>
       )
+    },
+    {
+      id: 'shift',
+      header: 'Shift',
+      cell: ({ row }) => {
+        const shift = shiftByEmployee[row.id] || (row.recordId ? shiftByEmployee[row.recordId] : undefined)
+        if (!shift) {
+          return <span className="text-[12px] text-slate-400">—</span>
+        }
+        return (
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold border ${shift.badgeClass || 'bg-slate-100 text-slate-700 border-slate-300'}`}>
+                {shift.code}
+              </span>
+              <span className="truncate text-[12px] font-medium text-slate-800">
+                {shift.name}
+              </span>
+            </div>
+            {shift.timings && (
+              <span className="mt-0.5 block truncate text-[11px] text-slate-500">
+                {shift.timings}
+                {shift.timeZone ? ` · ${formatShortTimeZoneBadge(shift.timeZone)}` : ''}
+              </span>
+            )}
+          </div>
+        )
+      }
+    },
+    {
+      id: 'salary',
+      header: 'Salary',
+      cell: ({ row }) => {
+        const sal = salaryByEmployee[row.id] || (row.recordId ? salaryByEmployee[row.recordId] : undefined)
+        if (!sal || (sal.monthlyGross == null && sal.annualCtc == null)) {
+          return <span className="text-[11px] font-medium text-amber-700">Not assigned</span>
+        }
+        const monthlyText = formatCompactSalary(sal.monthlyGross, sal.currencyCode)
+        const ctcText = formatCompactSalary(sal.annualCtc, sal.currencyCode)
+        return (
+          <div className="min-w-0">
+            <span className="block truncate text-[12px] font-bold text-slate-900">
+              {monthlyText ? `${monthlyText} / mo` : `${ctcText} / yr`}
+            </span>
+            <span className="mt-0.5 block truncate text-[10px] text-slate-500">
+              {ctcText ? `CTC ${ctcText}/yr` : ''}
+              {sal.countryCode ? ` · ${sal.countryCode}` : ''}
+            </span>
+          </div>
+        )
+      }
     },
     {
       id: 'email',

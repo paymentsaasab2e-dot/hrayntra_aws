@@ -129,12 +129,7 @@ export function calculateCompensation(input: {
     .reduce((sum, [, v]) => sum + v, 0);
 
   for (const comp of balanceEarnings) {
-    const targetGross =
-      input.anchorType === 'MONTHLY_GROSS'
-        ? input.anchorValue * 12
-        : grossAnnual > 0
-          ? grossAnnual
-          : anchorAnnual * 0.6;
+    const targetGross = anchorAnnual;
     const annual = round2(Math.max(0, targetGross - grossAnnual));
     computedAnnual[comp.code] = annual;
     grossAnnual += annual;

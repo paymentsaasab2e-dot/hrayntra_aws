@@ -107,6 +107,14 @@ const PATTERN_LABELS: Record<string, string> = {
   CUSTOM: 'Custom Offs',
 }
 
+const getCurrentWeekIndexForMonth = (year: number, month: number) => {
+  const today = new Date()
+  if (today.getFullYear() === year && today.getMonth() + 1 === month) {
+    return Math.floor((today.getDate() - 1) / 7)
+  }
+  return 0
+}
+
 export interface RosterGridPlannerProps {
   onNavigateToShifts?: () => void
 }
@@ -123,7 +131,9 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
   const [selectedYear, setSelectedYear] = React.useState(now.getFullYear())
   const [selectedMonth, setSelectedMonth] = React.useState(now.getMonth() + 1)
   const [viewMode, setViewMode] = React.useState<'weekly' | 'monthly'>('weekly')
-  const [weekIndex, setWeekIndex] = React.useState(0)
+  const [weekIndex, setWeekIndex] = React.useState(() =>
+    getCurrentWeekIndexForMonth(now.getFullYear(), now.getMonth() + 1)
+  )
   const [departmentFilter, setDepartmentFilter] = React.useState('')
   const [searchQuery, setSearchQuery] = React.useState('')
 
@@ -179,23 +189,19 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
   })
 
   const handlePrevMonth = () => {
-    if (selectedMonth === 1) {
-      setSelectedYear((prev) => prev - 1)
-      setSelectedMonth(12)
-    } else {
-      setSelectedMonth((prev) => prev - 1)
-    }
-    setWeekIndex(0)
+    const nextYear = selectedMonth === 1 ? selectedYear - 1 : selectedYear
+    const nextMonth = selectedMonth === 1 ? 12 : selectedMonth - 1
+    setSelectedYear(nextYear)
+    setSelectedMonth(nextMonth)
+    setWeekIndex(getCurrentWeekIndexForMonth(nextYear, nextMonth))
   }
 
   const handleNextMonth = () => {
-    if (selectedMonth === 12) {
-      setSelectedYear((prev) => prev + 1)
-      setSelectedMonth(1)
-    } else {
-      setSelectedMonth((prev) => prev + 1)
-    }
-    setWeekIndex(0)
+    const nextYear = selectedMonth === 12 ? selectedYear + 1 : selectedYear
+    const nextMonth = selectedMonth === 12 ? 1 : selectedMonth + 1
+    setSelectedYear(nextYear)
+    setSelectedMonth(nextMonth)
+    setWeekIndex(getCurrentWeekIndexForMonth(nextYear, nextMonth))
   }
 
   const handleSelectAll = (checked: boolean) => {
@@ -328,7 +334,7 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
                 type="button"
                 onClick={() => {
                   setViewMode('weekly')
-                  setWeekIndex(0)
+                  setWeekIndex(getCurrentWeekIndexForMonth(selectedYear, selectedMonth))
                 }}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
                   viewMode === 'weekly'
@@ -375,28 +381,32 @@ export function RosterGridPlanner({ onNavigateToShifts }: RosterGridPlannerProps
             </div>
 
             {/* In Weekly View: Week selector pills */}
-            {viewMode === 'weekly' && (
-              <div className="flex items-center gap-1">
-                {[0, 1, 2, 3, 4].map((idx) => {
-                  const startDay = idx * 7 + 1
-                  const endDay = Math.min((idx + 1) * 7, 31)
-                  return (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setWeekIndex(idx)}
-                      className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition-all ${
-                        weekIndex === idx
-                          ? 'bg-emerald-700 text-white shadow-2xs'
-                          : 'bg-ds-neutral-100 text-ds-neutral-600 hover:bg-ds-neutral-200'
-                      }`}
-                    >
-                      W{idx + 1} ({startDay}-{endDay})
-                    </button>
-                  )
-                })}
-              </div>
-            )}
+            {viewMode === 'weekly' && (() => {
+              const daysInMonth = new Date(selectedYear, selectedMonth, 0).getDate()
+              return (
+                <div className="flex items-center gap-1">
+                  {[0, 1, 2, 3, 4].map((idx) => {
+                    const startDay = idx * 7 + 1
+                    if (startDay > daysInMonth) return null
+                    const endDay = Math.min((idx + 1) * 7, daysInMonth)
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setWeekIndex(idx)}
+                        className={`px-2.5 py-1 text-xs rounded-lg font-semibold transition-all ${
+                          weekIndex === idx
+                            ? 'bg-emerald-700 text-white shadow-2xs'
+                            : 'bg-ds-neutral-100 text-ds-neutral-600 hover:bg-ds-neutral-200'
+                        }`}
+                      >
+                        W{idx + 1} ({startDay}-{endDay})
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })()}
           </div>
 
           {/* Search & Department Filters */}
