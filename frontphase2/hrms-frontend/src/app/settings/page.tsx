@@ -151,7 +151,13 @@ export default function SettingsPage() {
           <SectionCard bodyClassName="p-4 md:p-6">
             {activeTab === 'templates' && <TemplatesHub />}
             {activeTab === 'master-data' && <MasterDataManagement />}
-            {activeTab === 'organization' && <OrganizationSettings onNavigateMasterData={() => setActiveTab('master-data')} />}
+            {activeTab === 'organization' && (
+              <OrganizationSettings
+                primaryCurrency={primaryCurrency}
+                onCurrencyChange={setPrimaryCurrency}
+                onNavigateMasterData={() => setActiveTab('master-data')}
+              />
+            )}
             {activeTab === 'custom-fields' && <CustomFieldsSettings />}
             {activeTab === 'notifications' && <NotificationSettingsPanel />}
             {activeTab === 'leave' && <LeaveSettings rules={policyRules} onChange={patchRules} />}
@@ -180,7 +186,15 @@ export default function SettingsPage() {
   )
 }
 
-function OrganizationSettings({ onNavigateMasterData }: { onNavigateMasterData?: () => void }) {
+function OrganizationSettings({
+  primaryCurrency,
+  onCurrencyChange,
+  onNavigateMasterData,
+}: {
+  primaryCurrency: string
+  onCurrencyChange: (value: string) => void
+  onNavigateMasterData?: () => void
+}) {
   return (
     <div className="space-y-6">
       <div className="pb-4 border-b border-ds-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -235,7 +249,7 @@ function OrganizationSettings({ onNavigateMasterData }: { onNavigateMasterData?:
           </FormFieldInput>
         </FormField>
         <FormField label="Primary Currency">
-          <HrmsCurrencyPicker value={primaryCurrency} onChange={setPrimaryCurrency} />
+          <HrmsCurrencyPicker value={primaryCurrency} onChange={onCurrencyChange} />
         </FormField>
         <FormField label="Timezone">
           <FormFieldInput>
