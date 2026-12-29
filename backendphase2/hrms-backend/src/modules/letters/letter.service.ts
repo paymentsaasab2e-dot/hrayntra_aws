@@ -1,8 +1,11 @@
+import fs from 'fs';
+import path from 'path';
 import prisma from '../../shared/prisma';
 import { logger } from '../../shared/logger';
 import { sendGenericEmail } from '../../shared/email/resend.service';
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId } from '../../shared/tenant/tenant-scope';
+import { getTenantUploadDir, sanitizeFilename } from '../../shared/storage/upload-paths';
 import { NotificationService } from '../notifications/notification.service';
 import { DEFAULT_LETTER_TEMPLATES } from './letter-defaults';
 import {
@@ -166,23 +169,33 @@ export class LetterService {
       ? String(separation.exitType).replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
       : '';
 
+    const annualCtcFormatted = annualCtc !== null ? formatInr(annualCtc) : '';
+    const monthlyCtcFormatted = annualCtc !== null ? formatInr(annualCtc / 12) : '';
+    const companyName = tenant?.name || 'Company';
+    const companyAddress = employee.location?.address || employee.location?.name || '';
+    const employeeFullName = `${employee.firstName} ${employee.lastName}`.trim();
+    const joiningDateLong = formatDateLong(employee.joiningDate);
+
     const ctx: Record<string, string> = {
-      'company.name': tenant?.name || 'Company',
-      'employee.name': `${employee.firstName} ${employee.lastName}`.trim(),
+      'company.name': companyName,
+      'company.address': companyAddress,
+      'employee.name': employeeFullName,
+      'employee.fullName': employeeFullName,
       'employee.firstName': employee.firstName,
       'employee.lastName': employee.lastName,
       'employee.code': employee.employeeId,
+      'employee.employeeId': employee.employeeId,
       'employee.email': employee.email,
       'employee.phone': employee.phone || '',
       'employee.designation': employee.designation,
       'employee.department': employee.department,
-      'employee.joiningDate': formatDateLong(employee.joiningDate),
+      'employee.joiningDate': joiningDateLong,
       'employee.confirmationDate': formatDateLong(employee.probationEndDate),
       'employee.dateOfBirth': formatDateLong(employee.dateOfBirth),
       'employee.location': employee.location?.name || '',
       'employee.manager': manager?.displayName || manager?.email || '',
-      'compensation.annualCtc': annualCtc !== null ? formatInr(annualCtc) : '',
-      'compensation.monthlyCtc': annualCtc !== null ? formatInr(annualCtc / 12) : '',
+      'compensation.annualCtc': annualCtcFormatted,
+      'compensation.monthlyCtc': monthlyCtcFormatted,
       'compensation.annualCtcInWords':
         annualCtc !== null ? `Rupees ${numberToIndianWords(annualCtc)} Only` : '',
       'separation.lastWorkingDate': formatDateLong(separation?.approvedLWD || separation?.requestedLWD),
@@ -190,6 +203,15 @@ export class LetterService {
       'letter.date': formatDateLong(new Date()),
       'letter.referenceNo': meta.referenceNo,
       'letter.issuedBy': meta.issuedBy,
+      // Flat aliases so templates written with {{employee_name}} syntax also resolve seamlessly.
+      employee_name: employeeFullName,
+      employee_id: employee.employeeId,
+      designation: employee.designation,
+      department: employee.department,
+      joining_date: joiningDateLong,
+      salary: annualCtcFormatted,
+      company_name: companyName,
+      company_address: companyAddress,
     };
 
     const customValues = (employee.customFields as Record<string, any> | null) || {};
@@ -329,6 +351,32 @@ export class LetterService {
     });
 
     const emailStatus = await this.deliverEmail(tenantId, letter, input.sendEmail !== false);
+
+    // Save a real downloadable copy into the employee's Documents tab.
+    try {
+      const dir = getTenantUploadDir('documents', tenantId);
+      const filename = `${Date.now()}-${sanitizeFilename(`${referenceNo}.html`)}`;
+      const fullHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${rendered.subject}</title></head><body style="margin:0;background:#f8fafc;">${rendered.html}</body></html>`;
+      fs.writeFileSync(path.join(dir, filename), fullHtml, 'utf8');
+      const bytes = Buffer.byteLength(fullHtml, 'utf8');
+      const sizeStr = bytes < 1024 ? `${bytes} B` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+      await prisma.document.create({
+        data: {
+          tenantId,
+          name: `${tpl.name} (${referenceNo})`,
+          type: 'HTML',
+          category: 'Employee',
+          employeeId: employee.id,
+          uploadedBy: issuedBy,
+          size: sizeStr,
+          url: `/api/hrms/uploads/documents/${tenantId}/${filename}`,
+          status: 'Active',
+          tags: ['HR Letter', config.letterType, referenceNo],
+        },
+      });
+    } catch (docErr: any) {
+      logger.warn?.('letter.document_sync.failed', { letterId: letter.id, error: docErr?.message });
+    }
 
     await NotificationService.notify({
       tenantId,

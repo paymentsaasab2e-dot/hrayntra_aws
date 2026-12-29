@@ -3,18 +3,32 @@ export type LetterType =
   | 'APPOINTMENT'
   | 'CONFIRMATION'
   | 'INCREMENT'
+  | 'PROMOTION'
   | 'EXPERIENCE'
   | 'RELIEVING'
+  | 'RESIGNATION_ACCEPTANCE'
+  | 'AGREEMENT'
+  | 'NDA'
+  | 'EMPLOYEE_INFO_FORM'
+  | 'JOINING_FORM'
+  | 'DECLARATION'
   | 'WARNING'
   | 'CUSTOM';
 
 export const LETTER_TYPES: { key: LetterType; label: string }[] = [
   { key: 'OFFER', label: 'Offer Letter' },
   { key: 'APPOINTMENT', label: 'Appointment Letter' },
+  { key: 'AGREEMENT', label: 'Employment Agreement' },
+  { key: 'NDA', label: 'Non-Disclosure Agreement (NDA)' },
+  { key: 'EMPLOYEE_INFO_FORM', label: 'Employee Information Form' },
+  { key: 'JOINING_FORM', label: 'Joining Form' },
+  { key: 'DECLARATION', label: 'Employee Declaration' },
   { key: 'CONFIRMATION', label: 'Confirmation Letter' },
-  { key: 'INCREMENT', label: 'Increment Letter' },
+  { key: 'INCREMENT', label: 'Increment / Salary Revision Letter' },
+  { key: 'PROMOTION', label: 'Promotion Letter' },
   { key: 'EXPERIENCE', label: 'Experience Letter' },
   { key: 'RELIEVING', label: 'Relieving Letter' },
+  { key: 'RESIGNATION_ACCEPTANCE', label: 'Resignation Acceptance Letter' },
   { key: 'WARNING', label: 'Warning / Show-cause Letter' },
   { key: 'CUSTOM', label: 'Custom Letter' },
 ];
@@ -28,26 +42,27 @@ export type MergeFieldDef = {
 
 /** Built-in merge fields. Custom fields (custom.<key>) and extra.<key> are dynamic. */
 export const MERGE_FIELDS: MergeFieldDef[] = [
-  { key: 'company.name', label: 'Company name', group: 'Company', example: 'Acme Technologies Pvt Ltd' },
-  { key: 'employee.name', label: 'Employee full name', group: 'Employee', example: 'Priya Sharma' },
-  { key: 'employee.firstName', label: 'First name', group: 'Employee', example: 'Priya' },
-  { key: 'employee.lastName', label: 'Last name', group: 'Employee', example: 'Sharma' },
-  { key: 'employee.code', label: 'Employee ID', group: 'Employee', example: 'EMP001' },
-  { key: 'employee.email', label: 'Email', group: 'Employee', example: 'priya@acme.com' },
-  { key: 'employee.phone', label: 'Phone', group: 'Employee', example: '+91 98765 43210' },
-  { key: 'employee.designation', label: 'Designation', group: 'Employee', example: 'Senior Software Engineer' },
-  { key: 'employee.department', label: 'Department', group: 'Employee', example: 'Engineering' },
-  { key: 'employee.joiningDate', label: 'Date of joining', group: 'Employee', example: '01 April 2024' },
-  { key: 'employee.confirmationDate', label: 'Probation end / confirmation date', group: 'Employee', example: '01 October 2024' },
-  { key: 'employee.dateOfBirth', label: 'Date of birth', group: 'Employee', example: '12 May 1996' },
-  { key: 'employee.location', label: 'Work location', group: 'Employee', example: 'Pune HQ' },
-  { key: 'employee.manager', label: 'Reporting manager', group: 'Employee', example: 'Michael Chen' },
-  { key: 'compensation.annualCtc', label: 'Annual CTC (₹)', group: 'Compensation', example: '₹ 8,00,000' },
-  { key: 'compensation.monthlyCtc', label: 'Monthly CTC (₹)', group: 'Compensation', example: '₹ 66,667' },
+  { key: 'company.name', label: 'Company name', group: 'Company', example: 'Cameroon Tech & Logistics SARL' },
+  { key: 'company.address', label: 'Company address / HQ location', group: 'Company', example: 'Bonanjo, Douala, Cameroon' },
+  { key: 'employee.name', label: 'Employee full name', group: 'Employee', example: 'Sonia Mballa' },
+  { key: 'employee.firstName', label: 'First name', group: 'Employee', example: 'Sonia' },
+  { key: 'employee.lastName', label: 'Last name', group: 'Employee', example: 'Mballa' },
+  { key: 'employee.code', label: 'Employee ID', group: 'Employee', example: 'CM-002' },
+  { key: 'employee.email', label: 'Email', group: 'Employee', example: 'sonia@company.com' },
+  { key: 'employee.phone', label: 'Phone', group: 'Employee', example: '+237 6 77 22 33 02' },
+  { key: 'employee.designation', label: 'Designation', group: 'Employee', example: 'HR Manager' },
+  { key: 'employee.department', label: 'Department', group: 'Employee', example: 'Human Resources' },
+  { key: 'employee.joiningDate', label: 'Date of joining', group: 'Employee', example: '01 May 2022' },
+  { key: 'employee.confirmationDate', label: 'Probation end / confirmation date', group: 'Employee', example: '01 November 2022' },
+  { key: 'employee.dateOfBirth', label: 'Date of birth', group: 'Employee', example: '19 February 1990' },
+  { key: 'employee.location', label: 'Work location', group: 'Employee', example: 'Douala HQ' },
+  { key: 'employee.manager', label: 'Reporting manager', group: 'Employee', example: 'Youssouf Mohamadou' },
+  { key: 'compensation.annualCtc', label: 'Annual CTC', group: 'Compensation', example: 'XAF 7,800,000' },
+  { key: 'compensation.monthlyCtc', label: 'Monthly CTC / Gross', group: 'Compensation', example: 'XAF 650,000' },
   { key: 'compensation.annualCtcInWords', label: 'Annual CTC in words', group: 'Compensation', example: 'Rupees Eight Lakh Only' },
   { key: 'separation.lastWorkingDate', label: 'Last working date (from exit request)', group: 'Separation', example: '30 June 2026' },
   { key: 'separation.exitType', label: 'Exit type', group: 'Separation', example: 'Resignation' },
-  { key: 'letter.date', label: 'Letter date (today)', group: 'Letter', example: '26 November 2026' },
+  { key: 'letter.date', label: 'Letter date (today)', group: 'Letter', example: '29 December 2026' },
   { key: 'letter.referenceNo', label: 'Reference number', group: 'Letter', example: 'LTR-OFFER-2026-0001' },
   { key: 'letter.issuedBy', label: 'Issued by (HR user)', group: 'Letter', example: 'HR Team' },
 ];

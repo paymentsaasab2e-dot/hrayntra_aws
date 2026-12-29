@@ -608,7 +608,13 @@ export function EmployeeListPage() {
               <Upload className="size-3.5 mr-1.5" />
               Import CSV
             </Button>
-            <Button variant="outline" size="sm" className="h-9 px-3 text-xs font-semibold" onClick={() => setIsAddModalOpen(true)}>
+            <Button
+              data-tour="add-employee-btn"
+              variant="outline"
+              size="sm"
+              className="h-9 px-3 text-xs font-semibold"
+              onClick={() => setIsAddModalOpen(true)}
+            >
               Quick add
             </Button>
           </div>

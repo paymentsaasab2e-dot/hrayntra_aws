@@ -25,7 +25,16 @@ export function LeavePage() {
   const canApply = hasAction('leaves_apply')
   const canApprove = hasAction('leaves_approve')
 
-  const currentUser = employees.find((e) => e.id === activeEmployeeId)
+  const safeLeaveRequests = React.useMemo(
+    () => (Array.isArray(leaveRequests) ? leaveRequests : []),
+    [leaveRequests]
+  )
+  const safeEmployees = React.useMemo(
+    () => (Array.isArray(employees) ? employees : []),
+    [employees]
+  )
+
+  const currentUser = safeEmployees.find((e) => e.id === activeEmployeeId)
   const firstName = currentUser?.name?.split(' ')[0] || 'Team'
 
   const greeting = React.useMemo(() => {
@@ -46,18 +55,18 @@ export function LeavePage() {
   )
 
   const visibleRequests = React.useMemo(() => {
-    if (canApprove) return leaveRequests
-    return leaveRequests.filter((r) => r.employeeId === activeEmployeeId)
-  }, [activeEmployeeId, canApprove, leaveRequests])
+    if (canApprove) return safeLeaveRequests
+    return safeLeaveRequests.filter((r) => r.employeeId === activeEmployeeId)
+  }, [activeEmployeeId, canApprove, safeLeaveRequests])
 
   const myLeaves = React.useMemo(
-    () => leaveRequests.filter((r) => r.employeeId === activeEmployeeId),
-    [activeEmployeeId, leaveRequests]
+    () => safeLeaveRequests.filter((r) => r.employeeId === activeEmployeeId),
+    [activeEmployeeId, safeLeaveRequests]
   )
 
   const handleExport = () => {
     const rows = visibleRequests.map((r: any) => {
-      const emp = employees.find((e) => e.id === r.employeeId)
+      const emp = safeEmployees.find((e) => e.id === r.employeeId)
       return {
         employee: emp?.name || r.employeeId,
         type: r.type,
@@ -81,14 +90,14 @@ export function LeavePage() {
   }
 
   const stats = React.useMemo(() => {
-    const source = canApprove ? leaveRequests : myLeaves
+    const source = canApprove ? safeLeaveRequests : myLeaves
     return {
       total: source.length,
       pending: source.filter((r) => r.status === 'Pending').length,
       approved: source.filter((r) => r.status === 'Approved').length,
       rejected: source.filter((r) => r.status === 'Rejected').length,
     }
-  }, [canApprove, leaveRequests, myLeaves])
+  }, [canApprove, safeLeaveRequests, myLeaves])
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-3 px-2 py-2 sm:px-3 sm:py-3 md:gap-4">

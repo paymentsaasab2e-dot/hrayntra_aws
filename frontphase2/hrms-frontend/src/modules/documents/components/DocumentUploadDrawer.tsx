@@ -28,11 +28,21 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
     if (open && defaultEmployeeId) setEmployeeId(defaultEmployeeId)
   }, [open, defaultEmployeeId])
 
+  const ALLOWED_EXTENSIONS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.gif', '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt']
+
   const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    const lower = file.name.toLowerCase()
+    const hasAllowedExt = ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))
+    if (!hasAllowedExt) {
+      hrmsAlert('Unsupported file type. Allowed: PDF, JPG, JPEG, PNG, WEBP, DOC, DOCX, XLS, XLSX, CSV, TXT.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      return
+    }
     if (file.size > 10 * 1024 * 1024) {
       hrmsAlert('File size exceeds the 10MB limit.')
+      if (fileInputRef.current) fileInputRef.current.value = ''
       return
     }
     setSelectedFile(file)
@@ -171,6 +181,7 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
             <input
               ref={fileInputRef}
               type="file"
+              accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.csv,.txt"
               className="hidden"
               onChange={handleFilePick}
             />
@@ -190,7 +201,7 @@ export function DocumentUploadDrawer({ open, onClose, defaultEmployeeId }: Docum
                <span className="text-ds-caption text-ds-neutral-500 mt-1">
                  {selectedFile
                    ? `${Math.max(1, Math.round(selectedFile.size / 1024))} KB — ready to upload`
-                   : 'Maximum file size: 10MB'}
+                   : 'PDF, JPG, JPEG, PNG, Word, Excel, CSV, TXT · Max 10MB'}
                </span>
             </button>
         </div>

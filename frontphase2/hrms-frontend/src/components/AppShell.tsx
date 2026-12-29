@@ -7,12 +7,13 @@ import {
   LayoutDashboard, Users, CheckSquare, Clock, CalendarDays, CalendarRange, Target, CheckCircle2,
   Boxes, FileText, BarChart3, Settings, Search, Sparkles, LogOut, Shield, MapPin, Building2, Globe2,
   ScrollText, DoorOpen, UserMinus, Menu, Navigation, CreditCard, Megaphone, Network,
-  ShieldCheck, GraduationCap, Coins, Award, Briefcase, Bell, UserCheck, FileSignature, MessageSquareHeart, Clock3, Wallet,
+  ShieldCheck, GraduationCap, Coins, Award, Briefcase, Bell, UserCheck, FileSignature, MessageSquareHeart, Clock3, Wallet, HelpCircle,
 } from 'lucide-react'
 import { NotificationDropdown } from '@/modules/notifications/components/NotificationDropdown'
 import { WebClockInHeaderWidget } from '@/modules/attendance/components/WebClockInHeaderWidget'
 import { TermsAcceptanceModal } from '@/modules/compliance/components/TermsAcceptanceModal'
 import { HrmsDialogHost } from '@/shared/HrmsDialogHost'
+import { HrmsTutorialController, openHrmsTutorialHub } from '@/shared/HrmsTutorial'
 import { Button, Input } from '@hryantra/ui'
 import { LoginScreen } from '@/modules/auth/components/LoginScreen'
 import { TabKey } from '@/shared/permissions'
@@ -524,6 +525,18 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
           <div className="ml-auto flex shrink-0 items-center justify-end gap-2">
             {currentUserRole !== 'PlatformOwner' && <WebClockInHeaderWidget />}
+            {currentUserRole !== 'PlatformOwner' && (
+              <button
+                type="button"
+                onClick={() => openHrmsTutorialHub('full-workflow')}
+                title="Open HRMS Interactive Tutorial & Guide"
+                aria-label="Open HRMS Interactive Tutorial & Guide"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              >
+                <HelpCircle className="size-3.5" />
+                <span className="hidden sm:inline">Guide</span>
+              </button>
+            )}
             {!embedded && (
               <div className="hidden items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-xs font-medium text-[#6B7280] xl:flex">
                 <span>{dateLabel}</span>
@@ -574,6 +587,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         >
           <TermsAcceptanceModal />
           <HrmsDialogHost />
+          <HrmsTutorialController />
           {children}
         </div>
       </main>

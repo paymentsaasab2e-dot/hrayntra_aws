@@ -167,11 +167,32 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
     return Array.from(groups.entries())
   }, [catalog])
 
+  const handleSeedStandards = async () => {
+    setError('')
+    setNotice('')
+    try {
+      const res = await api.letters.seedTemplates()
+      setNotice(`Sample templates synced (${res?.data?.added ?? 0} added, ${res?.data?.total ?? 14} total available). Editable examples — not legal advice.`)
+      onChanged()
+    } catch (e: any) {
+      setError(e.message || 'Could not load sample templates')
+    }
+  }
+
   return (
     <SectionCard
-      title="Letter templates"
+      title="Letter & Document Templates"
       titleAction={
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/hrms/payroll"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Salary Slips (Payroll)
+          </a>
+          <Button variant="outline" size="sm" onClick={handleSeedStandards}>
+            Load 14 Sample Templates
+          </Button>
           <Button size="sm" onClick={openNew}>
             <Plus className="size-3.5" /> New template
           </Button>
@@ -179,6 +200,9 @@ export function LetterTemplatesPanel({ templates, catalog, loading, onChanged }:
       }
       noPadding
     >
+      <div className="border-b border-amber-100 bg-amber-50/70 px-4 py-2 text-[11px] font-medium text-amber-900">
+        Editable sample templates — customize wording, statutory references, and signatories for your country (not legally approved advice). Both dotted <code className="font-mono">{'{{employee.name}}'}</code> and flat <code className="font-mono">{'{{employee_name}}'}</code> placeholders are supported.
+      </div>
       {notice && <div className="border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-700">{notice}</div>}
       {loading ? (
         <p className="py-12 text-center text-sm text-slate-500">Loading…</p>

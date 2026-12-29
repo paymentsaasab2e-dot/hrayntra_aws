@@ -349,3 +349,52 @@ html {
     @apply font-sans;
   }
 }
+
+/* ─── driver.js Interactive HRMS Tutorial Theme ─── */
+.driver-popover.hrms-driver-popover {
+  border-radius: 16px;
+  border: 1px solid rgba(120, 100, 255, 0.25);
+  box-shadow: 0 24px 60px -16px rgba(15, 23, 42, 0.35);
+  padding: 18px 20px;
+  max-width: 390px;
+  font-family: "Plus Jakarta Sans", Inter, ui-sans-serif, system-ui, sans-serif;
+}
+.driver-popover.hrms-driver-popover .driver-popover-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #101b35;
+}
+.driver-popover.hrms-driver-popover .driver-popover-description {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #475569;
+  margin-top: 6px;
+}
+.driver-popover.hrms-driver-popover .driver-popover-progress-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #6366f1;
+}
+.driver-popover.hrms-driver-popover .driver-popover-next-btn {
+  background: linear-gradient(135deg, #3867ff 0%, #7864ff 100%);
+  color: #fff !important;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: none;
+}
+.driver-popover.hrms-driver-popover .driver-popover-prev-btn {
+  background: #f1f5f9;
+  color: #334155 !important;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-shadow: none;
+}
+.driver-popover.hrms-driver-popover .driver-popover-close-btn {
+  color: #64748b;
+}

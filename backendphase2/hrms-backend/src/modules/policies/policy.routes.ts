@@ -1,30 +1,30 @@
 import { Router } from 'express';
-import path from 'path';
-import fs from 'fs';
 import multer from 'multer';
 import { authMiddleware, authorize } from '../../shared/middleware/auth';
 import { PolicyController } from './policy.controller';
 import { resolveTenantId } from '../../shared/tenant/resolve-tenant';
+import {
+  getBucketUploadRoot,
+  getTenantUploadDir,
+  sanitizeFilename,
+} from '../../shared/storage/upload-paths';
 
 const router = Router();
 
-const uploadRoot = path.join(process.cwd(), 'uploads', 'policies');
+const uploadRoot = getBucketUploadRoot('policies');
 
 const storage = multer.diskStorage({
   destination: async (req, _file, cb) => {
     try {
       const user = (req as any).user;
       const tenantId = (await resolveTenantId(user)) || 'default';
-      const dir = path.join(uploadRoot, tenantId);
-      fs.mkdirSync(dir, { recursive: true });
-      cb(null, dir);
+      cb(null, getTenantUploadDir('policies', tenantId));
     } catch (err: any) {
       cb(err, uploadRoot);
     }
   },
   filename: (_req, file, cb) => {
-    const safe = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
-    cb(null, `${Date.now()}-${safe}`);
+    cb(null, `${Date.now()}-${sanitizeFilename(file.originalname)}`);
   },
 });
 

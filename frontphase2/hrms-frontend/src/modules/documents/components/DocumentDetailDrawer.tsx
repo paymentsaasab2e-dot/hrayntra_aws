@@ -3,7 +3,7 @@ import { hrmsAlert } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { DrawerWrapper, Button, StatusBadge } from '@hryantra/ui'
 import { Document } from '../types'
-import { FileText, Download, Archive, User, Calendar, Tag, ShieldCheck, HardDrive, ExternalLink, AlertTriangle } from 'lucide-react'
+import { FileText, Download, Archive, User, Calendar, Tag, ShieldCheck, HardDrive, ExternalLink, AlertTriangle, Upload } from 'lucide-react'
 import { useStore } from '@/store/StoreProvider'
 import { api, resolveHrmsApiBase } from '@/shared/api'
 
@@ -35,8 +35,10 @@ function resolveDocumentFileUrl(rawUrl?: string | null): { url: string | null; i
 }
 
 export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete }: DocumentDetailDrawerProps) {
-  const { archiveDocument } = useStore()
+  const { archiveDocument, fetchDocuments } = useStore()
   const [downloading, setDownloading] = React.useState(false)
+  const [replacing, setReplacing] = React.useState(false)
+  const replaceInputRef = React.useRef<HTMLInputElement>(null)
 
   if (!document) return null
 
@@ -44,9 +46,34 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
   const lowerUrl = (resolvedUrl || '').toLowerCase()
   const lowerType = String(document.type || '').toLowerCase()
   const isPdf = lowerType.includes('pdf') || lowerUrl.endsWith('.pdf')
+  const isHtml = lowerType === 'html' || lowerUrl.endsWith('.html')
   const isImage =
     lowerType.includes('image') ||
     ['png', 'jpg', 'jpeg', 'gif', 'webp'].some((ext) => lowerType === ext || lowerUrl.endsWith(`.${ext}`))
+
+  const handleReplacePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 10 * 1024 * 1024) {
+      await hrmsAlert('File size exceeds the 10MB limit.')
+      if (replaceInputRef.current) replaceInputRef.current.value = ''
+      return
+    }
+    setReplacing(true)
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+      await api.documents.replace(document.id, formData)
+      if (typeof fetchDocuments === 'function') await fetchDocuments()
+      await hrmsAlert('Document file replaced successfully.')
+      onClose()
+    } catch (err: any) {
+      await hrmsAlert(err?.message || 'Failed to replace document file.')
+    } finally {
+      setReplacing(false)
+      if (replaceInputRef.current) replaceInputRef.current.value = ''
+    }
+  }
 
   const handleArchive = () => {
     archiveDocument(document.id)
@@ -105,6 +132,16 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
           {onDelete && (
             <Button variant="destructive-outline" onClick={onDelete}>Delete</Button>
           )}
+          <input
+            ref={replaceInputRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx,.xls,.xlsx,.csv,.txt"
+            className="hidden"
+            onChange={handleReplacePick}
+          />
+          <Button variant="outline" onClick={() => replaceInputRef.current?.click()} disabled={replacing}>
+            <Upload className="size-4 mr-2" /> {replacing ? 'Uploading...' : 'Replace File'}
+          </Button>
           {document.status === 'Active' && (
             <Button variant="destructive-outline" onClick={handleArchive}>
               <Archive className="size-4 mr-2" /> Archive
@@ -204,10 +241,19 @@ export function DocumentDetailDrawer({ document, open, onClose, onEdit, onDelete
               <AlertTriangle className="size-8 mb-2 text-amber-600" />
               <p className="text-sm font-semibold">No file attached to this older record</p>
               <p className="mt-1 text-xs text-amber-800">
-                This document was saved before file uploads were enabled (0 KB placeholder). Delete it and upload the file again to enable preview and download.
+                This document was saved before file uploads were enabled (0 KB placeholder). Replace the file below to restore preview and download.
               </p>
+              <Button
+                variant="default"
+                size="sm"
+                className="mt-3"
+                disabled={replacing}
+                onClick={() => replaceInputRef.current?.click()}
+              >
+                <Upload className="size-3.5 mr-1.5" /> {replacing ? 'Uploading...' : 'Upload Replacement File'}
+              </Button>
             </div>
-          ) : isPdf ? (
+          ) : isPdf || isHtml ? (
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
               <iframe
                 src={resolvedUrl}

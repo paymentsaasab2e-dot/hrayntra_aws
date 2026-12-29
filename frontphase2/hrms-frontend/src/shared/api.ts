@@ -760,6 +760,23 @@ export const api = {
       }
       return data;
     },
+    replace: async (id: string, formData: FormData) => {
+      const token = readHrmsToken();
+      const apiBase = resolveHrmsApiBase();
+      const response = await fetch(`${apiBase}/documents/${encodeURIComponent(id)}/replace`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401 && typeof window !== 'undefined') {
+        clearClientAuth();
+      }
+      if (!response.ok) {
+        throw new Error(data.message || 'Document replace failed');
+      }
+      return data;
+    },
     downloadBlob: async (id: string) => {
       const token = readHrmsToken();
       const apiBase = resolveHrmsApiBase();
@@ -1357,5 +1374,44 @@ export const api = {
       apiFetch('/payroll/documents', { method: 'POST', body: JSON.stringify(data) }),
     employeeDocChecklist: (employeeId: string) =>
       apiFetch(`/payroll/employees/${employeeId}/doc-checklist`),
+  },
+
+  // ── Demo Data & Cameroon Setup ──
+  demoData: {
+    clear: () =>
+      apiFetch('/demo-data/clear', {
+        method: 'POST',
+        body: JSON.stringify({}),
+        timeoutMs: 60_000,
+      }),
+    loadCameroon: () =>
+      apiFetch('/demo-data/load-cameroon', {
+        method: 'POST',
+        body: JSON.stringify({}),
+        timeoutMs: 120_000,
+      }),
+  },
+
+  // ── Interactive Tutorial Progress & Live Verification ──
+  tutorial: {
+    getProgress: (track = 'full-workflow') =>
+      apiFetch(`/tutorial/progress?track=${encodeURIComponent(track)}`),
+    saveProgress: (payload: {
+      track?: string;
+      lang?: 'en' | 'fr';
+      currentStepId?: string | null;
+      skippedSteps?: string[];
+      dismissed?: boolean;
+    }) => apiFetch('/tutorial/progress', { method: 'PUT', body: JSON.stringify(payload) }),
+    verifyStep: (stepId: string, track = 'full-workflow') =>
+      apiFetch(`/tutorial/verify/${encodeURIComponent(stepId)}`, {
+        method: 'POST',
+        body: JSON.stringify({ track }),
+      }),
+    reset: (track = 'full-workflow') =>
+      apiFetch('/tutorial/reset', {
+        method: 'POST',
+        body: JSON.stringify({ track }),
+      }),
   },
 };

@@ -96,17 +96,26 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
 
   const canApprove = showActions && hasAction('leaves_approve')
 
+  const safeRequests = React.useMemo(
+    () => (Array.isArray(requests) ? requests : []),
+    [requests]
+  )
+  const safeEmployees = React.useMemo(
+    () => (Array.isArray(employees) ? employees : []),
+    [employees]
+  )
+
   const filtered = React.useMemo(() => {
-    return requests
+    return safeRequests
       .filter((req) => {
-        const emp = employees.find((e) => e.id === req.employeeId || e.recordId === req.employeeId)
+        const emp = safeEmployees.find((e) => e.id === req.employeeId || e.recordId === req.employeeId)
         const haystack = `${emp?.name || ''} ${emp?.email || ''} ${req.reason}`.toLowerCase()
         const matchesSearch = !search.trim() || haystack.includes(search.trim().toLowerCase())
         const matchesStatus = statusFilter === 'All Status' || req.status === statusFilter
         return matchesSearch && matchesStatus
       })
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  }, [employees, requests, search, statusFilter])
+  }, [safeEmployees, safeRequests, search, statusFilter])
 
   const paginated = React.useMemo(() => {
     const start = (page - 1) * perPage
@@ -202,7 +211,7 @@ export function LeaveRequestsTable({ requests, showActions = false }: LeaveReque
                 </tr>
               )}
               {paginated.map((req) => {
-                const emp = employees.find((e) => e.id === req.employeeId || e.recordId === req.employeeId)
+                const emp = safeEmployees.find((e) => e.id === req.employeeId || e.recordId === req.employeeId)
                 const name = emp?.name || req.employeeId
                 const email = emp?.email || ''
                 const designation = emp?.designation || 'Staff Member'

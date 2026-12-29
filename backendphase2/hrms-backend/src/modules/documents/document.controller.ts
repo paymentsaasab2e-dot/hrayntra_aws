@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 import { DocumentService } from './document.service';
+import { removeUploadedFileByUrl, resolveSafeUploadedFile } from '../../shared/storage/upload-paths';
 
 function formatBytes(bytes?: number): string {
   if (!bytes || !Number.isFinite(bytes)) return '0 KB';
@@ -77,6 +78,47 @@ export class DocumentController {
     }
   }
 
+  static async replace(req: Request, res: Response) {
+    try {
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ success: false, message: 'Please attach a replacement file' });
+      }
+      const id = String(req.params.id);
+      const existing = await DocumentService.getById(req.orgScope!, id);
+      if (!existing) {
+        if (file.path && fs.existsSync(file.path)) fs.unlink(file.path, () => {});
+        return res.status(404).json({ success: false, message: 'Document not found' });
+      }
+      const tenantId = req.orgScope?.tenantId || 'default';
+      const user = (req as any).user;
+      const uploadedBy = user?.displayName || user?.email || user?.id || existing.uploadedBy;
+      const ext = path.extname(file.originalname).replace(/^\./, '').toUpperCase() || 'FILE';
+      const newUrl = `/api/hrms/uploads/documents/${tenantId}/${file.filename}`;
+
+      const oldUrl = existing.url;
+      const updated = await DocumentService.update(req.orgScope!, id, {
+        name: req.body?.name ? String(req.body.name).trim() : existing.name,
+        type: req.body?.type ? String(req.body.type).trim() : ext.slice(0, 12),
+        size: formatBytes(file.size),
+        url: newUrl,
+        uploadedBy,
+        uploadedAt: new Date(),
+      });
+
+      if (oldUrl && oldUrl !== newUrl) {
+        removeUploadedFileByUrl('documents', oldUrl);
+      }
+
+      return res.status(200).json({ success: true, data: updated, message: 'Document file replaced successfully' });
+    } catch (error: any) {
+      if (req.file?.path && fs.existsSync(req.file.path)) {
+        fs.unlink(req.file.path, () => {});
+      }
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   static async download(req: Request, res: Response) {
     try {
       const doc = await DocumentService.getById(req.orgScope!, String(req.params.id));
@@ -87,16 +129,15 @@ export class DocumentController {
       if (!match) {
         return res.status(404).json({
           success: false,
-          message: 'No file binary is attached to this older document. Please delete and re-upload it.',
+          message: 'No file binary is attached to this older document. Please replace or re-upload it.',
         });
       }
 
-      const uploadsRoot = path.resolve(__dirname, '..', '..', '..', 'uploads', 'documents');
-      const filePath = path.resolve(uploadsRoot, match[1], path.basename(match[2]));
-      if (!filePath.startsWith(uploadsRoot) || !fs.existsSync(filePath)) {
+      const filePath = resolveSafeUploadedFile('documents', match[1], match[2]);
+      if (!filePath) {
         return res.status(404).json({
           success: false,
-          message: 'Uploaded file could not be found on the server. Please re-upload it.',
+          message: 'Uploaded file could not be found on the server. Please replace or re-upload it.',
         });
       }
 

@@ -61,9 +61,13 @@ export function LeaveHistoryTable({ requests }: LeaveHistoryTableProps) {
     }
   ]
 
+  const safeRequests = React.useMemo(
+    () => (Array.isArray(requests) ? requests : []),
+    [requests]
+  )
   const sortedRequests = React.useMemo(() => {
-    return [...requests].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-  }, [requests])
+    return [...safeRequests].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  }, [safeRequests])
 
   return (
     <DataTable
@@ -75,7 +79,7 @@ export function LeaveHistoryTable({ requests }: LeaveHistoryTableProps) {
       pagination={{
         page,
         perPage,
-        total: requests.length,
+        total: safeRequests.length,
         onPageChange: setPage,
         onPerPageChange: setPerPage,
         perPageOptions: [10, 25, 50, 100],

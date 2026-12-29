@@ -2282,3 +2282,22 @@ model FullAndFinalSettlement {
   @@index([tenantId, employeeId])
   @@index([tenantId, status])
 }
+
+/// Interactive HRMS Tutorial progress (per tenant + user + track)
+model TutorialProgress {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  tenantId       String   @db.ObjectId
+  userId         String   @db.ObjectId
+  track          String   @default("full-workflow")
+  lang           String   @default("en") // en | fr
+  currentStepId  String?
+  completedSteps String[] @default([])
+  skippedSteps   String[] @default([])
+  dismissed      Boolean  @default(false)
+  lastUpdatedAt  DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([tenantId, userId, track])
+  @@index([tenantId, userId])
+}

@@ -22,9 +22,15 @@ import {
   Palmtree,
   ClipboardList,
   Zap,
+  Trash2,
+  Database,
+  PlayCircle,
+  Loader2,
 } from 'lucide-react'
 import { CelebrationsDashboardWidget } from '@/modules/employees/components/CelebrationsDashboardWidget'
 import { api } from '@/shared/api'
+import { hrmsAlert, hrmsConfirm } from '@/shared/HrmsDialogHost'
+import { openHrmsTutorialHub } from '@/shared/HrmsTutorial'
 
 const formatDate = (dateStr: string) =>
   new Date(dateStr).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -58,6 +64,65 @@ export default function HomePage() {
   }, [])
 
   const [pulse, setPulse] = React.useState<any>(null)
+  const [setupProgress, setSetupProgress] = React.useState<{ completedCount: number; totalSteps: number; countryCode: string } | null>(null)
+  const [demoBusy, setDemoBusy] = React.useState<'clear' | 'load' | null>(null)
+
+  React.useEffect(() => {
+    if (!isAdminRole) return
+    let mounted = true
+    api.tutorial
+      .getProgress('full-workflow')
+      .then((res) => {
+        if (mounted && res?.success && res?.data) {
+          setSetupProgress({
+            completedCount: res.data.completedCount || 0,
+            totalSteps: res.data.totalSteps || 23,
+            countryCode: res.data.countryCode || 'CM',
+          })
+        }
+      })
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
+  }, [isAdminRole])
+
+  const handleClearHrmsData = async () => {
+    const ok = await hrmsConfirm(
+      'Clear all HRMS testing data for this workspace (employees, payroll, attendance, leaves, holidays, tasks, assets, onboarding)? Your login accounts and CRM/Recruitment data will NOT be touched.'
+    )
+    if (!ok) return
+    setDemoBusy('clear')
+    try {
+      const res = await api.demoData.clear()
+      await hrmsAlert(res?.message || 'HRMS data cleared successfully.')
+      window.location.reload()
+    } catch (err: any) {
+      await hrmsAlert(err?.message || 'Failed to clear HRMS data.')
+    } finally {
+      setDemoBusy(null)
+    }
+  }
+
+  const handleLoadCameroonData = async () => {
+    const ok = await hrmsConfirm(
+      'Load Cameroon company demo data? This replaces current HRMS records with Cameroon Tech & Logistics SARL (10 Cameroon employees, Africa/Douala WAT shifts, 2026 Cameroon holidays, leaves, attendance, assets, and XAF CNPS/IRPP payroll).'
+    )
+    if (!ok) return
+    setDemoBusy('load')
+    try {
+      const res = await api.demoData.loadCameroon()
+      await hrmsAlert(
+        res?.message ||
+          'Cameroon demo data loaded! All HRMS tabs now reflect Douala/Yaoundé/Kribi operations in XAF.'
+      )
+      window.location.reload()
+    } catch (err: any) {
+      await hrmsAlert(err?.message || 'Failed to load Cameroon demo data.')
+    } finally {
+      setDemoBusy(null)
+    }
+  }
   React.useEffect(() => {
     let mounted = true
     api.analytics
@@ -182,6 +247,38 @@ export default function HomePage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-4 py-4 md:px-6 md:py-5">
+      {isAdminRole && setupProgress && setupProgress.completedCount < setupProgress.totalSteps && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50 via-white to-violet-50 px-4 py-2.5 shadow-2xs">
+          <div className="flex min-w-[200px] flex-1 items-center gap-3">
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white">
+              <Sparkles className="size-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
+                <span>HRMS Setup Progress ({setupProgress.countryCode})</span>
+                <span className="text-indigo-700">
+                  {setupProgress.completedCount} / {setupProgress.totalSteps} verified
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
+                <div
+                  className="h-full rounded-full bg-indigo-600 transition-all"
+                  style={{ width: `${Math.round((setupProgress.completedCount / Math.max(1, setupProgress.totalSteps)) * 100)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openHrmsTutorialHub('full-workflow')}
+            className="h-7 border-indigo-300 bg-white px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+          >
+            Resume Setup Guide
+          </Button>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 border-b border-slate-200/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white shadow-xs">
@@ -203,7 +300,51 @@ export default function HomePage() {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+        <div
+          data-tour="dashboard-controls"
+          className="flex flex-wrap shrink-0 items-center gap-2 self-start sm:self-auto"
+        >
+          {isAdminRole && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={demoBusy !== null}
+                onClick={handleClearHrmsData}
+                className="h-8 border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 shadow-2xs hover:border-rose-300 hover:bg-rose-50"
+              >
+                {demoBusy === 'clear' ? (
+                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="mr-1.5 size-3.5" />
+                )}
+                <span>Clear HRMS Data</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={demoBusy !== null}
+                onClick={handleLoadCameroonData}
+                className="h-8 border-emerald-200 bg-emerald-50/80 px-3 text-xs font-semibold text-emerald-700 shadow-2xs hover:border-emerald-300 hover:bg-emerald-100"
+              >
+                {demoBusy === 'load' ? (
+                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                ) : (
+                  <Database className="mr-1.5 size-3.5" />
+                )}
+                <span>Load Cameroon Data</span>
+              </Button>
+            </>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => openHrmsTutorialHub('full-workflow')}
+            className="h-8 border-indigo-200 bg-indigo-50/80 px-3 text-xs font-semibold text-indigo-700 shadow-2xs hover:border-indigo-300 hover:bg-indigo-100"
+          >
+            <PlayCircle className="mr-1.5 size-3.5" />
+            <span>Tutorial / Help &amp; Guide</span>
+          </Button>
           <Button
             variant="outline"
             size="sm"

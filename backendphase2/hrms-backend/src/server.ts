@@ -36,6 +36,8 @@ import notificationRoutes from './modules/notifications/notification.routes';
 import letterRoutes from './modules/letters/letter.routes';
 import analyticsRoutes from './modules/analytics/analytics.routes';
 import payrollRoutes from './modules/payroll/payroll.routes';
+import demoDataRoutes from './modules/demo-data/demo-data.routes';
+import tutorialRoutes from './modules/tutorial/tutorial.routes';
 import { AttendanceService } from './modules/attendance/attendance.service';
 import prisma from './shared/prisma';
 import { logger } from './shared/logger';
@@ -48,7 +50,13 @@ export function createHrmsApp() {
   const app = express();
 
   app.use(cors());
-  app.use(express.json());
+  app.use((req: Request, res: Response, next) => {
+    const r = req as any;
+    if (r._body || r.readable === false || r.readableEnded) {
+      return next();
+    }
+    return express.json()(req, res, next);
+  });
   // Prefer package-local uploads when mounted in-process (cwd may be backendphase2).
   app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
   app.use(tenantContextMiddleware);
@@ -117,6 +125,14 @@ export function createHrmsApp() {
   app.use('/api/letters', letterRoutes);
   app.use('/api/analytics', analyticsRoutes);
   app.use('/api/payroll', payrollRoutes);
+  app.use('/api/demo-data', demoDataRoutes);
+  app.use('/api/tutorial', tutorialRoutes);
+
+  // Terminate unmatched HRMS routes here so Express 5 never leaks a consumed
+  // request stream back to Phase 2's Express 4 body parser ("stream is not readable").
+  app.use((_req: Request, res: Response) => {
+    res.status(404).json({ success: false, message: 'HRMS route not found' });
+  });
 
   return app;
 }

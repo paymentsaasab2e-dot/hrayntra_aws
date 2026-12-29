@@ -50,18 +50,54 @@ async function applyHrmsEnvOnce() {
   if (childEnv.HRMS_APP_URL) process.env.HRMS_APP_URL = childEnv.HRMS_APP_URL;
 }
 
+function getNewestMtimeMs(dirPath, predicate) {
+  let newest = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === 'scripts' || entry.name === 'node_modules') continue;
+      const sub = getNewestMtimeMs(full, predicate);
+      if (sub > newest) newest = sub;
+    } else if (predicate(entry.name)) {
+      try {
+        const mtime = fs.statSync(full).mtimeMs;
+        if (mtime > newest) newest = mtime;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return newest;
+}
+
 function ensureCompiled(hrmsRoot) {
   const distServer = path.join(hrmsRoot, 'dist', 'server.js');
-  if (fs.existsSync(distServer)) return distServer;
+  const srcDir = path.join(hrmsRoot, 'src');
+  const srcServer = path.join(srcDir, 'server.ts');
 
-  const srcServer = path.join(hrmsRoot, 'src', 'server.ts');
+  if (fs.existsSync(distServer)) {
+    const distMtime = getNewestMtimeMs(path.join(hrmsRoot, 'dist'), (n) => n.endsWith('.js'));
+    const srcMtime = getNewestMtimeMs(srcDir, (n) => n.endsWith('.ts') && !n.endsWith('.d.ts'));
+    const localTscCheck = path.join(hrmsRoot, 'node_modules', 'typescript', 'bin', 'tsc');
+    if (srcMtime <= distMtime || !fs.existsSync(localTscCheck)) {
+      return distServer;
+    }
+    console.log('[hrms-inline] Source changes detected in hrms-backend/src — recompiling…');
+  }
+
   if (!fs.existsSync(srcServer)) {
     throw new Error(
       `[hrms-inline] People source missing at ${srcServer}. Keep hrms-backend inside backendphase2.`,
     );
   }
 
-  console.log('[hrms-inline] Compiling People module (once)…');
+  console.log('[hrms-inline] Compiling People module…');
   const localTsc = path.join(hrmsRoot, 'node_modules', 'typescript', 'bin', 'tsc');
   const tscArgs = fs.existsSync(localTsc)
     ? [localTsc, '-p', 'tsconfig.json']
@@ -179,8 +215,16 @@ export async function hrmsInlineMiddleware(req, res, next) {
 
     app(req, res, (err) => {
       req.url = savedUrl;
-      if (err) next(err);
-      else if (!res.headersSent) next();
+      // Express 5 (body-parser 2.x) does not set req._body; prevent Phase 2's
+      // Express 4 body parser from trying to re-read an already consumed stream.
+      if (req.readable === false || req.readableEnded) {
+        req._body = true;
+      }
+      if (err) {
+        next(err);
+      } else if (!res.headersSent) {
+        res.status(404).json({ success: false, message: 'HRMS route not found' });
+      }
     });
   } catch (err) {
     console.error('[hrms-inline]', err?.message || err);
