@@ -27,10 +27,25 @@ const mistralClient = env.MISTRAL_API_KEY
     })
   : null;
 
-let _openAiFailedAt = null;
-let _openAiLastErrorStatus = null;
-let _openAiLastErrorMessage = '';
-const OPENAI_COOLDOWN_MS = 10 * 60 * 1000;
+const HARD_COOLDOWN_MS = 10 * 60 * 1000;
+const TRANSIENT_COOLDOWN_MS = 90 * 1000;
+const TRANSIENT_FAILURE_THRESHOLD = 2;
+const TRANSIENT_WINDOW_MS = 60 * 1000;
+
+function createProviderBreaker() {
+  return {
+    openUntil: 0,
+    lastFailureAt: null,
+    lastErrorStatus: null,
+    lastErrorMessage: '',
+    cooldownMs: HARD_COOLDOWN_MS,
+    transientCount: 0,
+    transientWindowStart: 0,
+  };
+}
+
+const _openAiBreaker = createProviderBreaker();
+const _mistralBreaker = createProviderBreaker();
 
 function httpStatus(err) {
   const s = err?.status ?? err?.response?.status ?? err?.statusCode;
@@ -38,53 +53,134 @@ function httpStatus(err) {
   return undefined;
 }
 
-function isQuotaOr429Error(err) {
+function isHardProviderError(err) {
   const status = httpStatus(err);
-  if (status === 429 || Number(status) === 429) return true;
+  if (status === 401 || status === 402 || status === 403 || status === 429) return true;
   const msg = String(err?.message || err?.error?.message || err || '').toLowerCase();
-  if (msg.includes('429')) return true;
-  if (
+  return (
+    msg.includes('429') ||
+    msg.includes('401') ||
     msg.includes('quota') ||
     msg.includes('rate limit') ||
     msg.includes('insufficient_quota') ||
     msg.includes('billing_hard_limit') ||
-    msg.includes('exceeded your current quota')
-  ) {
-    return true;
+    msg.includes('exceeded your current quota') ||
+    msg.includes('invalid_api_key') ||
+    msg.includes('incorrect api key')
+  );
+}
+
+function isTransientProviderError(err) {
+  const status = httpStatus(err);
+  if (status === 408 || (status >= 500 && status <= 599)) return true;
+  const msg = String(err?.message || err?.error?.message || err || '').toLowerCase();
+  return (
+    msg.includes('timeout') ||
+    msg.includes('timed out') ||
+    msg.includes('aborted') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('enotfound') ||
+    msg.includes('etimedout') ||
+    msg.includes('fetch failed') ||
+    msg.includes('connection error') ||
+    msg.includes('overloaded')
+  );
+}
+
+function isBreakerOpen(breaker) {
+  return breaker.openUntil > Date.now();
+}
+
+function recordBreakerSuccess(breaker) {
+  breaker.openUntil = 0;
+  breaker.lastFailureAt = null;
+  breaker.lastErrorStatus = null;
+  breaker.lastErrorMessage = '';
+  breaker.transientCount = 0;
+  breaker.transientWindowStart = 0;
+}
+
+function recordBreakerFailure(breaker, err, label, providerName, quiet) {
+  const now = Date.now();
+  const status = httpStatus(err);
+  const msg = String(err?.message || err?.error?.message || err || '');
+  breaker.lastFailureAt = now;
+  breaker.lastErrorStatus = status ?? null;
+  breaker.lastErrorMessage = msg;
+
+  if (isHardProviderError(err)) {
+    breaker.openUntil = now + HARD_COOLDOWN_MS;
+    breaker.cooldownMs = HARD_COOLDOWN_MS;
+    breaker.transientCount = 0;
+    if (label === 'cv-parse' || !quiet) {
+      console.warn(
+        `[${label}] ${providerName} circuit OPEN for ${Math.round(HARD_COOLDOWN_MS / 60000)} min (status=${status ?? 'n/a'})`
+      );
+    }
+    return;
   }
-  return false;
+
+  if (isTransientProviderError(err)) {
+    if (!breaker.transientWindowStart || now - breaker.transientWindowStart > TRANSIENT_WINDOW_MS) {
+      breaker.transientWindowStart = now;
+      breaker.transientCount = 1;
+    } else {
+      breaker.transientCount += 1;
+    }
+    if (breaker.transientCount >= TRANSIENT_FAILURE_THRESHOLD) {
+      breaker.openUntil = now + TRANSIENT_COOLDOWN_MS;
+      breaker.cooldownMs = TRANSIENT_COOLDOWN_MS;
+      breaker.transientCount = 0;
+      if (label === 'cv-parse' || !quiet) {
+        console.warn(
+          `[${label}] ${providerName} circuit OPEN for ${Math.round(TRANSIENT_COOLDOWN_MS / 1000)}s after repeated transient errors`
+        );
+      }
+    }
+  }
 }
 
 function shouldSkipOpenAiForQuotaCooldown() {
-  return _openAiFailedAt != null && Date.now() - _openAiFailedAt < OPENAI_COOLDOWN_MS;
+  return isBreakerOpen(_openAiBreaker);
+}
+
+function shouldSkipMistralForCooldown() {
+  return isBreakerOpen(_mistralBreaker);
+}
+
+/** True when no configured LLM provider is currently available (all circuits open or no keys). */
+export function areAllCvLlmCircuitsOpen() {
+  const openAiAvailable = Boolean(openaiClient) && !isBreakerOpen(_openAiBreaker);
+  const mistralAvailable = Boolean(mistralClient) && !isBreakerOpen(_mistralBreaker);
+  return !openAiAvailable && !mistralAvailable;
 }
 
 /**
  * Snapshot for CV pipeline logs (Stage 5 — circuit breaker narrative).
  */
 export function getCvLlmCircuitSnapshot() {
-  const last = _openAiFailedAt;
-  if (last == null) {
-    return {
-      circuitOpen: false,
-      lastFailureAt: null,
-      agoSec: null,
-      lastFailureIso: null,
-      cooldownMs: OPENAI_COOLDOWN_MS,
-      lastErrorStatus: null,
-      lastErrorMessage: '',
-    };
-  }
-  const agoMs = Date.now() - last;
-  const circuitOpen = agoMs < OPENAI_COOLDOWN_MS;
+  const now = Date.now();
+  const last = _openAiBreaker.lastFailureAt;
+  const openAiOpen = _openAiBreaker.openUntil > now;
+  const mistralOpen = _mistralBreaker.openUntil > now;
+  const agoSec = last != null && openAiOpen ? Math.round((now - last) / 1000) : null;
   return {
-    circuitOpen,
+    circuitOpen: openAiOpen,
     lastFailureAt: last,
-    agoSec: circuitOpen ? Math.round(agoMs / 1000) : null,
-    lastFailureIso: new Date(last).toISOString(),
-    cooldownMs: OPENAI_COOLDOWN_MS,
-    lastErrorStatus: _openAiLastErrorStatus,
-    lastErrorMessage: _openAiLastErrorMessage,
+    agoSec,
+    lastFailureIso: last != null ? new Date(last).toISOString() : null,
+    cooldownMs: _openAiBreaker.cooldownMs,
+    lastErrorStatus: _openAiBreaker.lastErrorStatus,
+    lastErrorMessage: _openAiBreaker.lastErrorMessage,
+    mistralCircuitOpen: mistralOpen,
+    mistralLastFailureIso:
+      _mistralBreaker.lastFailureAt != null
+        ? new Date(_mistralBreaker.lastFailureAt).toISOString()
+        : null,
+    mistralLastErrorStatus: _mistralBreaker.lastErrorStatus,
+    mistralLastErrorMessage: _mistralBreaker.lastErrorMessage,
+    allCircuitsOpen: areAllCvLlmCircuitsOpen(),
   };
 }
 
@@ -143,21 +239,39 @@ function tagProviderResult(result, metadata = {}) {
   });
 }
 
-async function runMistralChat(requestBody, logLabel, quiet) {
+function resolveRequestOptions(logLabel, options = {}) {
+  const defaultTimeout =
+    logLabel === 'cv-parse'
+      ? Number(env.CV_PARSE_LLM_TIMEOUT_MS) || 18000
+      : Number(env.LLM_REQUEST_TIMEOUT_MS) || 25000;
+  const timeout =
+    Number.isFinite(Number(options?.timeoutMs)) && Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : defaultTimeout;
+  const maxRetries =
+    Number.isFinite(Number(options?.maxRetries)) && Number(options.maxRetries) >= 0
+      ? Math.floor(Number(options.maxRetries))
+      : logLabel === 'cv-parse'
+        ? 0
+        : 1;
+  return { timeout, maxRetries };
+}
+
+async function runMistralChat(requestBody, logLabel, quiet, sdkOptions) {
   if (!mistralClient) {
     throw new Error('MISTRAL_API_KEY is not configured');
   }
   const mistralBody = normalizeMistralRequestBody(requestBody);
-  if (logLabel === 'cv-parse' || !quiet) {
+  if (!quiet) {
     console.warn(`[${logLabel}] Falling back to Mistral (${MISTRAL_CHAT_MODEL})`);
   }
-  return mistralClient.chat.completions.create(mistralBody);
+  return mistralClient.chat.completions.create(mistralBody, sdkOptions);
 }
 
 /**
  * @param {Record<string, unknown>} body
  * @param {string} [logLabel]
- * @param {{ quiet?: boolean }} [options]
+ * @param {{ quiet?: boolean, preferredProvider?: string, timeoutMs?: number, maxRetries?: number }} [options]
  * @returns {Promise<unknown>}
  */
 export async function chatCompletionWithFallback(body, logLabel = 'llm', options = {}) {
@@ -165,6 +279,7 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
   const preferredProvider = String(options?.preferredProvider || 'auto')
     .trim()
     .toLowerCase();
+  const sdkOptions = resolveRequestOptions(logLabel, options);
 
   if (!openaiClient && !mistralClient) {
     throw new Error(
@@ -172,20 +287,30 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
     );
   }
 
+  // Fast exit when every configured provider is already in cooldown.
+  if (areAllCvLlmCircuitsOpen()) {
+    const err = new Error('All LLM providers are temporarily in cooldown — using fast fallback engine.');
+    err.allCircuitsOpen = true;
+    throw err;
+  }
+
   const requestBody = { ...body };
   let openAiErr = null;
+  let mistralErrRef = null;
 
   const shouldPreferMistral = preferredProvider === 'mistral';
   const shouldPreferOpenAi = preferredProvider === 'openai' || preferredProvider === 'auto';
 
-  if (shouldPreferMistral && mistralClient) {
+  if (shouldPreferMistral && mistralClient && !shouldSkipMistralForCooldown()) {
     try {
-      const result = await runMistralChat(requestBody, logLabel, quiet);
+      const result = await runMistralChat(requestBody, logLabel, quiet, sdkOptions);
+      recordBreakerSuccess(_mistralBreaker);
       return tagProviderResult(result, {
         provider: 'mistral',
         providerModel: MISTRAL_CHAT_MODEL,
       });
     } catch (mistralErr) {
+      mistralErrRef = mistralErr;
       const st = httpStatus(mistralErr);
       const msg = mistralErr?.message ?? String(mistralErr);
       if (logLabel === 'cv-parse' || !quiet) {
@@ -193,7 +318,7 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
           `[${logLabel}] Preferred Mistral error (${MISTRAL_CHAT_MODEL}): status=${st ?? 'n/a'} message=${msg}`
         );
       }
-      // Continue to OpenAI fallback when available.
+      recordBreakerFailure(_mistralBreaker, mistralErr, logLabel, 'Mistral', quiet);
       openAiErr = mistralErr;
     }
   }
@@ -203,42 +328,14 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
     openaiClient &&
     !shouldSkipOpenAiForQuotaCooldown();
 
-  if (shouldSkipOpenAiForQuotaCooldown() && mistralClient) {
-    if (logLabel === 'cv-parse' || !quiet) {
-      console.warn(
-        `[${logLabel}] OpenAI quota cooldown — using Mistral (${MISTRAL_CHAT_MODEL})`
-      );
-    }
-    try {
-      const result = await runMistralChat(requestBody, logLabel, quiet);
-      return tagProviderResult(result, {
-        provider: 'mistral',
-        providerModel: MISTRAL_CHAT_MODEL,
-        openAiErrorStatus: _openAiLastErrorStatus,
-        openAiErrorMessage: _openAiLastErrorMessage,
-      });
-    } catch (mistralErr) {
-      throw wrapProviderError(mistralErr, { mistralError: mistralErr });
-    }
-  }
-
-  if (shouldSkipOpenAiForQuotaCooldown() && !mistralClient) {
-    const err = new Error(
-      `OpenAI quota cooldown active — set MISTRAL_API_KEY for fallback or retry after ${Math.round(OPENAI_COOLDOWN_MS / 60000)} minutes.`
-    );
-    if (logLabel === 'cv-parse' || !quiet) {
-      console.warn(`[${logLabel}] ${err.message}`);
-    }
-    throw err;
-  }
+  const tryMistralFallback =
+    mistralClient && !shouldSkipMistralForCooldown();
 
   if (tryOpenAi) {
     const openAiBody = normalizeOpenAiRequestBody(requestBody);
     try {
-      const result = await openaiClient.chat.completions.create(openAiBody);
-      _openAiFailedAt = null;
-      _openAiLastErrorStatus = null;
-      _openAiLastErrorMessage = '';
+      const result = await openaiClient.chat.completions.create(openAiBody, sdkOptions);
+      recordBreakerSuccess(_openAiBreaker);
       return tagProviderResult(result, {
         provider: 'openai',
         providerModel: OPENAI_CHAT_MODEL,
@@ -252,29 +349,27 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
           `[${logLabel}] OpenAI error (${OPENAI_CHAT_MODEL}): status=${st ?? 'n/a'} message=${msg}`
         );
       }
-      if (isQuotaOr429Error(primaryErr)) {
-        _openAiFailedAt = Date.now();
-        _openAiLastErrorStatus = st ?? null;
-        _openAiLastErrorMessage = String(msg || '');
-        if (logLabel === 'cv-parse' || !quiet) {
-          console.warn(
-            `[${logLabel}] OpenAI 429 — circuit OPEN for 10 min; will use Mistral when configured`
-          );
-        }
-      }
+      recordBreakerFailure(_openAiBreaker, primaryErr, logLabel, 'OpenAI', quiet);
     }
   }
 
-  if (mistralClient) {
+  if (tryMistralFallback) {
+    if (shouldSkipOpenAiForQuotaCooldown() && !quiet) {
+      console.warn(
+        `[${logLabel}] OpenAI cooldown active — using Mistral (${MISTRAL_CHAT_MODEL})`
+      );
+    }
     try {
-      const result = await runMistralChat(requestBody, logLabel, quiet);
+      const result = await runMistralChat(requestBody, logLabel, quiet, sdkOptions);
+      recordBreakerSuccess(_mistralBreaker);
       return tagProviderResult(result, {
         provider: 'mistral',
         providerModel: MISTRAL_CHAT_MODEL,
-        openAiErrorStatus: httpStatus(openAiErr),
-        openAiErrorMessage: openAiErr?.message ?? '',
+        openAiErrorStatus: httpStatus(openAiErr) ?? _openAiBreaker.lastErrorStatus,
+        openAiErrorMessage: openAiErr?.message ?? _openAiBreaker.lastErrorMessage ?? '',
       });
     } catch (mistralErr) {
+      mistralErrRef = mistralErr;
       const st = httpStatus(mistralErr);
       const msg = mistralErr?.message ?? String(mistralErr);
       if (logLabel === 'cv-parse' || !quiet) {
@@ -282,6 +377,7 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
           `[${logLabel}] Mistral error (${MISTRAL_CHAT_MODEL}): status=${st ?? 'n/a'} message=${msg}`
         );
       }
+      recordBreakerFailure(_mistralBreaker, mistralErr, logLabel, 'Mistral', quiet);
       throw wrapProviderError(mistralErr, {
         openAiError: openAiErr,
         mistralError: mistralErr,
@@ -290,7 +386,7 @@ export async function chatCompletionWithFallback(body, logLabel = 'llm', options
   }
 
   if (openAiErr) {
-    throw wrapProviderError(openAiErr, { openAiError: openAiErr });
+    throw wrapProviderError(openAiErr, { openAiError: openAiErr, mistralError: mistralErrRef });
   }
 
   throw new Error('No LLM provider available for chat completion.');

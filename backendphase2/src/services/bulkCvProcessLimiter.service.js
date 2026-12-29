@@ -1,12 +1,12 @@
 /**
  * Limits concurrent bulk CV parse requests so production API / AI pipeline is not overwhelmed.
- * Default: 2 parallel parses per API instance — aligned with frontend bulk CV worker count.
- * Override with BULK_CV_PARSE_CONCURRENCY (do not exceed 3 on a single small VPS).
+ * Default: 4 parallel parses per API instance — aligned with frontend bulk CV worker count.
+ * Override with BULK_CV_PARSE_CONCURRENCY.
  */
 
 const MAX_CONCURRENT = (() => {
   const raw = Number(process.env.BULK_CV_PARSE_CONCURRENCY);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3;
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 4;
 })();
 
 const QUEUE_WARN_AFTER = 4;

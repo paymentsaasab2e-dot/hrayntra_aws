@@ -11,6 +11,90 @@ const {
   isKnownLanguage,
 } = require('./cv-extraction-schema');
 const { enrichPersonalInformationFromResumeText } = require('../utils/person-name.util');
+const { extractDeterministicPhase1Resume } = require('./resume-deterministic-fallback.service');
+
+const HARD_COOLDOWN_MS = 10 * 60 * 1000;
+const TRANSIENT_COOLDOWN_MS = 90 * 1000;
+const TRANSIENT_WINDOW_MS = 60 * 1000;
+const providerBreakers = new Map();
+
+function getBreaker(name) {
+  if (!providerBreakers.has(name)) {
+    providerBreakers.set(name, { openUntil: 0, transientCount: 0, windowStart: 0 });
+  }
+  return providerBreakers.get(name);
+}
+
+function isProviderOpen(name) {
+  return getBreaker(name).openUntil > Date.now();
+}
+
+function recordProviderSuccess(name) {
+  const b = getBreaker(name);
+  b.openUntil = 0;
+  b.transientCount = 0;
+  b.windowStart = 0;
+}
+
+function recordProviderFailure(name, err) {
+  const b = getBreaker(name);
+  const now = Date.now();
+  const status = err?.status ?? err?.response?.status ?? err?.statusCode;
+  const msg = String(err?.message || err || '').toLowerCase();
+  const isHard =
+    status === 401 ||
+    status === 402 ||
+    status === 403 ||
+    status === 429 ||
+    /401|403|429|invalid.{0,20}key|authentication_error|quota|rate.?limit|billing/.test(msg);
+  if (isHard) {
+    b.openUntil = now + HARD_COOLDOWN_MS;
+    b.transientCount = 0;
+    console.warn(`  ⚠️ [circuit] ${name} opened for 10 min (status=${status ?? 'n/a'})`);
+    return;
+  }
+  const isTransient =
+    err?.code === 'AI_TIMEOUT' ||
+    (status >= 500 && status <= 599) ||
+    /timeout|timed out|econnreset|econnrefused|fetch failed|overloaded/.test(msg);
+  if (isTransient) {
+    if (!b.windowStart || now - b.windowStart > TRANSIENT_WINDOW_MS) {
+      b.windowStart = now;
+      b.transientCount = 1;
+    } else {
+      b.transientCount += 1;
+    }
+    if (b.transientCount >= 2) {
+      b.openUntil = now + TRANSIENT_COOLDOWN_MS;
+      b.transientCount = 0;
+      console.warn(`  ⚠️ [circuit] ${name} opened for 90s after repeated transient errors`);
+    }
+  }
+}
+
+function safeParseAiJson(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try {
+      return JSON.parse(stripped);
+    } catch {
+      const start = stripped.indexOf('{');
+      const end = stripped.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(stripped.slice(start, end + 1));
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+}
 
 /** Treat placeholder .env values as unset so fallbacks can run. */
 function isConfiguredApiKey(value) {
@@ -57,7 +141,7 @@ const openai = OPENAI_API_KEY ? new OpenAI({ apiKey: OPENAI_API_KEY }) : null;
 function getAiTimeoutMs() {
   const raw = Number(process.env.CV_PARSER_AI_TIMEOUT_MS);
   if (Number.isFinite(raw) && raw >= 5000) return Math.min(raw, 180000);
-  return 45000;
+  return 18000;
 }
 
 /** Output token budget. Env: CV_PARSER_MAX_TOKENS (default 8192; was historically 16384). */
@@ -246,7 +330,7 @@ async function structureResumeWithAI(cleanResumeText) {
   let responseText = '';
   let lastError = null;
 
-  if (openai) {
+  if (openai && !isProviderOpen('openai')) {
     try {
       console.log(`  📤 Using OpenAI (${OPENAI_CHAT_MODEL}, max_tokens=${maxTokens}, timeout=${aiTimeoutMs}ms)...`);
       const completion = await withTimeout(
@@ -269,6 +353,7 @@ async function structureResumeWithAI(cleanResumeText) {
       );
       responseText = completion.choices[0]?.message?.content?.trim() || '';
       if (responseText) {
+        recordProviderSuccess('openai');
         console.log(`  ✅ Successfully used OpenAI (${OPENAI_CHAT_MODEL})`);
       }
     } catch (openaiError) {
@@ -289,18 +374,24 @@ async function structureResumeWithAI(cleanResumeText) {
             'OpenAI-retry',
           );
           responseText = completion.choices[0]?.message?.content?.trim() || '';
+          if (responseText) recordProviderSuccess('openai');
         } catch (retryErr) {
           lastError = retryErr;
+          recordProviderFailure('openai', retryErr);
         }
+      } else {
+        recordProviderFailure('openai', openaiError);
       }
     }
+  } else if (openai) {
+    console.warn('  ⚠️ OpenAI skipped (circuit cooldown active)');
   } else {
     console.warn('  ⚠️ OpenAI not configured (missing or placeholder OPENAI_API_KEY)');
   }
 
   const tryFallbackProviders = !openAiOnly || !responseText;
 
-  if (tryFallbackProviders && !responseText && mistral) {
+  if (tryFallbackProviders && !responseText && mistral && !isProviderOpen('mistral')) {
     try {
       console.log(`  📤 Using Mistral (${MISTRAL_CHAT_MODEL}, timeout=${aiTimeoutMs}ms)...`);
       const chatResponse = await withTimeout(
@@ -315,15 +406,17 @@ async function structureResumeWithAI(cleanResumeText) {
       );
       responseText = chatResponse.choices[0]?.message?.content?.trim() || '';
       if (responseText) {
+        recordProviderSuccess('mistral');
         console.log(`  ✅ Successfully used Mistral (${MISTRAL_CHAT_MODEL})`);
       }
     } catch (mistralError) {
       lastError = mistralError;
+      recordProviderFailure('mistral', mistralError);
       console.warn(`  ⚠️ Mistral failed: ${mistralError?.message || mistralError}`);
     }
   }
 
-  if (tryFallbackProviders && !responseText && genAI) {
+  if (tryFallbackProviders && !responseText && genAI && !isProviderOpen('gemini')) {
     try {
       const geminiModel = process.env.GEMINI_CHAT_MODEL?.trim() || 'gemini-2.0-flash';
       console.log(`  📤 Using Google Gemini (${geminiModel}, timeout=${aiTimeoutMs}ms)...`);
@@ -332,20 +425,23 @@ async function structureResumeWithAI(cleanResumeText) {
       const response = await result.response;
       responseText = response.text().trim();
       if (responseText) {
+        recordProviderSuccess('gemini');
         console.log('  ✅ Successfully used Google Gemini');
       }
     } catch (geminiError) {
       lastError = geminiError;
+      recordProviderFailure('gemini', geminiError);
       console.warn(`  ⚠️ Gemini failed: ${geminiError?.message || geminiError}`);
     }
   }
 
-  if (tryFallbackProviders && !responseText && anthropic) {
+  if (tryFallbackProviders && !responseText && anthropic && !isProviderOpen('anthropic')) {
     try {
-      console.log(`  📤 Using Anthropic Claude (timeout=${aiTimeoutMs}ms)...`);
+      const anthropicModel = process.env.ANTHROPIC_CHAT_MODEL?.trim() || 'claude-sonnet-4-20250514';
+      console.log(`  📤 Using Anthropic Claude (${anthropicModel}, timeout=${aiTimeoutMs}ms)...`);
       const message = await withTimeout(
         anthropic.messages.create({
-          model: 'claude-3-5-sonnet-20241022',
+          model: anthropicModel,
           max_tokens: Math.min(maxTokens, 4096),
           messages: [{ role: 'user', content: prompt }],
         }),
@@ -354,32 +450,36 @@ async function structureResumeWithAI(cleanResumeText) {
       );
       responseText = message.content[0]?.text?.trim() || '';
       if (responseText) {
-        console.log('  ✅ Successfully used Anthropic Claude');
+        recordProviderSuccess('anthropic');
+        console.log(`  ✅ Successfully used Anthropic Claude (${anthropicModel})`);
       }
     } catch (anthropicError) {
       lastError = anthropicError;
+      recordProviderFailure('anthropic', anthropicError);
       console.warn(`  ⚠️ Anthropic failed: ${anthropicError?.message || anthropicError}`);
     }
   }
 
   if (!responseText) {
-    const hint =
-      'Configure a valid OPENAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY, or ANTHROPIC_API_KEY in backend1/.env (replace placeholder values like your-key-here).';
-    throw new Error(
-      `Resume AI parsing failed. ${lastError?.message || 'No AI provider available'}. ${hint}`
+    console.warn(
+      `  ⚠️ All AI providers unavailable (${lastError?.message || 'no provider ready'}) — using deterministic fallback engine`
     );
+    const fallbackData = extractDeterministicPhase1Resume(cleanResumeText);
+    console.log('\n📊 FALLBACK EXTRACTED DATA SUMMARY:');
+    console.log('  Personal Info:', fallbackData.personalInformation?.fullName || 'Not found');
+    console.log('  Education Entries:', fallbackData.education?.length || 0);
+    console.log('  Work Experience Entries:', fallbackData.workExperience?.length || 0);
+    console.log('  Skills:', fallbackData.skills?.length || 0);
+    console.log('  Languages:', fallbackData.languages?.length || 0);
+    return fallbackData;
   }
-  
+
   try {
-    // Clean JSON response - remove markdown code blocks if present
-    if (responseText.startsWith('```json')) {
-      responseText = responseText.replace(/```json\n?/g, '').replace(/```\n?/g, '');
-    } else if (responseText.startsWith('```')) {
-      responseText = responseText.replace(/```\n?/g, '');
+    const parsedJson = safeParseAiJson(responseText);
+    if (!parsedJson || typeof parsedJson !== 'object') {
+      throw new Error('AI returned malformed JSON');
     }
-    
-    // Parse JSON
-    const structuredData = migrateLegacyExtraction(JSON.parse(responseText));
+    const structuredData = migrateLegacyExtraction(parsedJson);
     console.log('  ✅ Resume structured successfully');
 
     console.log('\n📊 EXTRACTED DATA SUMMARY:');
@@ -395,8 +495,10 @@ async function structureResumeWithAI(cleanResumeText) {
 
     return structuredData;
   } catch (error) {
-    console.error('Error structuring resume with AI:', error);
-    throw new Error(`Failed to structure resume: ${error.message}`);
+    console.warn(
+      `  ⚠️ AI JSON parse failed (${error.message}) — falling back to deterministic engine`
+    );
+    return extractDeterministicPhase1Resume(cleanResumeText);
   }
 }
 
@@ -882,7 +984,7 @@ function escapeLaTeX(text) {
     .replace(/&/g, '\\&')
     .replace(/\^/g, '\\textasciicircum{}')
     .replace(/_/g, '\\_')
-    .replace(/~//g, '\\textasciitilde{}');
+    .replace(/~/g, '\\textasciitilde{}');
 }
 
 module.exports = {

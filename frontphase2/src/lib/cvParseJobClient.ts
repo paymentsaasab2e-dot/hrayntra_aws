@@ -6,6 +6,7 @@ export type CvParseJobSnapshot = {
 };
 
 const DEFAULT_INTERVAL_MS = 800;
+const ADAPTIVE_INTERVALS_MS = [150, 250, 400, 600, 800];
 const DEFAULT_TIMEOUT_MS = 3 * 60 * 1000;
 /** Absolute cap from first poll — a job stuck in any state still errors. */
 const HARD_CAP_MS = 30 * 60 * 1000;
@@ -43,12 +44,13 @@ export async function waitForCvParseJob(
   const id = String(jobId || '').trim();
   if (!id) throw new Error('Parse job id is missing');
 
-  const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+  const fixedIntervalMs = options.intervalMs;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const now = options.now ?? (() => Date.now());
   const wait = options.wait ?? sleep;
   const started = now();
   let idleStart = started;
+  let pollAttempt = 0;
 
   while (true) {
     if (options.signal?.aborted) {
@@ -72,6 +74,12 @@ export async function waitForCvParseJob(
       idleStart = t;
     }
 
-    await wait(intervalMs, options.signal);
+    const delayMs =
+      fixedIntervalMs !== undefined
+        ? fixedIntervalMs
+        : ADAPTIVE_INTERVALS_MS[Math.min(pollAttempt, ADAPTIVE_INTERVALS_MS.length - 1)] ??
+          DEFAULT_INTERVAL_MS;
+    pollAttempt += 1;
+    await wait(delayMs, options.signal);
   }
 }

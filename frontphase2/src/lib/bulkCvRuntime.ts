@@ -26,13 +26,13 @@ function readPositiveInt(raw: string | undefined, fallback: number): number {
 
 /**
  * Parallel workers for bulk CV (parse + save).
- * Single API production default: 2 (fast but stable — matches backend parse queue).
+ * Single API default: 4 (aligned with backend bulk CV parse limiter).
  */
 export function resolveBulkCvConcurrency(): number {
   const local = isLocalDevBrowser();
   const poolSize = bulkCvPoolSize();
-  const singleApiProdDefault = 3;
-  const poolAwareDefault = local ? 3 : poolSize > 1 ? poolSize : singleApiProdDefault;
+  const singleApiProdDefault = 4;
+  const poolAwareDefault = local ? 4 : poolSize > 1 ? poolSize : singleApiProdDefault;
   const maxConc = Math.min(
     12,
     readPositiveInt(

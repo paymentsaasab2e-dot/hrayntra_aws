@@ -6,11 +6,13 @@ import { env } from '../config/env.js';
 import { getActiveTenantDbName } from '../config/prisma.js';
 import { uploadBufferToCloudinary, uploadContentTypeForFile } from '../utils/s3.js';
 import {
+  areAllCvLlmCircuitsOpen,
   chatCompletionWithFallback,
   extractUsageFromLlmError,
   getCvLlmCircuitSnapshot,
   hasLlmProvider,
 } from './llmChatFallback.service.js';
+import { extractDeterministicResumeData } from './cvDeterministicFallback.service.js';
 import {
   buildCvExtractionJsonSchemaBlock,
   buildCvExtractionPromptInstructions,
@@ -1628,7 +1630,9 @@ async function pdfPass2RawItemDump(buffer) {
   if (!text || text.length < 50) {
     text = await pdfPass2FallbackViaPDFParse(uint8);
   }
-  console.log(`[CV] Pass 2 raw dump text length: ${text.length}`);
+  if (env.CV_PARSE_VERBOSE_LOGS) {
+    console.log(`[CV] Pass 2 raw dump text length: ${text.length}`);
+  }
   return text;
 }
 
@@ -1684,7 +1688,9 @@ async function pdfPass3PositionSorted(buffer) {
   if (!text || text.length < 50) {
     text = await pdfPass3FallbackViaPDFParse(uint8);
   }
-  console.log(`[CV] Pass 3 position-sorted text length: ${text.length}`);
+  if (env.CV_PARSE_VERBOSE_LOGS) {
+    console.log(`[CV] Pass 3 position-sorted text length: ${text.length}`);
+  }
   return text;
 }
 
@@ -1729,7 +1735,9 @@ async function pdfPass4OcrTesseract(filePath) {
         }
       }
       const out = chunks.filter(Boolean).join('\n');
-      console.log(`[CV] Pass 4 OCR text length: ${out.length}`);
+      if (env.CV_PARSE_VERBOSE_LOGS) {
+        console.log(`[CV] Pass 4 OCR text length: ${out.length}`);
+      }
       return out;
     } finally {
       if (worker && typeof worker.terminate === 'function') {
@@ -1912,11 +1920,16 @@ async function extractCvProfilePhotoFromPdfBuffer(pdfBuffer) {
 
 function isDigitalTextSufficient(text) {
   const t = String(text || '').trim();
-  if (t.length < 280) return false;
+  if (t.length < 180) return false;
   const score = scorePassText(t);
-  const hasContact = /@[a-zA-Z0-9._%+-]+/.test(t) || RX_PHONE_LOOSE.test(t);
-  if (t.length >= 1800 && score >= 25) return true;
-  return score >= 40 && (hasContact || t.length >= 800);
+  const hasContact = RX_EMAIL_IN_TEXT.test(t) || RX_PHONE_LOOSE.test(t);
+  if (t.length >= 1200 && score >= 20) return true;
+  if (t.length >= 220 && hasContact && score >= 25) return true;
+  return score >= 35 && (hasContact || t.length >= 500);
+}
+
+function nonWhitespaceLength(text) {
+  return String(text || '').replace(/\s+/g, '').length;
 }
 
 /** Use the winning pass only — concatenating 4 near-duplicate passes bloats the LLM prompt. */
@@ -2031,219 +2044,33 @@ function extractWorkRolesFromText(text = '', experienceRaw = '') {
 }
 
 function extractRegexFallbackData(cleanedText = '', fileName = '') {
-  const text = preprocessResumeTextForParsing(cleanedText);
-  const labeledEmail =
-    text.match(
-      /(?:email|e-mail|mail|courriel)\s*[:#]?\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i
-    )?.[1] || '';
-  const bareEmail = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0] || '';
-  const email = normalizeEmail(labeledEmail || bareEmail);
-
-  const labeledPhone =
-    text.match(
-      /(?:phone|tel|téléphone|telephone|mobile|tél)\s*[:#]?\s*(\+?\d[\d\s().-]{7,}\d)/i
-    )?.[1] || '';
-  const intlCluster = text.match(/\+\d{1,3}[\s-]?\d(?:[\d\s().-]{6,}\d)/);
-  const digitCluster = text.match(/\b\d(?:[\s-]?\d){7,}\b/);
-  const phone = String(labeledPhone || intlCluster?.[0] || digitCluster?.[0] || '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const linkedinUrl = normalizeUrl(text.match(/https?:\/\/(?:www\.)?linkedin\.com\/in\/[^\s)\]}>]+/i)?.[0] || '');
-  let githubUrl = text.match(/https?:\/\/(?:www\.)?github\.com\/[^\s)\]}>]+/i)?.[0] || '';
-  githubUrl = normalizeUrl(githubUrl);
-
-  const nameParts = extractResumeName(text, fileName);
-
-  const eduSectionRegex = /(?:formation|[eé]ducation)\s*:?\s*([\s\S]*?)(?=\n[A-ZÉÀÈÙÂÊÎÔÛÇ]{3,}|\n={3,}|$)/i;
-  const expSectionRegex = /exp[eé]riences?\s*:?\s*([\s\S]*?)(?=\n[A-ZÉÀÈÙÂÊÎÔÛÇ]{3,}|\n={3,}|$)/i;
-
-  const eduHeaders = [
-    'Education',
-    'FORMATION',
-    'Formations',
-    'FORMATIO',
-    'ORMATIO',
-    'Academic',
-    'Academics',
-  ];
-  const nextAfterEdu = ['Experience', 'EXPÉRIENCE', 'EXPÉRIENCES', 'Work', 'Skills', 'Projects', 'Certifications'];
-  let educationRaw = '';
-  const eduMatch = text.match(eduSectionRegex);
-  if (eduMatch?.[1]) educationRaw = eduMatch[1].trim();
-  if (!educationRaw) {
-    for (const h of eduHeaders) {
-      educationRaw = findSection(text, h, nextAfterEdu);
-      if (educationRaw) break;
-    }
-  }
-
-  const expHeaders = ['Experience', 'EXPÉRIENCE', 'EXPÉRIENCES', 'Work Experience', 'Employment'];
-  const nextAfterExp = ['Education', 'FORMATION', 'Skills', 'Projects', 'Certifications'];
-  let experienceRaw = '';
-  const expMatch = text.match(expSectionRegex);
-  if (expMatch?.[1]) experienceRaw = expMatch[1].trim();
-  if (!experienceRaw) {
-    for (const h of expHeaders) {
-      experienceRaw = findSection(text, h, nextAfterExp);
-      if (experienceRaw) break;
-    }
-  }
-
-  let location = '';
-
-  const addrSameLine = text.match(
-    /(?:[Aa]d(?:dress|resse))\s*[:\-]\s*(?!(?:e-?mail|email|courriel|@))([\w\s,.-À-ÿ]{2,60}?)(?=\s*(?:\n|e-?mail|email|tel|phone|$))/i
-  );
-  if (addrSameLine?.[1]?.trim().length > 1) {
-    location = addrSameLine[1].trim();
-  }
-
-  if (!location) {
-    const addrNextLine = text.match(
-      /(?:[Aa]d(?:dress|resse))\s*[:\-][^\n]*\n\s*\\?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s,-]{1,50}?)(?:\s+[a-zA-Z0-9._%+-]+@|\s*\n|$)/i
-    );
-    if (addrNextLine?.[1]?.trim().length > 1) {
-      location = addrNextLine[1].trim();
-    }
-  }
-
-  if (!location) {
-    const linesLoc = text.split('\n').slice(0, 20);
-    for (const line of linesLoc) {
-      const t = line.trim();
-      if (
-        t.includes(',') &&
-        !t.includes('@') &&
-        !t.includes('http') &&
-        !/\d/.test(t) &&
-        t.length >= 4 &&
-        t.length <= 60 &&
-        /^[A-Za-zÀ-ÿ\s,.-]+$/.test(t) &&
-        !/experience|engineer|developer|summary|education|skills|university|college|institute|pvt|ltd|company|at |worked/i.test(t)
-      ) {
-        location = t;
-        break;
-      }
-    }
-  }
-
-  if (!location) {
-    const knownCities = [
-      'Mumbai',
-      'Delhi',
-      'Bangalore',
-      'Bengaluru',
-      'Hyderabad',
-      'Chennai',
-      'Kolkata',
-      'Pune',
-      'Ahmedabad',
-      'Panvel',
-      'Navi Mumbai',
-      'Thane',
-      'Kharghar',
-      'Khopoli',
-      'Nkoteng',
-      'Yaoundé',
-      'Yaounde',
-      'Douala',
-      'Paris',
-      'Lyon',
-      'Marseille',
-      'London',
-      'Dubai',
-      'Singapore',
-      'New York',
-      'Toronto',
-      'Sydney',
-      'Melbourne',
-      'Nairobi',
-      'Lagos',
-      'Casablanca',
-      'Dakar',
-      'Accra',
-      'Abidjan',
-    ];
-    const escCity = (city) => {
-      let p = city.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      p = p.replace(/é|è/g, '[eéè]');
-      return new RegExp(`\\b${p.replace(/\s+/g, '\\s+')}\\b`, 'i');
-    };
-    const cityHit = knownCities.find((city) => escCity(city).test(text));
-    if (cityHit) location = cityHit;
-  }
-
-  location = location
-    .replace(/\s*(e-?mail|email|courriel|@.+|tel\.?|phone).*$/i, '')
-    .replace(/\\+/g, '')
-    .trim();
-
-  const skills = extractSkillsRegex(text);
-  const portfolioLinks = extractPortfolioLinks(text);
-
-  const summaryText = findSection(text, 'Summary', ['Experience', 'Skills', 'Projects', 'Education', 'Certifications']);
-
-  const allEmails = [
-    ...new Set(
-      [...String(text).matchAll(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g)].map((m) => normalizeEmail(m[0]))
-    ),
-  ].filter(Boolean);
-  const rawEmailsFound = allEmails.length ? allEmails : email ? [email] : [];
-
-  const phoneLike = [
-    ...String(text).matchAll(/\+?\d[\d\s().-]{7,}\d/g),
-    ...String(text).matchAll(/\b\d(?:[\s-]?\d){7,}\b/g),
-  ]
-    .map((m) => String(m[0]).replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-  const rawPhonesFound = [...new Set(phoneLike)];
-
-  const workParsed = extractWorkRolesFromText(text, experienceRaw);
-
-  return {
-    firstName: nameParts.firstName,
-    lastName: nameParts.lastName,
-    email,
-    phone,
-    currentCompany: workParsed.currentCompany,
-    designation: workParsed.designation,
-    currentDesignation: workParsed.currentDesignation,
-    experience: parsePositiveNumber(text.match(/(\d+(?:\.\d+)?)\+?\s*(?:years?|yrs?|ans?)/i)?.[1] || ''),
-    location,
-    linkedinUrl,
-    githubUrl,
-    source: 'Other',
-    priority: 'Medium',
-    tags: skills.slice(0, 6),
-    skills,
-    expectedSalary: null,
-    currentSalary: null,
-    currency: '',
-    portfolioUrl: portfolioLinks.find((x) => x.type === 'Portfolio Website')?.url || '',
-    education: educationRaw,
-    educationRaw,
-    experienceRaw,
-    languages: [],
-    certifications: [],
-    summary: summaryText,
-    city: '',
-    country: '',
-    noticePeriod: '',
-    educationEntries: [],
-    workExperienceEntries: workParsed.workExperienceEntries,
-    portfolioLinks,
-    rawEmailsFound,
-    rawPhonesFound,
-    totalExperience: null,
-  };
+  return extractDeterministicResumeData(cleanedText, fileName, {
+    extractName: extractResumeName,
+  });
 }
 
 function safeJsonParse(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
   try {
-    return JSON.parse(raw);
+    return JSON.parse(text);
   } catch {
-    return null;
+    // Strip markdown code fences or prose wrapping the JSON object
+    const stripped = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    try {
+      return JSON.parse(stripped);
+    } catch {
+      const start = stripped.indexOf('{');
+      const end = stripped.lastIndexOf('}');
+      if (start !== -1 && end > start) {
+        try {
+          return JSON.parse(stripped.slice(start, end + 1));
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
   }
 }
 
@@ -2359,6 +2186,7 @@ function mergeAiWithFallback(ai, fallback) {
 async function extractStructuredResumeDataWithOpenAI(cleanedText, file, options = {}) {
   const circuitBefore = getCvLlmCircuitSnapshot();
   const compactPrompt = options?.compactPrompt !== false;
+  const shouldLog = isCvVerboseLoggingEnabled(options?.verboseLogs);
   const preferredProvider =
     env.CV_PARSE_PROVIDER_PREFERENCE === 'mistral'
       ? 'mistral'
@@ -2395,8 +2223,29 @@ async function extractStructuredResumeDataWithOpenAI(cleanedText, file, options 
       },
     };
   }
+  // Fast zero-latency bypass when all configured LLM providers are in cooldown.
+  if (areAllCvLlmCircuitsOpen()) {
+    return {
+      parsed: null,
+      meta: {
+        skipped: true,
+        ms: 0,
+        model: null,
+        usedMistral: false,
+        validJson: false,
+        circuitWasOpen: true,
+        charsSent: 0,
+        reason: 'circuit_open',
+        provider: 'system',
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+      },
+    };
+  }
 
-  const maxChars = Number(env.CV_PARSE_TEXT_MAX_CHARS) || 8000;
+  const configuredMaxChars = Number(env.CV_PARSE_TEXT_MAX_CHARS) || 12000;
+  const maxChars = compactPrompt ? Math.min(configuredMaxChars, 8000) : configuredMaxChars;
   const capped = cleanedText.slice(0, maxChars);
   const prompt = compactPrompt
     ? `Extract structured candidate data from this resume for ATS import.
@@ -2480,7 +2329,12 @@ ${capped}
         ],
       },
       'cv-parse',
-      { quiet: true, preferredProvider }
+      {
+        quiet: true,
+        preferredProvider,
+        timeoutMs: Number(env.CV_PARSE_LLM_TIMEOUT_MS) || 18000,
+        maxRetries: 0,
+      }
     );
     const ms = Date.now() - t0;
     const modelName = String(completion?.model || '').toLowerCase();
@@ -2500,7 +2354,7 @@ ${capped}
     const tokenUsage = extractCompletionTokenUsage(completion, usedMistral);
     const content = completion.choices?.[0]?.message?.content || '{}';
     const parsed = safeJsonParse(content);
-    if (env.CV_PARSE_VERBOSE_LOGS !== false) {
+    if (shouldLog) {
       logNarrative([
         `Billable tokens (${tokenUsage.provider}) — input: ${tokenUsage.inputTokens}, output: ${tokenUsage.outputTokens}, total: ${tokenUsage.totalTokens}`,
         `API key used: ${apiUsedLabel}`,
@@ -2526,14 +2380,15 @@ ${capped}
   } catch (llmErr) {
     const ms = Date.now() - t0;
     const mistralAttempted = Boolean(llmErr?.mistralError);
-    if (env.CV_PARSE_VERBOSE_LOGS !== false) {
+    const allCircuitsOpen = Boolean(llmErr?.allCircuitsOpen);
+    if (shouldLog) {
       logNarrative([
         '',
         `AI call failed: ${llmErr?.message || llmErr}`,
         mistralAttempted
-          ? 'Parse chain: OpenAI (failed) → Mistral (failed) → System regex fallback ✓'
-          : `Parse chain: OpenAI ${env.OPENAI_CHAT_MODEL} (failed) → System regex fallback ✓`,
-        'Billable tokens: N/A (system regex only — not counted)',
+          ? 'Parse chain: OpenAI (failed) → Mistral (failed) → Fallback engine ✓'
+          : `Parse chain: OpenAI ${env.OPENAI_CHAT_MODEL} (failed) → Fallback engine ✓`,
+        'Billable tokens: N/A (fallback engine only — not counted)',
       ]);
     }
     return {
@@ -2544,9 +2399,9 @@ ${capped}
         model: null,
         usedMistral: mistralAttempted,
         validJson: false,
-        circuitWasOpen: circuitBefore.circuitOpen,
+        circuitWasOpen: circuitBefore.circuitOpen || allCircuitsOpen,
         charsSent: capped.length,
-        reason: 'ai_error',
+        reason: allCircuitsOpen ? 'circuit_open' : 'ai_error',
         errorMessage: String(llmErr?.message || llmErr),
         provider: 'system',
         inputTokens: 0,
@@ -2605,8 +2460,12 @@ function buildCvParseApiSummary(aiMeta = {}) {
 
   if (reason === 'no_llm' || !hasLlmProvider()) {
     provider = 'none';
-    apiUsedLabel = 'System (regex only — no API keys)';
-    parseChain = 'No OpenAI/Mistral keys — System regex ✓';
+    apiUsedLabel = 'System (fallback engine — no API keys)';
+    parseChain = 'No OpenAI/Mistral keys — Fallback engine ✓';
+  } else if (reason === 'circuit_open') {
+    provider = 'system';
+    apiUsedLabel = 'System (fallback engine)';
+    parseChain = 'LLM cooldown active — Fallback engine ✓';
   } else if (!skipped && validJson && (providerHint === 'mistral' || usedMistral)) {
     provider = 'mistral';
     apiUsedLabel = 'Mistral API key';
@@ -2627,17 +2486,17 @@ function buildCvParseApiSummary(aiMeta = {}) {
     parseChain = `OpenAI ${String(aiMeta.providerModel || chatModel).trim() || chatModel} ✓`;
   } else if (skipped && reason === 'ai_error') {
     provider = 'system';
-    apiUsedLabel = 'System (regex fallback)';
+    apiUsedLabel = 'System (fallback engine)';
     parseChain = usedMistral
-      ? 'OpenAI (failed) → Mistral (failed) → System regex ✓'
-      : `OpenAI ${chatModel} (failed) → System regex ✓`;
+      ? 'OpenAI (failed) → Mistral (failed) → Fallback engine ✓'
+      : `OpenAI ${chatModel} (failed) → Fallback engine ✓`;
     if (aiMeta.errorMessage) {
       parseChain += ` — ${String(aiMeta.errorMessage).slice(0, 120)}`;
     }
   } else if (skipped) {
     provider = 'system';
-    apiUsedLabel = 'System (regex fallback)';
-    parseChain = 'System regex ✓ (AI skipped)';
+    apiUsedLabel = 'System (fallback engine)';
+    parseChain = 'Fallback engine ✓ (AI skipped)';
   }
 
   const parseRoute =
@@ -2930,23 +2789,38 @@ export async function runCvPipelineThroughStage4(file, options = {}) {
       extractMode = 'digital';
       narrativeLog(['Pass 1 digital text is sufficient — skipped pdf.js extra passes and OCR']);
     } else {
-      const [s2, s3] = await Promise.all([
-        settlePass(() => pdfPass2RawItemDump(buffer)),
-        settlePass(() => pdfPass3PositionSorted(buffer)),
-      ]);
-      settled2 = s2;
-      settled3 = s3;
+      // Run Pass 2 first; only invoke Pass 3 if Pass 2 is still insufficient.
+      settled2 = await settlePass(() => pdfPass2RawItemDump(buffer));
       text2 = settled2.status === 'fulfilled' ? settled2.value : '';
-      text3 = settled3.status === 'fulfilled' ? settled3.value : '';
-      if (isDigitalTextSufficient(text1) || isDigitalTextSufficient(text2) || isDigitalTextSufficient(text3)) {
+      if (isDigitalTextSufficient(text2)) {
         extractMode = 'digital';
-        narrativeLog(['Pass 2/3 recovered digital text — skipped OCR']);
+        narrativeLog(['Pass 2 recovered digital text — skipped Pass 3 and OCR']);
       } else {
-        extractMode = 'ocr';
-        ocrUsed = true;
-        settled4 = await settlePass(() => pdfPass4OcrTesseract(file.path));
-        text4 = settled4.status === 'fulfilled' ? settled4.value : '';
-        narrativeLog(['Digital text was weak — ran OCR on first pages only']);
+        settled3 = await settlePass(() => pdfPass3PositionSorted(buffer));
+        text3 = settled3.status === 'fulfilled' ? settled3.value : '';
+        const bestDigitalChars = Math.max(
+          nonWhitespaceLength(text1),
+          nonWhitespaceLength(text2),
+          nonWhitespaceLength(text3)
+        );
+        if (
+          isDigitalTextSufficient(text1) ||
+          isDigitalTextSufficient(text2) ||
+          isDigitalTextSufficient(text3) ||
+          bestDigitalChars >= 100
+        ) {
+          extractMode = 'digital';
+          narrativeLog(['Pass 1–3 digital text usable — skipped OCR']);
+        } else if (env.CV_PARSE_ENABLE_OCR !== false) {
+          extractMode = 'ocr';
+          ocrUsed = true;
+          settled4 = await settlePass(() => pdfPass4OcrTesseract(file.path));
+          text4 = settled4.status === 'fulfilled' ? settled4.value : '';
+          narrativeLog(['Digital text was empty/scanned — ran OCR on first pages only']);
+        } else {
+          extractMode = 'digital';
+          narrativeLog(['Digital text was weak and CV_PARSE_ENABLE_OCR=false — skipped OCR']);
+        }
       }
     }
 
@@ -3200,6 +3074,7 @@ export async function finalizeCvPipelineFromStage5(
 
   const aiPromise = extractStructuredResumeDataWithOpenAI(cleaned, file, {
     compactPrompt: options?.compactPrompt !== false,
+    verboseLogs: shouldLog,
   });
   const uploadTimed = (async () => {
     const t0 = Date.now();

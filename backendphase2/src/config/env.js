@@ -564,6 +564,23 @@ export const env = {
     const n = parseInt(String(process.env.CV_PARSE_OCR_MAX_PAGES || '').trim(), 10);
     return Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 2;
   })(),
+  /** Set CV_PARSE_ENABLE_OCR=false to skip Tesseract OCR entirely during high-speed bulk runs. */
+  CV_PARSE_ENABLE_OCR: (() => {
+    const raw = process.env.CV_PARSE_ENABLE_OCR;
+    if (raw == null || String(raw).trim() === '') return true;
+    const v = String(raw).trim().toLowerCase();
+    return v !== 'false' && v !== '0' && v !== 'no';
+  })(),
+  /** Per-request timeout (ms) for CV parsing LLM calls before falling back. Default 18000ms. */
+  CV_PARSE_LLM_TIMEOUT_MS: (() => {
+    const n = parseInt(String(process.env.CV_PARSE_LLM_TIMEOUT_MS || '').trim(), 10);
+    return Number.isFinite(n) && n >= 3000 ? n : 18000;
+  })(),
+  /** Default timeout (ms) for general LLM calls. Default 25000ms. */
+  LLM_REQUEST_TIMEOUT_MS: (() => {
+    const n = parseInt(String(process.env.LLM_REQUEST_TIMEOUT_MS || '').trim(), 10);
+    return Number.isFinite(n) && n >= 3000 ? n : 25000;
+  })(),
   /**
    * Verbose per-file CV pipeline logs (stage banners, full AI JSON dump, section logs).
    * Disable for high-throughput bulk runs to reduce console I/O overhead.
