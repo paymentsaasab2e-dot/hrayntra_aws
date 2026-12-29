@@ -211,7 +211,7 @@ export function AccrualEngineConsole() {
     sickBalance: number
     earnedBalance: number
     notes: string
-  }>([])
+  }>>([])
   const [obCsv, setObCsv] = React.useState('employeeCode,casualBalance,sickBalance,earnedBalance,notes')
   const [isImportingOb, setIsImportingOb] = React.useState(false)
   const [obResult, setObResult] = React.useState<any>(null)
