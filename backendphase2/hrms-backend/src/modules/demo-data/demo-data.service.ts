@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import prisma from '../../shared/prisma';
 import { PolicyService } from '../policies/policy.service';
 import { CompensationService } from '../compensation/compensation.service';
@@ -5,6 +7,8 @@ import { DEFAULT_COMPLIANCE_PROFILES } from '../compensation/default-profiles';
 import { COUNTRY_PACKS } from '../payroll/country-packs';
 import { PayrollService } from '../payroll/payroll.service';
 import { TenantHrRules } from '../policies/policy-rules';
+import { DEFAULT_LETTER_TEMPLATES } from '../letters/letter-defaults';
+import { getTenantUploadDir, removeUploadedFileByUrl, sanitizeFilename } from '../../shared/storage/upload-paths';
 
 const OBJECT_ID_RE = /^[0-9a-fA-F]{24}$/;
 function toOptOid(val?: string | null): string | null {
@@ -98,9 +102,15 @@ export class DemoDataService {
       await safeDeleteMany('assetAllocations', () => prisma.assetAllocation.deleteMany({ where: { employeeId: { in: empIds } } }), stats);
     }
     await safeDeleteMany('assets', () => prisma.asset.deleteMany({ where: { tenantId } }), stats);
+    const existingDocs = await prisma.document.findMany({ where: { tenantId }, select: { url: true } }).catch(() => []);
+    for (const d of existingDocs) {
+      if (d?.url) removeUploadedFileByUrl('documents', d.url);
+    }
     await safeDeleteMany('documents', () => prisma.document.deleteMany({ where: { tenantId } }), stats);
     await safeDeleteMany('onboardingHires', () => prisma.onboardingHire.deleteMany({ where: { tenantId } }), stats);
     await safeDeleteMany('issuedLetters', () => prisma.issuedLetter.deleteMany({ where: { tenantId } }), stats);
+    await safeDeleteMany('hrLetterTemplates', () => prisma.hrTemplate.deleteMany({ where: { tenantId, type: 'LETTER' } }), stats);
+    await safeDeleteMany('tutorialProgress', () => (prisma as any).tutorialProgress?.deleteMany({ where: { tenantId } }) || Promise.resolve({ count: 0 }), stats);
 
     // 4) Performance, feedback, training, succession, workforce, compliance
     if (empIds.length) {
@@ -165,7 +175,11 @@ export class DemoDataService {
   static async loadCameroonDemoData(tenantId: string, actorUserId?: string | null) {
     // Always start from a clean tenant slate so every HRMS tab shows consistent Cameroon data.
     const cleared = await this.clearTenantHrmsData(tenantId);
-    const actorOid = toOptOid(actorUserId);
+    let actorOid = toOptOid(actorUserId);
+    if (!actorOid) {
+      const firstUser = await prisma.user.findFirst({ where: { tenantId }, select: { id: true } }).catch(() => null);
+      actorOid = toOptOid(firstUser?.id);
+    }
 
     // 1) Cameroon Country Pack (CM — XAF / FCFA)
     const cmPack = COUNTRY_PACKS.CM;
@@ -336,7 +350,7 @@ export class DemoDataService {
     };
     await PolicyService.updateActiveRules(tenantId, actorOid, cmRules);
 
-    // 3) Org Structure
+    // 3) 3-Level Org Structure (HQ -> Divisions -> Sites)
     const rootOrg = await prisma.orgUnit.create({
       data: {
         tenantId,
@@ -349,22 +363,67 @@ export class DemoDataService {
       },
     });
 
-    const deptNames = ['Executive', 'Human Resources', 'Finance & CNPS', 'Engineering & IT', 'Sales & Distribution', 'Operations & Logistics'];
+    const divTech = await prisma.orgUnit.create({
+      data: {
+        tenantId,
+        parentId: rootOrg.id,
+        levelOrder: 2,
+        name: 'Technology & Innovation',
+        path: `${rootOrg.name} / Technology & Innovation`,
+        isLeaf: false,
+        status: 'ACTIVE',
+        createdByUserId: actorOid,
+      },
+    });
+    const divCorp = await prisma.orgUnit.create({
+      data: {
+        tenantId,
+        parentId: rootOrg.id,
+        levelOrder: 2,
+        name: 'Corporate Services & Finance',
+        path: `${rootOrg.name} / Corporate Services & Finance`,
+        isLeaf: false,
+        status: 'ACTIVE',
+        createdByUserId: actorOid,
+      },
+    });
+    const divOps = await prisma.orgUnit.create({
+      data: {
+        tenantId,
+        parentId: rootOrg.id,
+        levelOrder: 2,
+        name: 'Commercial & Port Operations',
+        path: `${rootOrg.name} / Commercial & Port Operations`,
+        isLeaf: false,
+        status: 'ACTIVE',
+        createdByUserId: actorOid,
+      },
+    });
+
+    const deptParents: Array<{ name: string; parent: { id: string; path: string } }> = [
+      { name: 'Executive', parent: divCorp },
+      { name: 'Human Resources', parent: divCorp },
+      { name: 'Finance & CNPS', parent: divCorp },
+      { name: 'Engineering & IT', parent: divTech },
+      { name: 'Sales & Distribution', parent: divOps },
+      { name: 'Operations & Logistics', parent: divOps },
+    ];
+    const deptNames = deptParents.map((d) => d.name);
     const orgByDept: Record<string, string> = {};
-    for (const dName of deptNames) {
+    for (const d of deptParents) {
       const unit = await prisma.orgUnit.create({
         data: {
           tenantId,
-          parentId: rootOrg.id,
-          levelOrder: 2,
-          name: dName,
-          path: `${rootOrg.name} / ${dName}`,
+          parentId: d.parent.id,
+          levelOrder: 3,
+          name: d.name,
+          path: `${d.parent.path} / ${d.name}`,
           isLeaf: true,
           status: 'ACTIVE',
           createdByUserId: actorOid,
         },
       });
-      orgByDept[dName] = unit.id;
+      orgByDept[d.name] = unit.id;
     }
 
     // 4) Work Locations (Douala, Yaoundé, Kribi)
@@ -745,46 +804,602 @@ export class DemoDataService {
       ],
     });
 
-    // 13) Sample Documents
-    await prisma.document.createMany({
+    // 13) Sample Documents (real files on disk so inline preview & download work!)
+    const docsDir = getTenantUploadDir('documents', tenantId);
+    const docSpecs = [
+      {
+        name: 'Cameroon Labour Code Summary (Law 92/007)',
+        filename: 'cameroon-labour-code-summary.html',
+        category: 'Policy',
+        uploadedBy: 'Sonia Mballa',
+        tags: ['Cameroon', 'Compliance', 'Labour Code'],
+        html: `<h1>Cameroon Labour Code Summary (Law No. 92/007)</h1><p><strong>Company:</strong> Cameroon Tech & Logistics SARL</p><p>Key statutory working hours (40h/week standard), annual paid leave (1.5 working days per month / 18+ days/year, enhanced to 24 days here), public holidays, and notice rules.</p>`,
+      },
+      {
+        name: 'CNPS Monthly Declaration Guide (2026)',
+        filename: 'cnps-monthly-declaration-guide-2026.html',
+        category: 'Payroll',
+        uploadedBy: 'Jean-Luc Kamdem',
+        tags: ['CNPS', 'IRPP', 'XAF'],
+        html: `<h1>CNPS & IRPP Monthly Filing Guide — 2026</h1><p>Covers Employee CNPS Pension (4.2% capped), Employer CNPS, IRPP progressive tax, CAC (10%), CFC, RAV, TDL, and FNE contributions in XAF (FCFA).</p>`,
+      },
+      {
+        name: 'Douala HQ Employee Handbook',
+        filename: 'douala-hq-employee-handbook.html',
+        category: 'Onboarding',
+        uploadedBy: 'Sonia Mballa',
+        tags: ['Handbook', 'Douala', 'Cameroon'],
+        html: `<h1>Douala HQ Employee Handbook</h1><p>Welcome to Cameroon Tech & Logistics SARL. Operating timezone: <strong>Africa/Douala (WAT, UTC+01:00)</strong>. Offices: Douala Bonanjo, Yaoundé Bastos, and Kribi Port Hub.</p>`,
+      },
+    ];
+    for (const ds of docSpecs) {
+      const diskName = `${Date.now()}-${sanitizeFilename(ds.filename)}`;
+      const fullHtml = `<!doctype html><html><head><meta charset="utf-8"><title>${ds.name}</title></head><body style="font-family:Inter,system-ui,sans-serif;padding:32px;color:#0f172a;line-height:1.6;">${ds.html}</body></html>`;
+      fs.writeFileSync(path.join(docsDir, diskName), fullHtml, 'utf8');
+      const bytes = Buffer.byteLength(fullHtml, 'utf8');
+      await prisma.document.create({
+        data: {
+          tenantId,
+          name: ds.name,
+          type: 'HTML',
+          category: ds.category,
+          uploadedBy: ds.uploadedBy,
+          size: bytes < 1024 ? `${bytes} B` : `${Math.max(1, Math.round(bytes / 1024))} KB`,
+          url: `/api/hrms/uploads/documents/${tenantId}/${diskName}`,
+          status: 'Active',
+          tags: ds.tags,
+        },
+      });
+    }
+
+    // 14) Family, Emergency Contacts & Nominees (first 4 employees)
+    for (let i = 0; i < Math.min(4, createdEmps.length); i += 1) {
+      const e = createdEmps[i];
+      await prisma.employeeEmergencyContact.create({
+        data: {
+          tenantId,
+          employeeId: e.id,
+          name: i % 2 === 0 ? 'Aminatou Mohamadou' : 'Paul Mballa',
+          relationship: i % 2 === 0 ? 'SPOUSE' : 'BROTHER',
+          primaryPhone: `+237 6 91 50 40 0${i + 1}`,
+          address: i === 0 ? 'Bonanjo, Douala' : 'Akwa, Douala',
+          isPrimary: true,
+        },
+      }).catch(() => {});
+      await prisma.employeeDependent.create({
+        data: {
+          tenantId,
+          employeeId: e.id,
+          fullName: i % 2 === 0 ? 'Ibrahim Mohamadou' : 'Claire Mballa',
+          relationship: i % 2 === 0 ? 'SON' : 'DAUGHTER',
+          gender: i % 2 === 0 ? 'MALE' : 'FEMALE',
+          dateOfBirth: new Date(i % 2 === 0 ? '2016-05-12T00:00:00.000Z' : '2018-09-20T00:00:00.000Z'),
+          isCoveredUnderGmc: true,
+        },
+      }).catch(() => {});
+      await prisma.employeeNominee.create({
+        data: {
+          tenantId,
+          employeeId: e.id,
+          name: i % 2 === 0 ? 'Aminatou Mohamadou' : 'Paul Mballa',
+          relationship: i % 2 === 0 ? 'SPOUSE' : 'BROTHER',
+          dateOfBirth: new Date('1989-03-14T00:00:00.000Z'),
+          scheme: 'GRATUITY',
+          sharePercentage: 100,
+        },
+      }).catch(() => {});
+    }
+
+    // 15) Leave Accrual Ledger (credit history for every employee)
+    for (const e of createdEmps) {
+      await prisma.leaveAccrualLedger.create({
+        data: {
+          tenantId,
+          employeeId: e.id,
+          leaveType: 'EARNED',
+          transactionType: 'OPENING_BALANCE',
+          amount: 12,
+          openingBalance: 0,
+          closingBalance: 12,
+          effectiveDate: new Date('2026-01-01T00:00:00.000Z'),
+          description: '2026 Opening Balance (Cameroon Labour Code)',
+          triggeredBy: 'System Demo Load',
+        },
+      }).catch(() => {});
+    }
+
+    // 16) Field Tracking (Assignments + GPS Pings in Douala, Yaoundé, Kribi)
+    const todayKey = ymd(new Date());
+    const fieldSpecs = [
+      { idx: 5, loc: locDouala, status: 'VERIFIED' as const, time: '09:30', lat: 4.0441, lng: 9.6972, note: 'Client contract visit — Bonanjo Business District' },
+      { idx: 6, loc: locYaounde, status: 'PENDING' as const, time: '14:00', lat: 3.8908, lng: 11.5152, note: 'Enterprise demo — Bastos, Yaoundé' },
+      { idx: 8, loc: locKribi, status: 'VERIFIED' as const, time: '08:15', lat: 2.9378, lng: 9.9081, note: 'Container clearance check — Kribi Port Terminal' },
+    ];
+    for (let i = 0; i < fieldSpecs.length; i += 1) {
+      const f = fieldSpecs[i];
+      const emp = createdEmps[f.idx];
+      if (!emp) continue;
+      await prisma.fieldVisitAssignment.create({
+        data: {
+          dateKey: todayKey,
+          employeeId: emp.id,
+          locationId: f.loc.id,
+          sequence: i + 1,
+          plannedTime: f.time,
+          status: f.status,
+          verifiedAt: f.status === 'VERIFIED' ? new Date() : null,
+          verifyLat: f.status === 'VERIFIED' ? f.lat : null,
+          verifyLng: f.status === 'VERIFIED' ? f.lng : null,
+          distanceMeters: f.status === 'VERIFIED' ? 42 : null,
+          notes: f.note,
+        },
+      }).catch(() => {});
+      await prisma.fieldVisitLocationPing.create({
+        data: { employeeId: emp.id, lat: f.lat, lng: f.lng, recordedAt: new Date() },
+      }).catch(() => {});
+    }
+
+    // 17) Timesheets
+    let timesheetCount = 0;
+    for (let dAgo = 1; dAgo <= 5; dAgo += 1) {
+      for (const idx of [2, 3, 4, 8]) {
+        const emp = createdEmps[idx];
+        if (!emp) continue;
+        await prisma.timesheetEntry.create({
+          data: {
+            tenantId,
+            employeeId: emp.id,
+            projectId: idx === 2 ? proj2.id : proj1.id,
+            workDate: isoDateDaysAgo(dAgo),
+            hours: dAgo % 2 === 0 ? 8 : 7.5,
+            description: idx === 2 ? 'CNPS & IRPP statutory reconciliation' : 'Douala ERP module rollout & QA',
+            billable: idx !== 2,
+            status: dAgo <= 2 ? 'SUBMITTED' : 'APPROVED',
+            submittedAt: isoDateDaysAgo(dAgo),
+          },
+        }).catch(() => {});
+        timesheetCount += 1;
+      }
+    }
+
+    // 18) Performance Cycle, Goal Sheets, Goals & Reviews
+    const perfCycle = await prisma.performanceCycle.create({
+      data: {
+        tenantId,
+        name: '2026 Annual Performance Review',
+        fiscalYear: '2026',
+        cycleType: 'ANNUAL',
+        periodStart: new Date('2026-01-01T00:00:00.000Z'),
+        periodEnd: new Date('2026-12-31T00:00:00.000Z'),
+        eligibilityCutoff: new Date('2026-09-30T00:00:00.000Z'),
+        goalsEnabled: true,
+        status: 'ACTIVE',
+        startedAt: new Date('2026-01-10T00:00:00.000Z'),
+        createdByUserId: actorOid,
+      },
+    }).catch(() => null);
+    if (perfCycle) {
+      for (let i = 0; i < 6; i += 1) {
+        const emp = createdEmps[i];
+        const sheet = await prisma.performanceGoalSheet.create({
+          data: {
+            tenantId,
+            cycleId: perfCycle.id,
+            employeeId: emp.id,
+            status: i < 3 ? 'APPROVED' : 'SUBMITTED',
+            managerNote: 'Aligned with Cameroon 2026 growth plan.',
+          },
+        }).catch(() => null);
+        if (sheet) {
+          await prisma.performanceGoal.create({
+            data: {
+              tenantId,
+              sheetId: sheet.id,
+              cycleId: perfCycle.id,
+              employeeId: emp.id,
+              title: i === 2 ? 'Maintain 100% on-time CNPS & IRPP filings' : i === 3 ? 'Ship HRMS Douala ERP release with <1% bugs' : 'Achieve 95% department SLA compliance',
+              category: 'Delivery',
+              weight: 50,
+              target: '95%',
+              actual: '92%',
+              progress: 78 + (i * 3) % 20,
+              dueDate: new Date('2026-12-20T00:00:00.000Z'),
+              createdByUserId: actorOid,
+            },
+          }).catch(() => {});
+        }
+        await prisma.performanceReview.create({
+          data: {
+            employeeId: emp.id,
+            cycle: perfCycle.name,
+            cycleType: 'ANNUAL',
+            cycleId: perfCycle.id,
+            status: i < 2 ? 'Completed' : 'In Progress',
+            metrics: {
+              taskScore: 92,
+              attendanceScore: 96,
+              leaveScore: 90,
+              managerScore: 88,
+              finalScore: 91.5,
+              category: i < 2 ? 'Exceeds Expectations' : 'Meets Expectations',
+            },
+            insights: { strengths: ['Strong ownership', 'Reliable teamwork'], weaknesses: ['Cross-branch documentation'], recommendations: ['Lead Q1 mentoring'] },
+            managerUserId: actorOid,
+          },
+        }).catch(() => {});
+      }
+    }
+
+    // 19) Feedback & 1:1s
+    if (actorOid) {
+      await prisma.feedbackItem.createMany({
+        data: [
+          { tenantId, kind: 'PRAISE', visibility: 'PUBLIC', fromUserId: actorOid, toEmployeeId: createdEmps[2].id, message: 'Excellent work closing the CNPS declaration ahead of schedule!', tags: ['CNPS', 'Excellence'] },
+          { tenantId, kind: 'PRAISE', visibility: 'PUBLIC', fromUserId: actorOid, toEmployeeId: createdEmps[3].id, message: 'Smooth rollout of the WAT shift rules for Douala and Kribi teams.', tags: ['Engineering', 'Impact'] },
+          { tenantId, kind: 'COACHING', visibility: 'PRIVATE', fromUserId: actorOid, toEmployeeId: createdEmps[5].id, message: 'Great client feedback in Douala — focus next on enterprise pipeline hygiene.', tags: ['Sales'] },
+        ],
+      }).catch(() => {});
+      await prisma.oneOnOne.createMany({
+        data: [
+          { tenantId, managerUserId: actorOid, employeeId: createdEmps[1].id, scheduledAt: isoDateDaysAgo(-2), status: 'SCHEDULED', agenda: 'Q1 Cameroon hiring plan & onboarding SLA review' },
+          { tenantId, managerUserId: actorOid, employeeId: createdEmps[3].id, scheduledAt: isoDateDaysAgo(5), heldAt: isoDateDaysAgo(5), status: 'COMPLETED', agenda: 'ERP architecture & career growth', notes: 'Discussed Lead Engineer track for 2027.' },
+        ],
+      }).catch(() => {});
+    }
+
+    // 20) Talent, Skills, 9-Box & Succession
+    const skillNames = [
+      { code: 'OHADA-ACC', name: 'OHADA Accounting & CNPS', category: 'Finance' },
+      { code: 'TS-NEXT', name: 'TypeScript & Next.js', category: 'Engineering' },
+      { code: 'PORT-LOG', name: 'Port & Supply Chain Ops', category: 'Operations' },
+      { code: 'B2B-SLS', name: 'Enterprise B2B Sales', category: 'Sales' },
+    ];
+    const createdSkills: string[] = [];
+    for (const sk of skillNames) {
+      const sDoc = await prisma.skillDefinition.create({
+        data: { tenantId, code: sk.code, name: sk.name, category: sk.category, minRequiredLevel: 3, isActive: true },
+      }).catch(() => null);
+      if (sDoc) createdSkills.push(sDoc.id);
+    }
+    if (createdSkills.length) {
+      await prisma.employeeSkill.create({ data: { tenantId, employeeId: createdEmps[2].id, skillId: createdSkills[0], proficiencyLevel: 5 } }).catch(() => {});
+      await prisma.employeeSkill.create({ data: { tenantId, employeeId: createdEmps[3].id, skillId: createdSkills[1], proficiencyLevel: 5 } }).catch(() => {});
+      await prisma.employeeSkill.create({ data: { tenantId, employeeId: createdEmps[8].id, skillId: createdSkills[2], proficiencyLevel: 4 } }).catch(() => {});
+      await prisma.employeeSkill.create({ data: { tenantId, employeeId: createdEmps[5].id, skillId: createdSkills[3], proficiencyLevel: 4 } }).catch(() => {});
+    }
+    const nineBoxSpecs = [
+      { idx: 0, perf: 3, pot: 3, grid: 'STAR', risk: 'LOW', impact: 'HIGH' },
+      { idx: 2, perf: 3, pot: 2, grid: 'HIGH_PERFORMER', risk: 'LOW', impact: 'HIGH' },
+      { idx: 3, perf: 3, pot: 3, grid: 'STAR', risk: 'MEDIUM', impact: 'HIGH' },
+      { idx: 5, perf: 2, pot: 3, grid: 'HIGH_POTENTIAL', risk: 'LOW', impact: 'MEDIUM' },
+      { idx: 8, perf: 2, pot: 2, grid: 'CORE_PLAYER', risk: 'LOW', impact: 'MEDIUM' },
+    ];
+    for (const nb of nineBoxSpecs) {
+      await prisma.talentAssessment.create({
+        data: {
+          tenantId,
+          employeeId: createdEmps[nb.idx].id,
+          performanceLevel: nb.perf,
+          potentialLevel: nb.pot,
+          nineBoxGrid: nb.grid,
+          flightRisk: nb.risk,
+          impactOfLoss: nb.impact,
+          strengths: ['Execution', 'Domain expertise'],
+          developmentAreas: ['Strategic leadership'],
+          assessedYear: '2026',
+          assessedByUserId: actorOid,
+        },
+      }).catch(() => {});
+    }
+    await prisma.successionPlan.create({
+      data: {
+        tenantId,
+        positionTitle: 'Chief Accountant',
+        department: 'Finance & CNPS',
+        currentIncumbentId: createdEmps[2].id,
+        criticality: 'HIGH',
+        targetReadinessDate: new Date('2027-06-30T00:00:00.000Z'),
+        status: 'ACTIVE',
+      },
+    }).catch(() => {});
+
+    // 21) Compensation Planning (XAF Cycle + Dept Budgets + Recommendations)
+    const compCycle = await prisma.compensationCycle.create({
+      data: {
+        tenantId,
+        name: 'FY 2026 Annual Merit Cycle (XAF)',
+        code: 'COMP-2026-CM',
+        fiscalYear: '2026',
+        effectiveDate: new Date('2027-01-01T00:00:00.000Z'),
+        status: 'PLANNING',
+        totalBudgetAmount: 18000000,
+        currency: 'XAF',
+        overallHikePercent: 8.0,
+      },
+    }).catch(() => null);
+    if (compCycle) {
+      await prisma.departmentBudgetPool.createMany({
+        data: [
+          { tenantId, cycleId: compCycle.id, department: 'Engineering & IT', allocatedBudget: 7500000, spentBudget: 2100000, eligibleHeadcount: 2, averageHikePercent: 9 },
+          { tenantId, cycleId: compCycle.id, department: 'Finance & CNPS', allocatedBudget: 5500000, spentBudget: 1200000, eligibleHeadcount: 2, averageHikePercent: 7.5 },
+          { tenantId, cycleId: compCycle.id, department: 'Sales & Distribution', allocatedBudget: 5000000, spentBudget: 950000, eligibleHeadcount: 2, averageHikePercent: 8 },
+        ],
+      }).catch(() => {});
+      for (const rec of [
+        { idx: 3, pct: 10, rating: 4.6 },
+        { idx: 2, pct: 8, rating: 4.3 },
+        { idx: 5, pct: 7, rating: 4.1 },
+      ]) {
+        const emp = createdEmps[rec.idx];
+        const annual = emp.gross * 12;
+        const hike = Math.round((annual * rec.pct) / 100);
+        await prisma.employeeIncrementRecommendation.create({
+          data: {
+            tenantId,
+            cycleId: compCycle.id,
+            employeeId: emp.id,
+            currentCtc: annual,
+            performanceRating: rec.rating,
+            recommendedPercent: rec.pct,
+            recommendedHikeAmount: hike,
+            newProposedCtc: annual + hike,
+            managerNotes: 'Consistent delivery across Cameroon operations.',
+            status: 'SUBMITTED',
+          },
+        }).catch(() => {});
+      }
+    }
+
+    // 22) Workforce Planning (Headcount Plans + Job Requisitions)
+    await prisma.headcountPlan.createMany({
+      data: [
+        { tenantId, fiscalYear: '2026', department: 'Engineering & IT', approvedHeadcount: 4, budgetedCtcCap: 32000000, notes: 'Add 2 developers in Douala/Yaoundé' },
+        { tenantId, fiscalYear: '2026', department: 'Operations & Logistics', approvedHeadcount: 4, budgetedCtcCap: 22000000, notes: 'Expand Kribi Port shift coverage' },
+      ],
+    }).catch(() => {});
+    await prisma.jobRequisition.createMany({
       data: [
         {
           tenantId,
-          name: 'Cameroon Labour Code Summary (Law 92/007)',
-          type: 'PDF',
-          category: 'Policy',
-          uploadedBy: 'Sonia Mballa',
-          size: '240 KB',
-          url: '/policies',
-          status: 'Active',
-          tags: ['Cameroon', 'Compliance', 'Labour Code'],
+          requisitionNumber: 'REQ-CM-2026-001',
+          title: 'Full Stack Developer (Douala)',
+          department: 'Engineering & IT',
+          numberOfOpenings: 1,
+          budgetedMinCtc: 6000000,
+          budgetedMaxCtc: 9600000,
+          employmentType: 'FULL_TIME',
+          justification: 'Support ERP scaling for enterprise clients.',
+          status: 'APPROVED',
+          currentDepartmentHeadcount: 2,
+          approvedDepartmentBudget: 4,
+          raisedByUserId: actorOid,
         },
         {
           tenantId,
-          name: 'CNPS Monthly Declaration Guide (2026)',
-          type: 'PDF',
-          category: 'Payroll',
-          uploadedBy: 'Jean-Luc Kamdem',
-          size: '180 KB',
-          url: '/payroll',
-          status: 'Active',
-          tags: ['CNPS', 'IRPP', 'XAF'],
-        },
-        {
-          tenantId,
-          name: 'Douala HQ Employee Handbook',
-          type: 'PDF',
-          category: 'Onboarding',
-          uploadedBy: 'Sonia Mballa',
-          size: '310 KB',
-          url: '/policies',
-          status: 'Active',
-          tags: ['Handbook', 'Douala', 'Cameroon'],
+          requisitionNumber: 'REQ-CM-2026-002',
+          title: 'Kribi Field Logistics Coordinator',
+          department: 'Operations & Logistics',
+          numberOfOpenings: 1,
+          budgetedMinCtc: 4200000,
+          budgetedMaxCtc: 6000000,
+          employmentType: 'FULL_TIME',
+          justification: 'Morning port dispatch coverage.',
+          status: 'SUBMITTED',
+          currentDepartmentHeadcount: 2,
+          approvedDepartmentBudget: 4,
+          raisedByUserId: actorOid,
         },
       ],
-    });
+    }).catch(() => {});
 
-    // 14) Draft Payroll Run for Current Month (with real CM IRPP/CNPS calculations)
+    // 23) Training (POSH & Safety) + Assignments
+    const c1 = await prisma.trainingCourse.create({
+      data: {
+        tenantId,
+        code: 'CM-POSH-2026',
+        title: 'Workplace Respect & Anti-Harassment (POSH)',
+        category: 'Compliance',
+        description: 'Mandatory annual workplace dignity & reporting policy training.',
+        durationMinutes: 45,
+        isMandatory: true,
+        targetDepartments: [],
+        passScorePercent: 80,
+      },
+    }).catch(() => null);
+    const c2 = await prisma.trainingCourse.create({
+      data: {
+        tenantId,
+        code: 'CM-HSE-2026',
+        title: 'CNPS Health & Port Safety Orientation',
+        category: 'Safety',
+        description: 'Occupational safety standards for Douala & Kribi field teams.',
+        durationMinutes: 60,
+        isMandatory: true,
+        targetDepartments: ['Operations & Logistics'],
+        passScorePercent: 85,
+      },
+    }).catch(() => null);
+    if (c1) {
+      for (let i = 0; i < 6; i += 1) {
+        await prisma.trainingAssignment.create({
+          data: {
+            tenantId,
+            courseId: c1.id,
+            employeeId: createdEmps[i].id,
+            dueDate: isoDateDaysAgo(-14),
+            status: i < 3 ? 'COMPLETED' : 'IN_PROGRESS',
+            completedAt: i < 3 ? isoDateDaysAgo(3) : null,
+            score: i < 3 ? 92 : null,
+          },
+        }).catch(() => {});
+      }
+    }
+    if (c2) {
+      await prisma.trainingAssignment.create({
+        data: { tenantId, courseId: c2.id, employeeId: createdEmps[8].id, dueDate: isoDateDaysAgo(-10), status: 'COMPLETED', completedAt: isoDateDaysAgo(2), score: 95 },
+      }).catch(() => {});
+    }
+
+    // 24) Policy Center Documents + HR Letters (14 Templates + 2 Issued Letters) + PayslipTemplate + Expenses/Loans
+    await prisma.policyDocument.createMany({
+      data: [
+        { tenantId, title: 'Cameroon Leave & Attendance Policy', category: 'LEAVE_ATTENDANCE', region: 'CM', source: 'MANUAL', summary: 'Mon–Fri WAT work week, 24 annual earned days, CNPS-compliant sick leave.', status: 'PUBLISHED', uploadedByUserId: actorOid },
+        { tenantId, title: 'Workplace Conduct & Anti-Harassment Policy', category: 'LEAVE_ATTENDANCE', region: 'CM', source: 'MANUAL', summary: 'Zero-tolerance code of conduct across Douala, Yaoundé, and Kribi offices.', status: 'PUBLISHED', uploadedByUserId: actorOid },
+      ],
+    }).catch(() => {});
+
+    for (const tpl of DEFAULT_LETTER_TEMPLATES) {
+      await prisma.hrTemplate.create({
+        data: {
+          tenantId,
+          type: 'LETTER',
+          code: tpl.code,
+          name: tpl.name,
+          description: tpl.description,
+          isDefault: tpl.isDefault,
+          config: tpl.config as any,
+        },
+      }).catch(() => {});
+    }
+    await prisma.issuedLetter.createMany({
+      data: [
+        {
+          tenantId,
+          referenceNo: 'LTR-OFFER-2026-0001',
+          letterType: 'OFFER',
+          title: 'Offer Letter',
+          subject: 'Offer of Employment - Senior Software Engineer',
+          bodyHtml: `<div style="font-family:Georgia,serif;padding:24px;"><h2>Cameroon Tech & Logistics SARL</h2><p>Dear Marie-Claire,</p><p>We are pleased to offer you the position of <strong>Senior Software Engineer</strong> in Douala at <strong>850,000 XAF/month</strong>.</p></div>`,
+          employeeId: createdEmps[3].id,
+          employeeName: createdEmps[3].name,
+          employeeCode: createdEmps[3].code,
+          recipientEmail: 'marie.nguema@camtech-cm.demo',
+          status: 'ISSUED',
+          issuedByUserId: actorOid,
+        },
+        {
+          tenantId,
+          referenceNo: 'LTR-CONFIRMATION-2026-0002',
+          letterType: 'CONFIRMATION',
+          title: 'Confirmation Letter',
+          subject: 'Confirmation of Employment - Chief Accountant',
+          bodyHtml: `<div style="font-family:Georgia,serif;padding:24px;"><h2>Cameroon Tech & Logistics SARL</h2><p>Dear Jean-Luc,</p><p>Your employment as <strong>Chief Accountant</strong> is hereby confirmed effective immediately.</p></div>`,
+          employeeId: createdEmps[2].id,
+          employeeName: createdEmps[2].name,
+          employeeCode: createdEmps[2].code,
+          recipientEmail: 'jeanluc.kamdem@camtech-cm.demo',
+          status: 'ISSUED',
+          issuedByUserId: actorOid,
+        },
+      ],
+    }).catch(() => {});
+
+    await prisma.payslipTemplate.create({
+      data: {
+        tenantId,
+        name: 'Cameroon XAF Payslip',
+        layout: 'DETAILED',
+        companyName: 'Cameroon Tech & Logistics SARL',
+        showOt: true,
+        showClaims: true,
+        showPfEsic: true,
+        showYtd: true,
+        footerNote: 'Generated in XAF (FCFA) — CNPS / IRPP / CAC / CFC / RAV / TDL / FNE.',
+        isDefault: true,
+      },
+    }).catch(() => {});
+
+    await prisma.expenseClaim.createMany({
+      data: [
+        { tenantId, employeeId: createdEmps[5].id, category: 'TRAVEL', amount: 45000, claimDate: isoDateDaysAgo(3), description: 'Douala → Yaoundé client travel', status: 'PENDING' },
+        { tenantId, employeeId: createdEmps[8].id, category: 'FUEL', amount: 30000, claimDate: isoDateDaysAgo(6), description: 'Kribi port fleet fuel reimbursement', status: 'APPROVED', approvedByUserId: actorOid, approvedAt: isoDateDaysAgo(4) },
+      ],
+    }).catch(() => {});
+
+    const curMonthStr = `${new Date().getUTCFullYear()}-${String(new Date().getUTCMonth() + 1).padStart(2, '0')}`;
+    await prisma.employeeLoan.create({
+      data: {
+        tenantId,
+        employeeId: createdEmps[4].id,
+        loanType: 'SALARY_ADVANCE',
+        principal: 150000,
+        emiAmount: 50000,
+        tenureMonths: 3,
+        remainingBalance: 100000,
+        emisPaid: 1,
+        startMonth: curMonthStr,
+        status: 'ACTIVE',
+        notes: '3-month salary advance approved by Finance Douala.',
+      },
+    }).catch(() => {});
+
+    // 25) Approvals Queue
+    await prisma.approvalRequest.createMany({
+      data: [
+        {
+          tenantId,
+          type: 'LEAVE',
+          status: 'PENDING',
+          currentLevel: 1,
+          maxLevel: 2,
+          requesterId: actorOid,
+          orgUnitId: orgByDept['Sales & Distribution'] || rootOrg.id,
+          payload: { employeeName: createdEmps[6].name, summary: 'Casual Leave (2 days) — Personal administrative appointment', department: 'Sales & Distribution' },
+        },
+        {
+          tenantId,
+          type: 'EMPLOYEE_CHANGE',
+          status: 'PENDING',
+          currentLevel: 1,
+          maxLevel: 1,
+          requesterId: actorOid,
+          orgUnitId: orgByDept['Engineering & IT'] || rootOrg.id,
+          payload: { employeeName: createdEmps[4].name, summary: 'Shift change request to Douala General Shift (WAT)', department: 'Engineering & IT' },
+        },
+      ],
+    }).catch(() => {});
+
+    // 26) Separations (1 active notice case) + Draft F&F Settlement
+    const sepReq = await prisma.separationRequest.create({
+      data: {
+        tenantId,
+        employeeId: createdEmps[7].id,
+        requesterUserId: actorOid,
+        orgUnitId: orgByDept['Operations & Logistics'] || rootOrg.id,
+        exitType: 'RESIGNATION',
+        reason: 'Relocating to Garoua for family reasons.',
+        submittedAt: isoDateDaysAgo(7),
+        requestedLWD: isoDateDaysAgo(-23),
+        noticePeriodDays: 30,
+        status: 'IN_NOTICE',
+        hrRemark: 'Handover & asset recovery scheduled in Kribi.',
+        checklist: [
+          { label: 'Knowledge transfer complete', done: false },
+          { label: 'Return company phone & badge', done: false },
+          { label: 'CNPS final statement prepared', done: false },
+        ],
+      },
+    }).catch(() => null);
+    if (sepReq) {
+      await prisma.fullAndFinalSettlement.create({
+        data: {
+          tenantId,
+          employeeId: createdEmps[7].id,
+          separationRequestId: sepReq.id,
+          lastWorkingDay: isoDateDaysAgo(-23),
+          yearsOfService: 3.2,
+          pendingSalary: 450000,
+          leaveEncashment: 90000,
+          leaveEncashDays: 6,
+          netPayable: 540000,
+          status: 'DRAFT',
+          notes: 'Draft Cameroon XAF F&F settlement.',
+          createdByUserId: actorOid,
+        },
+      }).catch(() => {});
+    }
+
+    // 27) Draft Payroll Run for Current Month (with real CM IRPP/CNPS calculations)
     const now = new Date();
     const currentPeriod = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     let payrollRunCreated = false;
@@ -799,6 +1414,21 @@ export class DemoDataService {
       console.warn('[demo-data] skipped draft payroll run:', err?.message || err);
     }
 
+    if (actorOid) {
+      await prisma.notification.create({
+        data: {
+          tenantId,
+          userId: actorOid,
+          event: 'SYSTEM',
+          type: 'system',
+          title: 'Cameroon Demo Company Ready',
+          description: 'All HRMS modules populated for Cameroon Tech & Logistics SARL (XAF, Africa/Douala).',
+          relatedPath: '/',
+          isRead: false,
+        },
+      }).catch(() => {});
+    }
+
     return {
       company: 'Cameroon Tech & Logistics SARL',
       country: 'Cameroon (CM)',
@@ -808,16 +1438,25 @@ export class DemoDataService {
       created: {
         employees: createdEmps.length,
         locations: 3,
+        divisions: 3,
         departments: deptNames.length,
         shifts: cmShifts.length,
         holidays: cmHolidays.length,
         leaves: leaveSamples.length,
         attendanceLogs: attendanceCount,
+        fieldVisits: fieldSpecs.length,
+        timesheets: timesheetCount,
         projects: 2,
         tasks: taskSpecs.length,
         assets: assetSpecs.length,
         onboardingHires: 2,
-        documents: 3,
+        documents: docSpecs.length,
+        letterTemplates: DEFAULT_LETTER_TEMPLATES.length,
+        issuedLetters: 2,
+        policies: 2,
+        courses: 2,
+        approvals: 2,
+        separations: sepReq ? 1 : 0,
         payrollRun: payrollRunCreated ? currentPeriod : null,
       },
     };
