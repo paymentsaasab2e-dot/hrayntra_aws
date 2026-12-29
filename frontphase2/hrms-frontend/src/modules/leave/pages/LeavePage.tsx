@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from 'react'
+import Link from 'next/link'
 import { Button } from '@hryantra/ui'
 import { LeaveApplicationDrawer } from '../components/LeaveApplicationDrawer'
 import { LeaveRequestsTable } from '../components/LeaveRequestsTable'
@@ -169,13 +170,13 @@ export function LeavePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-          <a
+          <Link
             href="/roster"
             className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/70 bg-white/80 px-3 text-xs font-semibold text-emerald-700 shadow-sm transition-all hover:bg-white"
           >
             <Grid className="size-3.5" />
             <span>Roster & Shifts</span>
-          </a>
+          </Link>
           {activeTab === 'requests' && (
             <Button variant="outline" size="sm" onClick={handleExport} className="h-9 text-xs">
               <Download className="size-3.5 mr-1" />
