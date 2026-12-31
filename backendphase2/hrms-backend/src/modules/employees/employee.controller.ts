@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { EmployeeService } from './employee.service';
 import { EmployeeChangeService } from './employee-change.service';
+import { Phase1SyncService } from './phase1-sync.service';
 
 export class EmployeeController {
   static async getAll(req: Request, res: Response) {
@@ -53,6 +54,28 @@ export class EmployeeController {
       res.status(200).json(employee);
     } catch (error: any) {
       res.status(400).json({ message: error.message });
+    }
+  }
+
+  static async getSyncSources(req: Request, res: Response) {
+    try {
+      const data = await Phase1SyncService.previewSyncSources(req.orgScope!);
+      res.status(200).json({ success: true, data });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async syncFromPhase1(req: Request, res: Response) {
+    try {
+      const data = await Phase1SyncService.syncToEmsAndPayroll(req.orgScope!, req.body || {});
+      res.status(200).json({
+        success: true,
+        data,
+        message: `Synced: ${data.created} created, ${data.linked} linked, ${data.payrollCreated} payroll profile(s) connected.`,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
     }
   }
 

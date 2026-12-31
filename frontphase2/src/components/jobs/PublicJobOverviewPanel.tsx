@@ -52,9 +52,24 @@ function formatEmploymentType(type?: string | null): string {
 function sanitizeJobHtml(html: string): string {
   return String(html || '')
     .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[^>]*>/gi, '')
+    .replace(/<form[\s\S]*?<\/form>/gi, '')
     .replace(/\s+on\w+="[^"]*"/gi, '')
-    .replace(/\s+on\w+='[^']*'/gi, '');
+    .replace(/\s+on\w+='[^']*'/gi, '')
+    .replace(/\s+on\w+=[^\s>]+/gi, '')
+    .replace(/(href|src)\s*=\s*["']\s*javascript:[^"']*["']/gi, '$1="#"');
+}
+
+function hasRichJdFormatting(html: string): boolean {
+  if (!html) return false;
+  return (
+    /style\s*=\s*["'][^"']*(?:font-family|font-size|background-color|text-align|color|border-left|border-top)/i.test(
+      html,
+    ) || /<(?:table|blockquote|hr)\b/i.test(html)
+  );
 }
 
 function stripHtml(value: string): string {
@@ -118,7 +133,7 @@ export function parseHtmlJobSections(html: string): JobDescriptionSection[] {
 }
 
 const htmlBodyClass =
-  'text-sm text-slate-700 leading-relaxed [&_h1]:text-base [&_h1]:font-bold [&_h1]:text-slate-900 [&_h1]:mt-0 [&_h1]:mb-2 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:uppercase [&_h2]:tracking-wide [&_h2]:text-slate-800 [&_h2]:mt-3 [&_h2]:mb-2 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:text-slate-700 [&_strong]:font-semibold [&_strong]:text-slate-800';
+  'text-sm text-slate-700 leading-relaxed [&_h1]:text-xl [&_h1]:font-bold [&_h1]:text-slate-900 [&_h1]:mt-3 [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-slate-900 [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-slate-900 [&_h3]:mt-3 [&_h3]:mb-1.5 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:text-slate-700 [&_strong]:font-semibold [&_a]:text-sky-600 [&_a]:underline [&_blockquote]:border-l-4 [&_blockquote]:border-sky-500 [&_blockquote]:bg-sky-50 [&_blockquote]:px-4 [&_blockquote]:py-2.5 [&_blockquote]:my-3 [&_blockquote]:rounded-r-lg [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-slate-200 [&_hr]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-50 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_td]:border [&_td]:border-slate-300 [&_td]:px-3 [&_td]:py-2';
 
 function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -148,11 +163,36 @@ export function PublicJobOverviewPanel({ job }: { job: PublicJobOverviewJob }) {
 
   const htmlSource = show('jobDescription') ? (job.description || job.overview || '').trim() : '';
   const hasHtml = /<[^>]+>/.test(htmlSource);
+  const rawVisibility = job.publicFieldVisibility as (Record<string, boolean> & { useRawJdHtml?: boolean }) | null | undefined;
+  const isJdOnlyMode = rawVisibility?.useRawJdHtml === true;
+  const sanitizedFullHtml = useMemo(
+    () => (hasHtml ? sanitizeJobHtml(htmlSource) : ''),
+    [hasHtml, htmlSource],
+  );
+  const renderExactRichJd = hasHtml && (isJdOnlyMode || hasRichJdFormatting(sanitizedFullHtml));
 
   const htmlSections = useMemo(
-    () => (hasHtml ? parseHtmlJobSections(htmlSource) : []),
-    [hasHtml, htmlSource]
+    () => (hasHtml && !renderExactRichJd ? parseHtmlJobSections(htmlSource) : []),
+    [hasHtml, renderExactRichJd, htmlSource]
   );
+
+  // If posted from Job Description only, render the exact formatted HTML created in the editor.
+  if (isJdOnlyMode && show('jobDescription') && htmlSource) {
+    return (
+      <div className="space-y-4">
+        <section className="rounded-xl border border-slate-100 bg-white px-5 py-4 shadow-sm">
+          {hasHtml ? (
+            <div
+              className={htmlBodyClass}
+              dangerouslySetInnerHTML={{ __html: sanitizedFullHtml }}
+            />
+          ) : (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{htmlSource}</p>
+          )}
+        </section>
+      </div>
+    );
+  }
 
   const employmentLabel = show('employmentType') ? formatEmploymentType(job.employmentType) : '';
   const skills = show('skills')
@@ -164,8 +204,8 @@ export function PublicJobOverviewPanel({ job }: { job: PublicJobOverviewJob }) {
     (show('candidateRequirements') && (job.candidateRequirements?.length ?? 0) > 0) ||
     (show('jobDescription') && (job.benefits?.length ?? 0) > 0);
 
-  // Prefer live structured CRM fields when present so apply pages reflect job edits.
-  const useStructuredBody = hasStructuredLists;
+  // Prefer live structured CRM fields when present unless rich formatted JD HTML should render verbatim.
+  const useStructuredBody = hasStructuredLists && !renderExactRichJd;
 
   return (
     <div className="space-y-4">
@@ -191,7 +231,16 @@ export function PublicJobOverviewPanel({ job }: { job: PublicJobOverviewJob }) {
         </div>
       )}
 
-      {!useStructuredBody && hasHtml && htmlSections.length > 0
+      {renderExactRichJd ? (
+        <section className="rounded-xl border border-slate-100 bg-white px-5 py-4">
+          <div
+            className={htmlBodyClass}
+            dangerouslySetInnerHTML={{ __html: sanitizedFullHtml }}
+          />
+        </section>
+      ) : null}
+
+      {!useStructuredBody && !renderExactRichJd && hasHtml && htmlSections.length > 0
         ? htmlSections
             .filter((section) => htmlSectionTitleVisibleOnPortal(section.title, show))
             .map((section, index) => (

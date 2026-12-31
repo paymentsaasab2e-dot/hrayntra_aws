@@ -324,6 +324,9 @@ function stripLeadingRawRoleDetailsHtml(rawHtml) {
 function sanitizePublicJobDescription(rawDescription, job) {
   let source = normalizePublicHtmlEntities(rawDescription).trim();
   if (!source) return null;
+  if (job?.publicFieldVisibility && typeof job.publicFieldVisibility === 'object' && job.publicFieldVisibility.useRawJdHtml === true) {
+    return source;
+  }
   source = stripLeadingRawRoleDetailsHtml(source).trim();
   if (!source) return null;
   const hasStructuredLists =

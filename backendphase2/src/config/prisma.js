@@ -19,6 +19,7 @@ const clientsWithWriteAudit = new WeakSet();
 const clientsWithDashInvalidate = new WeakSet();
 const clientsWithOrphanHeal = new WeakSet();
 const clientsHealingOrphans = new WeakSet();
+const clientsWithTransientRetry = new WeakSet();
 
 /**
  * Harden MongoDB Atlas URLs for flaky networks:
@@ -37,22 +38,73 @@ export function normalizeMongoDatabaseUrl(rawUrl) {
     if (!parsed.searchParams.has('connectTimeoutMS')) {
       parsed.searchParams.set('connectTimeoutMS', '20000');
     }
+    if (!parsed.searchParams.has('socketTimeoutMS')) {
+      parsed.searchParams.set('socketTimeoutMS', '45000');
+    }
+    // Drop idle sockets before Windows/Atlas NAT kills them with os error 10054.
+    if (!parsed.searchParams.has('maxIdleTimeMS')) {
+      parsed.searchParams.set('maxIdleTimeMS', '30000');
+    }
+    if (!parsed.searchParams.has('retryWrites')) {
+      parsed.searchParams.set('retryWrites', 'true');
+    }
     return parsed.toString();
   } catch {
     return value;
   }
 }
 
-/** True when the error is a transient Atlas / DNS / selection timeout. */
+/** True when the error is a transient Atlas / DNS / connection-pool reset error. */
 export function isTransientMongoConnectivityError(error) {
+  const code = String(error?.code || '');
   const message = String(error?.message || error || '');
   return (
+    code === 'P2028' ||
     /Server selection timeout/i.test(message) ||
     /No available servers/i.test(message) ||
     /No such host is known/i.test(message) ||
     /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN/i.test(message) ||
-    /ReplicaSetNoPrimary/i.test(message)
+    /ReplicaSetNoPrimary/i.test(message) ||
+    /os error 10054|forcibly closed by the remote host/i.test(message) ||
+    /Connection pool .* cleared/i.test(message) ||
+    /RetryableWriteError|TransientTransactionError/i.test(message) ||
+    /Transaction with .* has been aborted/i.test(message)
   );
+}
+
+/** Retry once on transient Atlas socket resets / aborted single-op transactions (P2028). */
+function installTransientMongoRetry(client) {
+  if (!client || typeof client.$use !== 'function' || clientsWithTransientRetry.has(client)) {
+    return;
+  }
+  clientsWithTransientRetry.add(client);
+
+  client.$use(async (params, next) => {
+    try {
+      return await next(params);
+    } catch (error) {
+      if (!isTransientMongoConnectivityError(error)) throw error;
+      const code = String(error?.code || '');
+      const msg = String(error?.message || error || '');
+      const isRetryableAction =
+        String(params?.action || '').startsWith('find') ||
+        params?.action === 'aggregate' ||
+        params?.action === 'count' ||
+        params?.action === 'groupBy' ||
+        code === 'P2028' ||
+        /RetryableWriteError|TransientTransactionError|Transaction with .* has been aborted|os error 10054|Connection pool .* cleared/i.test(msg);
+      if (!isRetryableAction) throw error;
+      logger.warn({
+        evt: 'prisma_transient_retry',
+        model: params?.model,
+        action: params?.action,
+        code: code || undefined,
+        message: msg.slice(0, 160),
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      return next(params);
+    }
+  });
 }
 
 function isTenantPrismaWriteLogEnabled() {
@@ -276,6 +328,7 @@ function createClientForUrl(url) {
     },
     log: process.env.NODE_ENV === 'development' ? ['error', 'warn'] : ['error'],
   });
+  installTransientMongoRetry(client);
   installOrphanRelationHeal(client);
   installTenantPrismaWriteAudit(client);
   installDashboardTileInvalidation(client);

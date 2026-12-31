@@ -7,7 +7,9 @@ import { Button, Avatar, Input } from '@hryantra/ui'
 import {
   ArrowLeft,
   BadgeCheck,
+  Banknote,
   Building2,
+  CalendarDays,
   CheckSquare,
   Clock,
   FileText,
@@ -20,6 +22,7 @@ import {
   Laptop,
   History,
   FileEdit,
+  FileSignature,
   SlidersHorizontal,
   HeartHandshake,
   AlertTriangle,
@@ -41,6 +44,9 @@ import { EmployeeDocumentsTab } from '../components/EmployeeDocumentsTab'
 import { EmployeePerformanceTab } from '../components/EmployeePerformanceTab'
 import { EmployeeAssetsTab } from '../components/EmployeeAssetsTab'
 import { EmployeeCompensationTab } from '../components/EmployeeCompensationTab'
+import { EmployeeLeavesTab } from '../components/EmployeeLeavesTab'
+import { EmployeeSalaryTab } from '../components/EmployeeSalaryTab'
+import { GenerateOfferLetterModal } from '../components/GenerateOfferLetterModal'
 import { TaskFormDrawer } from '../../tasks/components/TaskFormDrawer'
 import { useStore } from '@/store/StoreProvider'
 import { api } from '@/shared/api'
@@ -48,15 +54,17 @@ import { notifyDataChanged, useDataSync } from '@/shared/events'
 import { withEmbedQuery } from '@/shared/embedNav'
 import type { Employee } from '../types'
 
-type TabType = 'overview' | 'history' | 'compensation' | 'beneficiaries' | 'tasks' | 'attendance' | 'assets' | 'documents' | 'performance'
+type TabType = 'overview' | 'history' | 'salary' | 'compensation' | 'beneficiaries' | 'tasks' | 'attendance' | 'leaves' | 'assets' | 'documents' | 'performance'
 
 const TAB_CONFIG: { key: TabType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'overview', label: 'Overview', icon: UserRound },
   { key: 'history', label: 'Career History', icon: History },
+  { key: 'salary', label: 'Salary', icon: Banknote },
   { key: 'compensation', label: 'Compensation', icon: Wallet },
   { key: 'beneficiaries', label: 'Family & Nominees', icon: HeartHandshake },
   { key: 'tasks', label: 'Tasks', icon: CheckSquare },
   { key: 'attendance', label: 'Attendance', icon: Clock },
+  { key: 'leaves', label: 'Leaves', icon: CalendarDays },
   { key: 'assets', label: 'Assets', icon: FolderOpen },
   { key: 'documents', label: 'Documents', icon: FileText },
   { key: 'performance', label: 'Performance', icon: Target },
@@ -80,6 +88,7 @@ export function EmployeeProfilePage() {
 
   const [activeTab, setActiveTab] = React.useState<TabType>(() => parseTab(searchParams.get('tab')))
   const [isTaskFormOpen, setIsTaskFormOpen] = React.useState(false)
+  const [isOfferLetterOpen, setIsOfferLetterOpen] = React.useState(false)
   const [isEditOpen, setIsEditOpen] = React.useState(false)
   const [isChangeRequestOpen, setIsChangeRequestOpen] = React.useState(false)
   const [saving, setSaving] = React.useState(false)
@@ -169,6 +178,8 @@ export function EmployeeProfilePage() {
           orgUnitId: raw.orgUnitId || raw.orgUnit?.id || null,
           orgUnitName: raw.orgUnit?.name || null,
           customFields: raw.customFields || {},
+          payrollProfile: raw.payrollProfile || null,
+          compensation: raw.compensation || null,
         })
       } catch {
         if (!cancelled) setFetchedEmployee(null)
@@ -442,6 +453,36 @@ export function EmployeeProfilePage() {
                   Portal Access Active
                 </span>
               )}
+              {(() => {
+                const cf = (employee.customFields || {}) as Record<string, any>
+                const src = String(cf.syncSource || '').toUpperCase()
+                const label =
+                  src === 'PHASE1'
+                    ? 'Source: Phase 1'
+                    : src === 'PLACEMENT'
+                      ? 'Source: Placement'
+                      : src === 'SELECTED_CANDIDATE'
+                        ? 'Source: Selected'
+                        : src === 'TEAM_USER'
+                          ? 'Source: Team'
+                          : src === 'OFFER_LETTER'
+                            ? 'Source: Offer Letter'
+                            : null
+                return (
+                  <>
+                    {label && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200/70">
+                        {label}
+                      </span>
+                    )}
+                    {employee.payrollProfile ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200/70">
+                        Payroll Linked{employee.payrollProfile.countryCode ? ` · ${employee.payrollProfile.countryCode}` : ''}
+                      </span>
+                    ) : null}
+                  </>
+                )
+              })()}
             </div>
 
             <p className="text-xs font-semibold text-slate-700 mt-1">
@@ -475,6 +516,17 @@ export function EmployeeProfilePage() {
             <FileEdit className="size-3.5 text-purple-600 mr-1.5" />
             Request Change
           </Button>
+          {canEdit && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsOfferLetterOpen(true)}
+              className="text-xs h-8 px-3 border-emerald-200 bg-emerald-50/50 text-emerald-700 hover:bg-emerald-50 font-semibold shadow-2xs"
+            >
+              <FileSignature className="size-3.5 text-emerald-600 mr-1.5" />
+              Generate Offer Letter
+            </Button>
+          )}
           {canEdit && (
             <Button 
               variant="outline" 
@@ -612,12 +664,19 @@ export function EmployeeProfilePage() {
           />
         )}
         {activeTab === 'history' && <EmployeeCareerHistoryTab employee={employee} />}
+        {activeTab === 'salary' && (
+          <EmployeeSalaryTab
+            employee={employee}
+            onOpenCompensation={() => handleTabChange('compensation')}
+          />
+        )}
         {activeTab === 'compensation' && (
           <EmployeeCompensationTab employeeId={employee.recordId || employee.id} canEdit={canEdit} />
         )}
         {activeTab === 'beneficiaries' && <EmployeeBeneficiariesTab employee={employee} />}
         {activeTab === 'tasks' && <EmployeeTasksTab employeeId={employee.id} />}
         {activeTab === 'attendance' && <EmployeeAttendanceTab employeeId={employee.id} />}
+        {activeTab === 'leaves' && <EmployeeLeavesTab employee={employee} canEdit={canEdit} />}
         {activeTab === 'assets' && <EmployeeAssetsTab />}
         {activeTab === 'documents' && <EmployeeDocumentsTab employeeId={employee.id} />}
         {activeTab === 'performance' && <EmployeePerformanceTab />}
@@ -633,6 +692,13 @@ export function EmployeeProfilePage() {
         employee={employee}
         isOpen={isChangeRequestOpen}
         onClose={() => setIsChangeRequestOpen(false)}
+      />
+
+      <GenerateOfferLetterModal
+        open={isOfferLetterOpen}
+        employee={employee}
+        onClose={() => setIsOfferLetterOpen(false)}
+        onIssued={() => notifyDataChanged('employees', { employeeId: employee.id, action: 'LETTER_ISSUED' })}
       />
 
       {isEditOpen && (

@@ -56,7 +56,7 @@ export interface CountryPack {
     /** Social / pension style */
     socialEngine: 'IN_PF_ESIC' | 'AE_GPSSA' | 'US_FICA' | 'SG_CPF' | 'RULE_ENGINE' | 'NONE';
     /** Exit benefit style */
-    exitEngine: 'IN_GRATUITY' | 'AE_EOS' | 'US_NONE' | 'SG_NONE' | 'CM_NONE';
+    exitEngine: 'IN_GRATUITY' | 'AE_EOS' | 'US_NONE' | 'SG_NONE' | 'CM_NONE' | 'CM_SEVERANCE';
     defaultTaxRegime?: string;
     localLevyLabel?: string;
   };
@@ -225,7 +225,7 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       cpf: 'SUPPORTED',
       bankFile: 'SUPPORTED',
       yearEndForms: 'ADAPTED',
-      gratuity: 'N/A',
+      gratuity: 'ADAPTED',
       lop: 'SUPPORTED',
       otPay: 'SUPPORTED',
     },
@@ -269,7 +269,7 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       cpf: 'N/A',
       bankFile: 'SUPPORTED',
       yearEndForms: 'ADAPTED',
-      gratuity: 'N/A',
+      gratuity: 'ADAPTED',
       lop: 'SUPPORTED',
       otPay: 'SUPPORTED',
     },
@@ -285,7 +285,10 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       'CNPS family benefits 7% / 5.65% agri / 3.7% teacher (cap 750,000 XAF)',
       'CNPS work accident 1.75% (A) / 2.5% (B) / 5% (C) uncapped',
       'IRPP progressive 10%/15%/25%/35% + CAC 10% + CFC 1% EE (round down to 10) / 1.5% ER + FNE 1% ER + RAV + TDL',
-      'Bilingual FR+EN payslips (XAF, 0 decimals)',
+      'Seniority bonus: 4% after 2 yrs, +2%/yr thereafter (confirm base: basic vs category min wage)',
+      'Severance / gratuity (DRAFT — Labour Code): 20%/yr (1–5y), 25%/yr (6–10y), 30%/yr (11–15y), 35%/yr (16–20y), 40%/yr (21+y) after 2 yrs continuous service',
+      'Statutory leave baseline: 24 annual working days/yr (+ extra for seniority/mothers — confirm policy)',
+      'Bilingual FR+EN payslips supported (English default, XAF, 0 decimals)',
     ],
     params: {
       basicPercentOfGross: 0.7,
@@ -293,7 +296,7 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       otMultiplierDefault: 1.2,
       taxEngine: 'RULE_ENGINE',
       socialEngine: 'RULE_ENGINE',
-      exitEngine: 'CM_NONE',
+      exitEngine: 'CM_SEVERANCE',
       defaultTaxRegime: 'CM_IRPP_2026',
       localLevyLabel: 'RAV / TDL / CFC',
     },
@@ -317,7 +320,7 @@ export const COUNTRY_PACKS: Record<PayrollCountryCode, CountryPack> = {
       cpf: 'N/A',
       bankFile: 'SUPPORTED',
       yearEndForms: 'ADAPTED',
-      gratuity: 'N/A',
+      gratuity: 'ADAPTED',
       lop: 'SUPPORTED',
       otPay: 'SUPPORTED',
     },

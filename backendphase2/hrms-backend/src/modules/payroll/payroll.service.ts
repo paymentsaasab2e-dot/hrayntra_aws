@@ -12,8 +12,10 @@ import {
   buildStatutoryDue,
   calculateEmployeePayroll,
   DEFAULT_ENGINE_TABLES,
+  PAY_ITEM_CODES,
   runPreApprovalChecks,
   type EngineEmployeeResult,
+  type PayItemCode,
   type SiteConfig,
 } from './engine';
 
@@ -902,9 +904,38 @@ export class PayrollService {
           status: 'DRAFT',
         };
 
-        const basicFromMeta = Number(profileMeta.basicAmount || 0);
-        const baseVal = basicFromMeta > 0 ? basicFromMeta : monthlyBasic;
-        const transportVal = Math.max(0, round2(monthlyGrossBase - baseVal));
+        // Pass each assigned salary structure earning component individually (never lump ADDITIONAL into TRANSPORT)
+        const engineItems: Partial<Record<PayItemCode, number>> = {};
+        const validItemSet = new Set<string>(PAY_ITEM_CODES as readonly string[]);
+        const mapToEngineCode = (rawCode: string): PayItemCode => {
+          const c = rawCode.toUpperCase();
+          if (validItemSet.has(c)) return c as PayItemCode;
+          if (c === 'BASIC') return 'BASE';
+          if (c === 'SURSALAIRE' || c === 'SPECIAL' || c === 'ALLOWANCE') return 'ADDITIONAL';
+          if (c === 'CONVEYANCE') return 'TRANSPORT';
+          if (c === 'HRA') return 'HOUSING';
+          return 'ADDITIONAL';
+        };
+        const snapLines = Array.isArray(snapObj?.lines) ? (snapObj.lines as any[]) : [];
+        const snapEarnings = snapLines.filter((l) => l?.section === 'EARNING' && Number(l?.monthly || 0) > 0);
+        if (snapEarnings.length > 0) {
+          for (const sl of snapEarnings) {
+            const code = mapToEngineCode(String(sl.code || ''));
+            engineItems[code] = round2(Number(engineItems[code] || 0) + Number(sl.monthly || 0));
+          }
+          if (Number(profileMeta.basicAmount || 0) > 0) {
+            engineItems.BASE = Number(profileMeta.basicAmount);
+          }
+        } else {
+          const basicFromMeta = Number(profileMeta.basicAmount || 0);
+          const baseVal = basicFromMeta > 0 ? basicFromMeta : monthlyBasic;
+          const transportVal = Math.max(0, round2(monthlyGrossBase - baseVal));
+          engineItems.BASE = baseVal;
+          if (transportVal > 0) engineItems.TRANSPORT = transportVal;
+        }
+        if (arrearsAmount > 0) {
+          engineItems.SALARY_REMINDER = round2(Number(engineItems.SALARY_REMINDER || 0) + arrearsAmount);
+        }
 
         engineResultForEmp = calculateEmployeePayroll(
           {
@@ -920,11 +951,7 @@ export class PayrollService {
             account: emp.payrollProfile?.bankAccount || null,
           },
           {
-            items: {
-              BASE: baseVal,
-              ...(transportVal > 0 ? { TRANSPORT: transportVal } : {}),
-              ...(arrearsAmount > 0 ? { SALARY_REMINDER: arrearsAmount } : {}),
-            },
+            items: engineItems,
             unpaidDays: lopDays,
             hours: otHours > 0 ? { OT1: otHours } : undefined,
             benefitInKind: Number(profileMeta.benefitInKind || 0),
@@ -992,6 +1019,10 @@ export class PayrollService {
           totalPayable: engineResultForEmp.totalPayable,
           clientDue: engineResultForEmp.clientDue,
           provision: engineResultForEmp.provision,
+          payrollClientId: profileMeta.payrollClientId || null,
+          payrollClientName: profileMeta.payrollClientName || profileMeta.companyName || null,
+          companyName: site.companyName,
+          siteName: site.siteName,
           calcLines: engineResultForEmp.calcLines,
         };
       } else {
@@ -1256,6 +1287,31 @@ export class PayrollService {
       },
     });
 
+    // Item 6: Auto-generate & store full printable HTML payslip for every employee in the run
+    let payslipsGenerated = 0;
+    const runSlips: any[] = Array.isArray((run as any).payslips) ? (run as any).payslips : [];
+    try {
+      const { PayrollAdvancedService } = await import('./payroll-advanced.service');
+      for (const slip of runSlips) {
+        try {
+          await PayrollAdvancedService.generatePayslipHtml(tenantId, slip.id);
+          payslipsGenerated++;
+        } catch (err: any) {
+          logger.warn('payroll.payslip.autogen_failed', { tenantId, runId: run.id, payslipId: slip.id, error: err?.message });
+        }
+      }
+      if (payslipsGenerated > 0) {
+        summary.payslipsGenerated = payslipsGenerated;
+        summary.payslipsReady = payslipsGenerated === runSlips.length;
+        await prisma.payrollRun.update({
+          where: { id: run.id },
+          data: { summary },
+        });
+      }
+    } catch (err: any) {
+      logger.warn('payroll.payslip.autogen_batch_failed', { tenantId, runId: run.id, error: err?.message });
+    }
+
     await prisma.payrollAuditLog.create({
       data: {
         tenantId,
@@ -1263,12 +1319,27 @@ export class PayrollService {
         period,
         entityId: run.id,
         actorId: opts?.runByUserId,
-        detail: { code, runType, employeeCount: employees.length, totalNet, held: heldEmployeeIds.length },
+        detail: {
+          code,
+          runType,
+          employeeCount: employees.length,
+          payslipsGenerated,
+          totalNet,
+          held: heldEmployeeIds.length,
+        },
       },
     });
 
-    logger.info('payroll.run.completed', { tenantId, period, code, runType, employees: employees.length, totalNet });
-    return run;
+    logger.info('payroll.run.completed', {
+      tenantId,
+      period,
+      code,
+      runType,
+      employees: employees.length,
+      payslipsGenerated,
+      totalNet,
+    });
+    return { ...run, payslipsGenerated };
   }
 
   static async listRuns(tenantId: string) {
@@ -1285,14 +1356,347 @@ export class PayrollService {
       include: {
         payslips: {
           include: {
-            employee: { select: { id: true, firstName: true, lastName: true, employeeId: true, department: true } },
+            employee: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                employeeId: true,
+                department: true,
+                designation: true,
+                joiningDate: true,
+                customFields: true,
+                location: { select: { name: true } },
+                compensation: { select: { anchorType: true, anchorValue: true } },
+              },
+            },
           },
           orderBy: { netPay: 'desc' },
         },
       },
     });
     if (!run) throw new Error('Payroll run not found');
-    return run;
+
+    // Enrich each payslip with full Africa Access-style register columns (real DB data).
+    const [year, month] = periodParts(run.period).year
+      ? [periodParts(run.period).year, periodParts(run.period).month]
+      : [new Date().getUTCFullYear(), new Date().getUTCMonth() + 1];
+    const calDays = daysInMonth(year, month);
+    const monthStart = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0, 0));
+    const monthEnd = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+    const empIds = run.payslips.map((p) => p.employeeId).filter(Boolean);
+
+    const [tenantDoc, revisions, leaves, attendance] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }).catch(() => null),
+      empIds.length
+        ? prisma.salaryRevision
+            .findMany({
+              where: { tenantId, employeeId: { in: empIds } },
+              orderBy: { effectiveFrom: 'desc' },
+            })
+            .catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
+      empIds.length
+        ? prisma.leave
+            .findMany({
+              where: {
+                employeeId: { in: empIds },
+                status: 'APPROVED',
+                startDate: { lte: monthEnd },
+                endDate: { gte: monthStart },
+              },
+            })
+            .catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
+      empIds.length
+        ? prisma.attendance
+            .findMany({
+              where: {
+                employeeId: { in: empIds },
+                date: { gte: monthStart, lte: monthEnd },
+              },
+              select: { employeeId: true, status: true },
+            })
+            .catch(() => [] as any[])
+        : Promise.resolve([] as any[]),
+    ]);
+
+    const latestRevByEmp = new Map<string, any>();
+    for (const r of revisions) {
+      if (!latestRevByEmp.has(r.employeeId)) latestRevByEmp.set(r.employeeId, r);
+    }
+
+    const absentByEmp = new Map<string, number>();
+    const presentByEmp = new Map<string, number>();
+    for (const a of attendance) {
+      const st = String(a.status || '').toUpperCase();
+      if (st === 'ABSENT') {
+        absentByEmp.set(a.employeeId, (absentByEmp.get(a.employeeId) || 0) + 1);
+      } else if (st === 'PRESENT' || st === 'LATE' || st === 'HALFDAY') {
+        presentByEmp.set(a.employeeId, (presentByEmp.get(a.employeeId) || 0) + (st === 'HALFDAY' ? 0.5 : 1));
+      }
+    }
+
+    const leaveDaysByEmp = new Map<string, { annual: number; unpaid: number; notes: string[] }>();
+    const fmtShortDate = (d: Date) =>
+      `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    for (const lv of leaves) {
+      const s = lv.startDate > monthStart ? lv.startDate : monthStart;
+      const e = lv.endDate < monthEnd ? lv.endDate : monthEnd;
+      const overlap = Math.max(0, Math.floor((e.getTime() - s.getTime()) / 86_400_000) + 1);
+      const bucket = leaveDaysByEmp.get(lv.employeeId) || { annual: 0, unpaid: 0, notes: [] };
+      const t = String(lv.type || '').toUpperCase();
+      if (t === 'LOSS_OF_PAY') {
+        bucket.unpaid += overlap;
+      } else {
+        bucket.annual += overlap;
+        bucket.notes.push(
+          `${t === 'EARNED' ? 'Annual leave' : t === 'SICK' ? 'Sick leave' : 'Leave'} from ${fmtShortDate(lv.startDate)} to ${fmtShortDate(lv.endDate)}.`
+        );
+      }
+      leaveDaysByEmp.set(lv.employeeId, bucket);
+    }
+
+    const summary = (run.summary || {}) as Record<string, any>;
+    const engineByEmp = (summary.engineByEmployee || {}) as Record<string, any>;
+    const payrollProfilesForRun = await prisma.employeePayrollProfile
+      .findMany({
+        where: { tenantId },
+        select: { employeeId: true, taxIds: true },
+      })
+      .catch(() => []);
+    const clientByEmp = new Map<string, { id: string | null; name: string | null }>();
+    for (const pr of payrollProfilesForRun as any[]) {
+      const m = (pr.taxIds || {}) as Record<string, any>;
+      clientByEmp.set(pr.employeeId, {
+        id: m.payrollClientId || null,
+        name: m.payrollClientName || m.companyName || null,
+      });
+    }
+
+    const masterRows = run.payslips.map((p: any, idx: number) => {
+      const emp = p.employee || {};
+      const cf = (emp.customFields || {}) as Record<string, any>;
+      const eng = engineByEmp[p.employeeId] || {};
+      const rev = latestRevByEmp.get(p.employeeId) || null;
+      const lvInfo = leaveDaysByEmp.get(p.employeeId) || { annual: 0, unpaid: 0, notes: [] };
+      const absentDays = absentByEmp.get(p.employeeId) || 0;
+      const presentDays = presentByEmp.get(p.employeeId) || 0;
+
+      // Determine contract monthly salary vs previous salary / increase
+      const comp = emp.compensation;
+      const contractMonthly = comp
+        ? comp.anchorType === 'ANNUAL_CTC'
+          ? round2(comp.anchorValue / 12)
+          : round2(comp.anchorValue)
+        : round2(p.monthlyGross || 0);
+      const previousSalary = rev ? round2((rev.previousCtc || 0) / 12) : 0;
+      const increaseAmount = rev ? round2(rev.monthlyDiff || 0) : 0;
+
+      // Separate social/CNPS vs taxes & funds using real payslip breakdown lines
+      const lines = Array.isArray(p.lines) ? p.lines : [];
+      let cnpsEe = 0;
+      let cnpsEr = 0;
+      let otherTaxAndFunds = 0;
+      for (const l of lines) {
+        const code = String(l?.code || '').toUpperCase();
+        const name = String(l?.name || '').toUpperCase();
+        const amt = Number(l?.amount || 0);
+        const sec = String(l?.section || '').toUpperCase();
+        if (sec === 'DEDUCTION' || sec === 'EMPLOYER_CONTRIBUTION') {
+          const isCnps = /CNPS|PF|PENSION|SOCIAL|EPF|ESIC|RPS/.test(code) || /CNPS|PENSION|SOCIAL|EPF|ESIC/.test(name);
+          if (isCnps) {
+            if (sec === 'EMPLOYER_CONTRIBUTION') cnpsEr = round2(cnpsEr + amt);
+            else cnpsEe = round2(cnpsEe + amt);
+          } else {
+            otherTaxAndFunds = round2(otherTaxAndFunds + amt);
+          }
+        }
+      }
+
+      // Fallback if older slip had no tagged section lines
+      if (lines.length === 0 || (cnpsEe === 0 && cnpsEr === 0 && otherTaxAndFunds === 0)) {
+        cnpsEr = round2(Number(eng.erCharges || 0) + Number(eng.flatSocial || 0));
+        otherTaxAndFunds = round2(
+          Number(p.tds || 0) + Number(p.professionalTax || 0) + Number(p.lwf || 0) + Number(eng.flatTax || 0)
+        );
+      }
+
+      const insuranceAmount = round2(Number(eng.insurance || 0));
+      const marginAmount = round2(Number(eng.margin || 0));
+      const vatAmount = round2(Number(eng.vat || 0));
+      const allowancesBonuses = round2(Number(p.statutoryBonus || 0) + Number(p.claimsAmount || 0) + Number(p.arrearsAmount || 0));
+      const extraPay = round2(Number(p.otPay || 0) + Number(p.claimsAmount || 0) + Number(p.arrearsAmount || 0));
+      const extraDays = Number(p.otHours || 0) >= 8 ? round2(Number(p.otHours) / 8) : 0;
+      const lopDays = round2(Math.max(Number(p.lopDays || 0), lvInfo.unpaid));
+      const daysBasis = Number(eng.daysBasis || calDays);
+      const paidSalaryDays =
+        eng.paidDays !== undefined && eng.paidDays !== null
+          ? round2(Number(eng.paidDays) + extraDays)
+          : round2(Math.max(0, daysBasis - absentDays - lopDays + extraDays));
+
+      const cnpsTotal = round2(cnpsEe + cnpsEr);
+      const advancesDeducted = round2(Number(p.emiDeduction || 0));
+      const netSalary = round2(Number(p.netPay || 0));
+      const payrollCost = round2(
+        eng.payrollCost && Number(eng.payrollCost) > 0
+          ? Number(eng.payrollCost)
+          : netSalary + cnpsTotal + otherTaxAndFunds + insuranceAmount
+      );
+      const totalPayable = round2(payrollCost + marginAmount + vatAmount);
+      const nationality =
+        cf.nationality ||
+        (cf.country === 'Cameroon' || eng.country === 'CM'
+          ? 'Cameroonian'
+          : cf.country === 'Chad' || eng.country === 'TD'
+            ? 'Chadian'
+            : cf.country === 'India' || eng.country === 'IN'
+              ? 'Indian'
+              : cf.country || eng.country || '—');
+      const locationName = emp.location?.name || eng.siteName || '—';
+      const remarksParts = [...lvInfo.notes];
+      if (p.onHold) remarksParts.push(`ON HOLD${p.holdReason ? `: ${p.holdReason}` : ''}`);
+      if (advancesDeducted > 0) remarksParts.push(`Advance/EMI deducted`);
+
+      const snapLinesArr = Array.isArray((comp?.computedSnapshot as any)?.lines)
+        ? ((comp?.computedSnapshot as any).lines as any[])
+        : [];
+      const findEarning = (re: RegExp) =>
+        round2(
+          snapLinesArr
+            .filter((l: any) => l?.section === 'EARNING' && re.test(`${l?.code || ''} ${l?.name || ''}`))
+            .reduce((acc: number, l: any) => acc + Number(l?.monthly || 0), 0)
+        );
+      const basicSalary = findEarning(/\b(BASE|BASIC|SALAIRE DE BASE)\b/i);
+      const additionalSalary = findEarning(/\b(ADDITIONAL|SURSALAIRE|SPECIAL)\b/i);
+      const transportAllowance = findEarning(/\b(TRANSPORT|CONVEYANCE)\b/i);
+      const seniorityBonus = round2(
+        Number(
+          eng.seniority ??
+            lines.find((l: any) => String(l?.code || '').toUpperCase() === 'SENIORITY')?.amount ??
+            0
+        )
+      );
+
+      let cnpsPensionEe = 0;
+      let irpp = 0;
+      let cac = 0;
+      let cfcEe = 0;
+      let rav = 0;
+      let tdl = 0;
+      let otherEe = 0;
+      let cnpsPensionEr = 0;
+      let cnpsFamilyEr = 0;
+      let workAccidentEr = 0;
+      let cfcEr = 0;
+      let fneEr = 0;
+      let otherEr = 0;
+
+      for (const l of lines) {
+        const c = String(l?.code || '').toUpperCase();
+        const nm = String(l?.name || '').toUpperCase();
+        const amt = round2(Number(l?.amount || 0));
+        const sec = String(l?.section || '').toUpperCase();
+        if (sec === 'DEDUCTION') {
+          if (/CM_PVID|CNPS_EE|PVID_EE/.test(c) || /CNPS PENSION/.test(nm)) cnpsPensionEe = round2(cnpsPensionEe + amt);
+          else if (/IRPP|TDS/.test(c) || /IRPP|INCOME TAX/.test(nm)) irpp = round2(irpp + amt);
+          else if (/CAC/.test(c) || /COUNCIL SURCHARGE|\bCAC\b/.test(nm)) cac = round2(cac + amt);
+          else if (/CFC/.test(c) || /CREDIT FONCIER|CRÉDIT FONCIER/.test(nm)) cfcEe = round2(cfcEe + amt);
+          else if (/RAV/.test(c) || /AUDIOVISUAL|\bRAV\b/.test(nm)) rav = round2(rav + amt);
+          else if (/TDL/.test(c) || /LOCAL DEVELOPMENT|\bTDL\b/.test(nm)) tdl = round2(tdl + amt);
+          else if (!/EMI|LOAN|LOP/.test(c)) otherEe = round2(otherEe + amt);
+        } else if (sec === 'EMPLOYER_CONTRIBUTION') {
+          if (/PVID|CNPS_ER|PENSION/.test(c) || /CNPS PENSION/.test(nm)) cnpsPensionEr = round2(cnpsPensionEr + amt);
+          else if (/CM_PF|\bPF\b|FAMILY/.test(c) || /FAMILY BENEFIT/.test(nm)) cnpsFamilyEr = round2(cnpsFamilyEr + amt);
+          else if (/CM_AT|\bAT\b|ACCIDENT/.test(c) || /WORK ACCIDENT/.test(nm)) workAccidentEr = round2(workAccidentEr + amt);
+          else if (/CFC/.test(c) || /CREDIT FONCIER|CRÉDIT FONCIER/.test(nm)) cfcEr = round2(cfcEr + amt);
+          else if (/FNE/.test(c) || /EMPLOYMENT FUND|\bFNE\b/.test(nm)) fneEr = round2(fneEr + amt);
+          else otherEr = round2(otherEr + amt);
+        }
+      }
+      const totalEeDeductions = round2(cnpsPensionEe + irpp + cac + cfcEe + rav + tdl + otherEe + advancesDeducted);
+      const totalErContributions = round2(cnpsPensionEr + cnpsFamilyEr + workAccidentEr + cfcEr + fneEr + otherEr);
+      const otherEarnings = round2(
+        Math.max(0, Number(p.monthlyGross || 0) - basicSalary - additionalSalary - transportAllowance - seniorityBonus)
+      );
+
+      return {
+        sn: idx + 1,
+        payslipId: p.id,
+        employeeId: p.employeeId,
+        employeeCode: emp.employeeId || '',
+        name: `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || 'Employee',
+        nationality,
+        location: locationName,
+        designation: emp.designation || emp.department || '—',
+        dateOfIncrease: rev?.effectiveFrom ? new Date(rev.effectiveFrom).toISOString().slice(0, 10) : null,
+        previousSalary,
+        increaseAmount,
+        monthlySalary: contractMonthly,
+        allowancesBonuses,
+        daysInMonth: daysBasis,
+        presentDays,
+        absentDays,
+        lopDays,
+        annualLeaveDays: lvInfo.annual,
+        extraDays,
+        paidSalaryDays,
+        extraPay,
+        grossPay: round2(Number(p.monthlyGross || 0)),
+        netSalary,
+        cnpsEe,
+        cnpsEr,
+        cnpsTotal,
+        taxesAndFunds: otherTaxAndFunds,
+        insuranceAmount,
+        payrollCost,
+        marginAmount,
+        vatAmount,
+        totalPayable,
+        advancesDeducted,
+        netToPayEmployee: netSalary,
+        remarks: remarksParts.join(' '),
+        onHold: Boolean(p.onHold),
+        currency: eng.currency || summary.primaryCurrency || 'INR',
+        clientId: eng.payrollClientId || clientByEmp.get(p.employeeId)?.id || null,
+        clientName: eng.payrollClientName || clientByEmp.get(p.employeeId)?.name || eng.companyName || null,
+        breakdown: {
+          basicSalary,
+          additionalSalary,
+          transportAllowance,
+          seniorityBonus,
+          otherEarnings,
+          cnpsPensionEe,
+          irpp,
+          cac,
+          cfcEe,
+          rav,
+          tdl,
+          otherEe,
+          totalEeDeductions,
+          cnpsPensionEr,
+          cnpsFamilyEr,
+          workAccidentEr,
+          cfcEr,
+          fneEr,
+          otherEr,
+          totalErContributions,
+        },
+      };
+    });
+
+    return {
+      ...run,
+      companyName: tenantDoc?.name || summary.companyName || 'Company',
+      masterSheet: {
+        companyName: tenantDoc?.name || summary.companyName || 'Company',
+        period: run.period,
+        currency: summary.primaryCurrency || 'INR',
+        status: run.status,
+        daysInMonth: calDays,
+        rows: masterRows,
+      },
+    };
   }
 
   static async markRunPaid(tenantId: string, runId: string) {
@@ -1413,9 +1817,17 @@ export class PayrollService {
         }
       : null;
 
-    const ytdNet = round2(payslips.reduce((s, p) => s + (p.netPay || 0), 0));
+    const paidSlips = payslips.filter(
+      (p) => !p.onHold && (p.run?.status === 'PAID' || Boolean(p.run?.paidAt))
+    );
+    const ytdNetPayable = round2(
+      payslips.filter((p) => !p.onHold).reduce((s, p) => s + (p.netPay || 0), 0)
+    );
+    const ytdNetCredited = round2(
+      paidSlips.reduce((s, p) => s + (p.netPay || 0), 0)
+    );
     const ytdGross = round2(payslips.reduce((s, p) => s + (p.monthlyGross || 0), 0));
-    const creditedCount = payslips.filter((p) => p.run?.status === 'PAID' || p.run?.paidAt).length;
+    const creditedCount = paidSlips.length;
     const processedCount = payslips.length;
 
     const timeline: Array<{
@@ -1451,6 +1863,117 @@ export class PayrollService {
 
     const snapshot = (compensation?.computedSnapshot || null) as any;
 
+    // Enrich each monthly payslip with real working days, attendance, late marks, leaves & holidays
+    const validPeriods = Array.from(
+      new Set(payslips.map((p) => String(p.period || '')).filter((p) => /^\d{4}-\d{2}$/.test(p)))
+    );
+    const [attAll, lvAll, holAll] = validPeriods.length
+      ? await Promise.all([
+          prisma.attendance
+            .findMany({
+              where: { employeeId },
+              select: { date: true, status: true },
+            })
+            .catch(() => [] as any[]),
+          prisma.leave
+            .findMany({
+              where: { employeeId, status: 'APPROVED' },
+              select: { startDate: true, endDate: true, type: true },
+            })
+            .catch(() => [] as any[]),
+          prisma.holiday
+            .findMany({
+              where: { tenantId },
+              select: { date: true },
+            })
+            .catch(() => [] as any[]),
+        ])
+      : [[] as any[], [] as any[], [] as any[]];
+
+    const buildPeriodAttSummary = (period: string, fallbackUnpaid: number) => {
+      if (!/^\d{4}-\d{2}$/.test(period)) {
+        return {
+          daysInMonth: 30,
+          workingDays: 22,
+          presentDays: 0,
+          lateDays: 0,
+          halfDays: 0,
+          absentDays: 0,
+          leaveDays: 0,
+          unpaidDays: fallbackUnpaid,
+          holidays: 0,
+          payableDays: 0,
+        };
+      }
+      const [ys, ms] = period.split('-');
+      const yr = Number(ys);
+      const mo = Number(ms);
+      const dim = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+      const mStart = new Date(Date.UTC(yr, mo - 1, 1, 0, 0, 0, 0));
+      const mEnd = new Date(Date.UTC(yr, mo, 0, 23, 59, 59, 999));
+
+      const holKeys = new Set<string>();
+      for (const h of holAll) {
+        const hd = new Date(h.date);
+        if (hd >= mStart && hd <= mEnd) {
+          holKeys.add(`${hd.getUTCFullYear()}-${String(hd.getUTCMonth() + 1).padStart(2, '0')}-${String(hd.getUTCDate()).padStart(2, '0')}`);
+        }
+      }
+      let workingDays = 0;
+      for (let d = 1; d <= dim; d++) {
+        const dt = new Date(Date.UTC(yr, mo - 1, d));
+        const dow = dt.getUTCDay();
+        const key = `${yr}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        if (dow !== 0 && dow !== 6 && !holKeys.has(key)) workingDays++;
+      }
+
+      let presentDays = 0;
+      let lateDays = 0;
+      let halfDays = 0;
+      let absentDays = 0;
+      for (const a of attAll) {
+        const ad = new Date(a.date);
+        if (ad < mStart || ad > mEnd) continue;
+        const st = String(a.status || '').toUpperCase();
+        if (st === 'PRESENT') presentDays += 1;
+        else if (st === 'LATE') {
+          presentDays += 1;
+          lateDays += 1;
+        } else if (st === 'HALFDAY') {
+          presentDays += 0.5;
+          halfDays += 1;
+        } else if (st === 'ABSENT') {
+          absentDays += 1;
+        }
+      }
+
+      let leaveDays = 0;
+      let unpaidLeaveDays = 0;
+      for (const lv of lvAll) {
+        const s = lv.startDate > mStart ? lv.startDate : mStart;
+        const e = lv.endDate < mEnd ? lv.endDate : mEnd;
+        if (e < s) continue;
+        const overlap = Math.floor((e.getTime() - s.getTime()) / 86_400_000) + 1;
+        if (String(lv.type || '').toUpperCase() === 'LOSS_OF_PAY') unpaidLeaveDays += overlap;
+        else leaveDays += overlap;
+      }
+
+      const unpaidDays = Math.max(unpaidLeaveDays, Number(fallbackUnpaid || 0));
+      const payableDays = Math.max(0, workingDays - absentDays - unpaidDays);
+      return {
+        daysInMonth: dim,
+        workingDays,
+        presentDays: round2(presentDays),
+        lateDays,
+        halfDays,
+        absentDays,
+        leaveDays,
+        unpaidDays,
+        holidays: holKeys.size,
+        payableDays: round2(payableDays),
+      };
+    };
+
     return {
       employee,
       structure: compensation
@@ -1462,12 +1985,26 @@ export class PayrollService {
             currencyCode: compensation.currencyCode,
             anchorType: compensation.anchorType,
             anchorValue: compensation.anchorValue,
+            annualGross:
+              snapshot?.annualGross ??
+              snapshot?.totals?.annualGross ??
+              (compensation.anchorType === 'MONTHLY_GROSS' || compensation.anchorType === 'MONTHLY_CTC'
+                ? round2((compensation.anchorValue || 0) * 12)
+                : compensation.anchorValue),
             annualCtc:
               snapshot?.annualCtc ??
               snapshot?.totals?.annualCtc ??
               (compensation.anchorType === 'MONTHLY_GROSS' || compensation.anchorType === 'MONTHLY_CTC'
                 ? round2((compensation.anchorValue || 0) * 12)
                 : compensation.anchorValue),
+            annualEmployerCost:
+              snapshot?.annualCtc ??
+              snapshot?.totals?.annualCtc ??
+              null,
+            monthlyEmployerCost:
+              snapshot?.monthlyCtc ??
+              snapshot?.totals?.monthlyCtc ??
+              null,
             monthlyGross:
               snapshot?.monthlyGross ??
               snapshot?.totals?.monthlyGross ??
@@ -1482,31 +2019,67 @@ export class PayrollService {
         : null,
       payrollProfile,
       comparison,
-      ytd: { net: ytdNet, gross: ytdGross, creditedCount, processedCount },
+      ytd: {
+        net: ytdNetPayable,
+        netPayable: ytdNetPayable,
+        netCredited: ytdNetCredited,
+        gross: ytdGross,
+        creditedCount,
+        processedCount,
+      },
       timeline: timeline.slice(0, 40),
-      payslips: payslips.map((p) => ({
-        id: p.id,
-        period: p.period,
-        runId: p.runId,
-        runCode: p.run?.code,
-        runType: p.run?.runType,
-        runStatus: p.run?.status,
-        paidAt: p.run?.paidAt,
-        monthlyGross: p.monthlyGross,
-        netPay: p.netPay,
-        lopDays: p.lopDays,
-        lopDeduction: p.lopDeduction,
-        otHours: p.otHours,
-        otPay: p.otPay,
-        claimsAmount: p.claimsAmount,
-        arrearsAmount: p.arrearsAmount,
-        emiDeduction: p.emiDeduction,
-        professionalTax: p.professionalTax,
-        lwf: p.lwf,
-        tds: p.tds,
-        onHold: p.onHold,
-        lines: p.lines,
-      })),
+      payslips: payslips.map((p) => {
+        const lines = Array.isArray(p.lines) ? (p.lines as any[]) : [];
+        const dedLinesSum = lines
+          .filter((l) => l?.section === 'DEDUCTION')
+          .reduce((s, l) => s + Number(l?.amount || 0), 0);
+        const fallbackDed =
+          Number(p.lopDeduction || 0) +
+          Number(p.emiDeduction || 0) +
+          Number(p.professionalTax || 0) +
+          Number(p.lwf || 0) +
+          Number(p.tds || 0) +
+          Number((p as any).otherDeductions || 0);
+        const totalDeductions = round2(dedLinesSum > 0 ? dedLinesSum : fallbackDed);
+        const employerCharges = round2(
+          lines
+            .filter((l) => l?.section === 'EMPLOYER_CONTRIBUTION')
+            .reduce((s, l) => s + Number(l?.amount || 0), 0)
+        );
+        const seniorityBonus = round2(
+          lines
+            .filter((l) => String(l?.code || '').toUpperCase() === 'SENIORITY')
+            .reduce((s, l) => s + Number(l?.amount || 0), 0)
+        );
+        return {
+          id: p.id,
+          period: p.period,
+          runId: p.runId,
+          runCode: p.run?.code,
+          runType: p.run?.runType,
+          runStatus: p.run?.status,
+          paidAt: p.run?.paidAt,
+          monthlyGross: p.monthlyGross,
+          seniorityBonus,
+          otherDeductions: Number((p as any).otherDeductions || 0),
+          totalDeductions,
+          employerCharges,
+          netPay: p.netPay,
+          lopDays: p.lopDays,
+          lopDeduction: p.lopDeduction,
+          otHours: p.otHours,
+          otPay: p.otPay,
+          claimsAmount: p.claimsAmount,
+          arrearsAmount: p.arrearsAmount,
+          emiDeduction: p.emiDeduction,
+          professionalTax: p.professionalTax,
+          lwf: p.lwf,
+          tds: p.tds,
+          onHold: p.onHold,
+          lines: p.lines,
+          attendanceSummary: buildPeriodAttSummary(String(p.period || ''), Number(p.lopDays || 0)),
+        };
+      }),
       revisions,
       loans,
       claims,

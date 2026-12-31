@@ -878,6 +878,44 @@ table tbody td .text-sm {
   text-decoration: underline;
 }
 
+.job-rich-text-editor .job-rte-editor blockquote {
+  border-left: 4px solid #2098c8;
+  background: #f0f9ff;
+  padding: 0.65rem 1rem;
+  margin: 0.75rem 0;
+  color: #0c4a6e;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.job-rich-text-editor .job-rte-editor hr {
+  border: none;
+  border-top: 1px solid #cbd5e1;
+  margin: 1rem 0;
+}
+
+.job-rich-text-editor .job-rte-editor table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+}
+
+.job-rich-text-editor .job-rte-editor th,
+.job-rich-text-editor .job-rte-editor td {
+  border: 1px solid #cbd5e1;
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+
+.job-rich-text-editor .job-rte-editor th {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+.job-rich-text-editor .job-rte-editor s,
+.job-rich-text-editor .job-rte-editor strike {
+  text-decoration: line-through;
+}
+
 /* Candidate drawer - docx-preview (Word layout fidelity) */
 .resume-docx-viewer .resume-docx-body {
   min-height: min(720px, calc(100vh - 14rem));
@@ -934,10 +972,10 @@ table tbody td .text-sm {
   min-width: 0;
 }
 
-/* HRYantra CV GÇö inline text editing on PDF / Word */
+/* HRYantra CV Gï¿½ï¿½ inline text editing on PDF / Word */
 .saasa-docx-editable .docx-preview-resume-wrapper,
 .saasa-docx-editable .docx-preview-resume {
-  /* Keep Word layout from docx-preview GÇö do not restyle structure */
+  /* Keep Word layout from docx-preview Gï¿½ï¿½ do not restyle structure */
 }
 
 .saasa-direct-text-editor {
@@ -1012,7 +1050,7 @@ table tbody td .text-sm {
 }
 
 .saasa-pdf-inplace-line {
-  /* Invisible until edited GÇö avoids double-text / ghosting over the PDF canvas */
+  /* Invisible until edited Gï¿½ï¿½ avoids double-text / ghosting over the PDF canvas */
   color: transparent;
   background: transparent;
   outline: none;
@@ -1023,7 +1061,7 @@ table tbody td .text-sm {
   text-rendering: geometricPrecision;
 }
 
-/* PDF.js-style: invisible until focused/edited GÇö PDF canvas stays visible underneath */
+/* PDF.js-style: invisible until focused/edited Gï¿½ï¿½ PDF canvas stays visible underneath */
 .saasa-pdf-inplace-line.saasa-pdf-inplace-line--focused,
 .saasa-pdf-inplace-line.saasa-pdf-inplace-line--edited,
 .saasa-pdf-inplace-line.saasa-pdf-inplace-line--cleared {

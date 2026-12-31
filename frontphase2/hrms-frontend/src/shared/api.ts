@@ -53,8 +53,12 @@ async function apiFetch(endpoint: string, options: RequestInit & { timeoutMs?: n
   };
 
   const controller = new AbortController();
-  const timeoutMs = customTimeout || 10_000;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutMs = customTimeout || 25_000;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   let response: Response;
   try {
@@ -64,8 +68,14 @@ async function apiFetch(endpoint: string, options: RequestInit & { timeoutMs?: n
       headers,
       signal: fetchOptions.signal || controller.signal,
     });
-  } catch {
-    // Brief retry covers backend restarts / seed windows without wiping the session.
+  } catch (err: any) {
+    // Do NOT retry timeouts — retrying slow DB queries piles onto a struggling Mongo pool.
+    if (timedOut || err?.name === 'AbortError') {
+      throw new Error(
+        `HRMS backend request timed out (${Math.round(timeoutMs / 1000)}s) on ${endpoint}. Please retry.`
+      );
+    }
+    // Brief retry covers genuine backend restarts / brief connection drops.
     if (!retried) {
       clearTimeout(timer);
       await new Promise((r) => setTimeout(r, 600));
@@ -118,6 +128,9 @@ export const api = {
     create: (data: any) => apiFetch('/employees', { method: 'POST', body: JSON.stringify(data) }),
     bulkCreate: (employees: any[]) =>
       apiFetch('/employees/bulk', { method: 'POST', body: JSON.stringify({ employees }), timeoutMs: 120_000 }),
+    getSyncSources: () => apiFetch('/employees/sync-sources', { timeoutMs: 45_000 }),
+    syncFromPhase1: (data?: { sourceKeys?: string[]; backfillPayrollProfiles?: boolean; updateExisting?: boolean }) =>
+      apiFetch('/employees/sync-from-phase1', { method: 'POST', body: JSON.stringify(data || {}), timeoutMs: 90_000 }),
     update: (id: string, data: any) => apiFetch(`/employees/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
     delete: (id: string) => apiFetch(`/employees/${id}`, { method: 'DELETE' }),
 
@@ -480,6 +493,8 @@ export const api = {
     apply: (data: any) => apiFetch('/leaves', { method: 'POST', body: JSON.stringify(data) }),
     getMyLeaves: () => apiFetch('/leaves/my'),
     getBalance: () => apiFetch('/leaves/balance'),
+    getEmployeeBalance: (employeeId: string) =>
+      apiFetch(`/leaves/balance/${encodeURIComponent(employeeId)}`),
     getTeamCalendar: (params?: { department?: string; locationId?: string; year?: number; month?: number }) => {
       const q = new URLSearchParams()
       if (params?.department) q.set('department', params.department)
@@ -888,6 +903,27 @@ export const api = {
     getPlacementCandidates: () => apiFetch('/onboarding/placement-candidates'),
     getById: (id: string) => apiFetch(`/onboarding/${id}`),
     create: (data: any) => apiFetch('/onboarding', { method: 'POST', body: JSON.stringify(data) }),
+    parseOfferLetter: async (file: File) => {
+      const token = readHrmsToken();
+      const base = resolveHrmsApiBase();
+      const form = new FormData();
+      form.append('file', file);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 60_000);
+      try {
+        const response = await fetch(`${base}/onboarding/parse-offer-letter`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: form,
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.message || 'Offer letter extraction failed.');
+        return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     bulkImport: (candidates: any[], source = 'BULK_IMPORT') =>
       apiFetch('/onboarding/bulk', { method: 'POST', body: JSON.stringify({ candidates, source }), timeoutMs: 120_000 }),
     update: (id: string, data: any) => apiFetch(`/onboarding/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -990,6 +1026,28 @@ export const api = {
       apiFetch('/compliance/accept', { method: 'POST', body: JSON.stringify({ documentId, metadata }) }),
     acceptAll: () =>
       apiFetch('/compliance/accept-all', { method: 'POST' }),
+    createDocument: (data: {
+      type: string
+      title: string
+      version?: string
+      content: string
+      summary?: string
+      effectiveDate?: string
+      isMandatory?: boolean
+      isActive?: boolean
+    }) => apiFetch('/compliance/documents', { method: 'POST', body: JSON.stringify(data) }),
+    updateDocument: (documentId: string, data: {
+      title?: string
+      content?: string
+      summary?: string
+      effectiveDate?: string
+      isMandatory?: boolean
+      isActive?: boolean
+    }) => apiFetch(`/compliance/documents/${documentId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteDocument: (documentId: string) =>
+      apiFetch(`/compliance/documents/${documentId}`, { method: 'DELETE' }),
+    seedPack: (pack: 'STANDARD' | 'CM' | 'IN') =>
+      apiFetch('/compliance/seed-pack', { method: 'POST', body: JSON.stringify({ pack }) }),
     publishNewVersion: (documentId: string, data: { newVersion: string; title?: string; content?: string; summary?: string; effectiveDate?: string; isMandatory?: boolean }) =>
       apiFetch(`/compliance/documents/${documentId}/publish-version`, { method: 'POST', body: JSON.stringify(data) }),
     getAuditTrail: (params?: { documentId?: string; documentType?: string; userId?: string; page?: number; limit?: number }) => {
@@ -1200,12 +1258,14 @@ export const api = {
   letters: {
     catalog: () => apiFetch('/letters/catalog'),
     listTemplates: () => apiFetch('/letters/templates'),
-    seedTemplates: () => apiFetch('/letters/templates/seed-standards', { method: 'POST' }),
+    seedTemplates: () => apiFetch('/letters/templates/seed-standards', { method: 'POST', body: JSON.stringify({}) }),
+    resetTemplate: (id: string) =>
+      apiFetch(`/letters/templates/${id}/reset-default`, { method: 'POST', body: JSON.stringify({}) }),
     createTemplate: (data: any) =>
       apiFetch('/letters/templates', { method: 'POST', body: JSON.stringify(data) }),
     updateTemplate: (id: string, data: any) =>
       apiFetch(`/letters/templates/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-    preview: (data: { templateId?: string; draft?: any; employeeId: string; extra?: Record<string, string> }) =>
+    preview: (data: { templateId?: string; draft?: any; employeeId?: string; extra?: Record<string, string> }) =>
       apiFetch('/letters/preview', { method: 'POST', body: JSON.stringify(data) }),
     issue: (data: {
       templateId: string;
@@ -1266,6 +1326,36 @@ export const api = {
       apiFetch(`/payroll/checklist${period ? `?period=${encodeURIComponent(period)}` : ''}`),
     listRuns: () => apiFetch('/payroll/runs'),
     getRun: (id: string) => apiFetch(`/payroll/runs/${id}`),
+    generateAllPayslips: (runId: string) =>
+      apiFetch(`/payroll/runs/${runId}/payslips/generate-all`, { method: 'POST', body: JSON.stringify({}), timeoutMs: 90_000 }),
+    combinedPayslipsHtml: (runId: string) =>
+      apiFetch(`/payroll/runs/${runId}/payslips/combined-html`, { timeoutMs: 90_000 }),
+    clients: {
+      list: () => apiFetch('/payroll/clients'),
+      listImportSources: (source: 'CRM' | 'RECRUITMENT') =>
+        apiFetch(`/payroll/clients/import-sources?source=${encodeURIComponent(source)}`, { timeoutMs: 45_000 }),
+      create: (data: any) => apiFetch('/payroll/clients', { method: 'POST', body: JSON.stringify(data) }),
+      update: (id: string, data: any) =>
+        apiFetch(`/payroll/clients/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+      remove: (id: string) => apiFetch(`/payroll/clients/${id}`, { method: 'DELETE' }),
+      bulkDelete: (ids: string[]) =>
+        apiFetch('/payroll/clients/bulk-delete', {
+          method: 'POST',
+          body: JSON.stringify({ ids }),
+          timeoutMs: 60_000,
+        }),
+      assignEmployees: (id: string, employeeIds: string[]) =>
+        apiFetch(`/payroll/clients/${id}/assign-employees`, {
+          method: 'POST',
+          body: JSON.stringify({ employeeIds }),
+        }),
+      importCrm: (payload?: { source?: 'CRM' | 'RECRUITMENT'; externalIds?: string[] }) =>
+        apiFetch('/payroll/clients/import-crm', {
+          method: 'POST',
+          body: JSON.stringify(payload || {}),
+          timeoutMs: 90_000,
+        }),
+    },
     runPayroll: (
       period: string,
       force?: boolean,
@@ -1346,6 +1436,8 @@ export const api = {
     }) => apiFetch('/payroll/country-packs', { method: 'POST', body: JSON.stringify(data) }),
     deleteCountryPack: (id: string) =>
       apiFetch(`/payroll/country-packs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    autoSyncCountryPack: (code: string) =>
+      apiFetch(`/payroll/country-packs/${encodeURIComponent(code)}/auto-sync`, { method: 'POST', body: JSON.stringify({}) }),
     createCountryPackFromDocument: async (form: FormData) => {
       const token = readHrmsToken()
       const base = resolveHrmsApiBase()

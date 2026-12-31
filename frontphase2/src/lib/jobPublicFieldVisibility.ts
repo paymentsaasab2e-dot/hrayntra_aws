@@ -26,7 +26,9 @@ export const JOB_PUBLIC_VISIBILITY_FIELDS = [
 
 export type JobPublicVisibilityField = (typeof JOB_PUBLIC_VISIBILITY_FIELDS)[number];
 
-export type JobPublicFieldVisibility = Partial<Record<JobPublicVisibilityField, boolean>>;
+export type JobPublicFieldVisibility = Partial<Record<JobPublicVisibilityField, boolean>> & {
+  useRawJdHtml?: boolean;
+};
 
 export const DEFAULT_JOB_PUBLIC_FIELD_VISIBILITY: JobPublicFieldVisibility = Object.fromEntries(
   JOB_PUBLIC_VISIBILITY_FIELDS.map((key) => [key, true]),
@@ -71,6 +73,8 @@ export function parseJobPublicFieldVisibility(raw: unknown): JobPublicFieldVisib
   if (source.companyName === undefined) {
     merged.companyName = merged.client !== false;
   }
+  if (source.useRawJdHtml === true) merged.useRawJdHtml = true;
+  else if (source.useRawJdHtml === false) merged.useRawJdHtml = false;
   return merged;
 }
 
@@ -122,11 +126,14 @@ export function mergeClientVisibility(
 export function buildPublicFieldVisibilityPayload(
   visibility: JobPublicFieldVisibility | null | undefined,
   showClientNamePublicly: boolean,
-): Record<JobPublicVisibilityField, boolean> {
+): Record<JobPublicVisibilityField, boolean> & { useRawJdHtml?: boolean } {
   const merged = mergeClientVisibility(parseJobPublicFieldVisibility(visibility), showClientNamePublicly);
-  return Object.fromEntries(
+  const out = Object.fromEntries(
     JOB_PUBLIC_VISIBILITY_FIELDS.map((key) => [key, merged[key] !== false]),
-  ) as Record<JobPublicVisibilityField, boolean>;
+  ) as Record<JobPublicVisibilityField, boolean> & { useRawJdHtml?: boolean };
+  if (merged.useRawJdHtml === true) out.useRawJdHtml = true;
+  else if (merged.useRawJdHtml === false) out.useRawJdHtml = false;
+  return out;
 }
 
 /** Whether a parsed HTML JD section heading should appear on Phase 1 / public preview. */

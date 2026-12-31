@@ -15,12 +15,16 @@ type Props = {
 function formatMoney(amount: number | null | undefined, currencyCode: string = 'INR'): string {
   if (amount == null || !Number.isFinite(Number(amount))) return '—'
   const code = String(currencyCode || 'INR').toUpperCase()
-  const decimals = code === 'XAF' || code === 'XOF' || code === 'JPY' ? 0 : 2
+  const v = Number(amount)
+  const abs = Math.abs(v)
+  const isInt = Math.abs(v - Math.round(v)) < 1e-6
+  const is2Dec = Math.abs(v * 100 - Math.round(v * 100)) < 1e-4
+  const minFrac = isInt ? (abs > 0 && abs < 1000 ? 2 : 0) : is2Dec ? 2 : 4
   const locale = code === 'INR' ? 'en-IN' : 'en-US'
   return `${new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: decimals,
-  }).format(Number(amount))} ${code}`
+    minimumFractionDigits: minFrac,
+    maximumFractionDigits: minFrac,
+  }).format(v)} ${code}`
 }
 
 export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
@@ -153,18 +157,23 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
     assignedComp?.complianceProfile?.country ||
     dossier?.structure?.country ||
     null
-  const annualCtc =
-    displaySnap?.annualCtc ??
-    (assignedComp?.anchorType === 'MONTHLY_GROSS' || assignedComp?.anchorType === 'MONTHLY_CTC'
-      ? (assignedComp?.anchorValue || 0) * 12
-      : assignedComp?.anchorValue ?? null)
+  // Keep Annual Gross Salary, Monthly Gross Salary, and Annual Employer Payroll Cost strictly separate!
   const monthlyGross =
     displaySnap?.monthlyGross ??
     (assignedComp?.anchorType === 'MONTHLY_GROSS' || assignedComp?.anchorType === 'MONTHLY_CTC'
       ? assignedComp?.anchorValue ?? null
-      : annualCtc != null
-      ? annualCtc / 12
-      : null)
+      : displaySnap?.annualGross != null
+        ? displaySnap.annualGross / 12
+        : assignedComp?.anchorValue != null
+          ? assignedComp.anchorValue / 12
+          : null)
+  const annualGross =
+    displaySnap?.annualGross ??
+    (monthlyGross != null ? monthlyGross * 12 : null)
+  const annualEmployerCost =
+    displaySnap?.annualCtc ??
+    dossier?.structure?.annualEmployerCost ??
+    null
   const monthlyDeductions = displaySnap?.monthlyDeductions ?? null
   const monthlyNet = displaySnap?.monthlyNet ?? (monthlyGross != null && monthlyDeductions != null ? monthlyGross - monthlyDeductions : null)
   const latestSlip = Array.isArray(dossier?.payslips) && dossier.payslips.length > 0 ? dossier.payslips[0] : null
@@ -198,14 +207,23 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
       const absentOrLop = slip?.lopDays ?? att?.totalAbsent ?? 0
       const payableDays = att?.payableDays ?? (totalDaysInMonth - Number(absentOrLop || 0))
 
+      // Single source of truth: read finalized payroll deduction & net pay directly from slip (incl. CNPS / otherDeductions)
       const grossPay = slip?.monthlyGross ?? monthlyGross
-      const statDeductions = slip
-        ? Number(slip.professionalTax || 0) + Number(slip.lwf || 0) + Number(slip.tds || 0)
-        : Number(monthlyDeductions || 0)
+      const seniorityBonus = Number(slip?.seniorityBonus || 0)
+      const baseGrossBeforeVar = Math.max(
+        0,
+        Number(grossPay || 0) - seniorityBonus - Number(slip?.otPay || 0) - Number(slip?.arrearsAmount || 0)
+      )
       const lopDeduction = Number(slip?.lopDeduction || 0)
       const emiDeduction = Number(slip?.emiDeduction || 0)
+      const otherDeductions = Number(slip?.otherDeductions || 0)
+      const statDeductions = slip
+        ? Number(slip.professionalTax || 0) + Number(slip.lwf || 0) + Number(slip.tds || 0) + otherDeductions
+        : Number(monthlyDeductions || 0)
       const totalDeductions = slip
-        ? lopDeduction + statDeductions + emiDeduction
+        ? slip.totalDeductions != null
+          ? Number(slip.totalDeductions)
+          : lopDeduction + statDeductions + emiDeduction
         : monthlyDeductions
       const netPay = slip?.netPay ?? monthlyNet
 
@@ -239,6 +257,8 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
         absentOrLop,
         payableDays,
         grossPay,
+        seniorityBonus,
+        baseGrossBeforeVar,
         lopDeduction,
         statDeductions,
         emiDeduction,
@@ -304,14 +324,18 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
 
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Annual CTC</p>
-            <p className="mt-1 text-lg font-bold text-slate-900">{formatMoney(annualCtc, currency)}</p>
-            <p className="text-[11px] text-slate-500">{assignedComp?.anchorType ? assignedComp.anchorType.replace(/_/g, ' ') : '—'}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Annual Gross Salary</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{formatMoney(annualGross, currency)}</p>
+            <p className="text-[11px] text-slate-500">
+              {annualEmployerCost != null
+                ? `Employer cost: ${formatMoney(annualEmployerCost, currency)} / yr`
+                : `Daily: ${formatMoney((monthlyGross || 0) / 30, currency)} / day`}
+            </p>
           </div>
           <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3.5">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-blue-700">Monthly Gross</p>
             <p className="mt-1 text-lg font-bold text-blue-900">{formatMoney(monthlyGross, currency)}</p>
-            <p className="text-[11px] text-blue-700/80">Before deductions</p>
+            <p className="text-[11px] text-blue-700/80">Daily: {formatMoney((monthlyGross || 0) / 30, currency)} / day</p>
           </div>
           <div className="rounded-xl border border-rose-100 bg-rose-50/40 p-3.5">
             <p className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-rose-700">
@@ -371,7 +395,7 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
                 <th className="px-4 py-3">Month</th>
                 <th className="px-3 py-3">Salary Status</th>
                 <th className="px-3 py-3">Attendance</th>
-                <th className="px-3 py-3">Leaves & LOP</th>
+                <th className="px-3 py-3">Leaves &amp; Attendance</th>
                 <th className="px-3 py-3 text-center">Payable</th>
                 <th className="px-3 py-3 text-right">Gross</th>
                 <th className="px-3 py-3 text-right">Deductions</th>
@@ -454,7 +478,12 @@ export function EmployeeCompensationTab({ employeeId, canEdit = true }: Props) {
                   </td>
 
                   <td className="px-3 py-3 text-right font-mono text-slate-800">
-                    {formatMoney(row.grossPay, currency)}
+                    <div>{formatMoney(row.grossPay, currency)}</div>
+                    {row.seniorityBonus > 0 && (
+                      <div className="text-[10px] font-normal text-indigo-600">
+                        Base {formatMoney(row.baseGrossBeforeVar, currency)} + Sen. {formatMoney(row.seniorityBonus, currency)}
+                      </div>
+                    )}
                   </td>
 
                   <td className="px-3 py-3 text-right font-mono text-rose-700">

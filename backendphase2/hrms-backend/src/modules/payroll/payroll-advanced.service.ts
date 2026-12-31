@@ -4,6 +4,7 @@ import { computeLeaveEncashment, pfEmployeeShare, pfEmployerShare, esicEmployeeS
 import { computeCountryExitBenefit, getCountryPack, listCountryPacks, normalizeCountryCode } from './country-engine';
 import { getDefaultComponentsForPack } from './pack-defaults';
 import { PayrollService } from './payroll.service';
+import { calculateCompensation, type SalaryComponentRule } from '../compensation/salary-calculator';
 import {
   buildClientSheet,
   buildStatutoryDue,
@@ -263,96 +264,763 @@ export class PayrollAdvancedService {
     );
   }
 
-  // ─── PAY-16 Payslip HTML (+ password hint PAN/DOB) ──────────────────
+  // ─── PAY-16 Payslip HTML (salary-structure breakdown + attendance + print) ──
 
   static async generatePayslipHtml(tenantId: string, payslipId: string) {
     const slip = await prisma.payrollPayslip.findFirst({
       where: { id: payslipId, tenantId },
       include: {
-        employee: true,
+        employee: {
+          include: {
+            location: { select: { name: true } },
+            compensation: {
+              include: { complianceProfile: true },
+            },
+          },
+        },
         run: true,
       },
     });
     if (!slip) throw new Error('Payslip not found');
-    const profile = await prisma.employeePayrollProfile.findUnique({ where: { employeeId: slip.employeeId } });
-    const template = await this.getTemplate(tenantId);
-    const emp = slip.employee;
-    const countryCode = normalizeCountryCode((profile as any)?.countryCode || 'IN');
+
+    const [profile, template, tenantDoc] = await Promise.all([
+      prisma.employeePayrollProfile.findUnique({ where: { employeeId: slip.employeeId } }),
+      this.getTemplate(tenantId),
+      prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } }).catch(() => null),
+    ]);
+
+    const emp = slip.employee as any;
+    const cf = (emp.customFields || {}) as Record<string, any>;
+    const comp = emp.compensation || null;
+    const compProfile = comp?.complianceProfile || null;
+    const runSummary = ((slip.run as any)?.summary || {}) as Record<string, any>;
+    const eng = ((runSummary.engineByEmployee || {}) as Record<string, any>)[slip.employeeId] || {};
+
+    const structCountryRaw = String(compProfile?.country || '');
+    const countryCode = normalizeCountryCode(
+      (profile as any)?.countryCode || eng.country || structCountryRaw || 'IN'
+    );
     const pack = getCountryPack(countryCode);
     const isIndia = countryCode === 'IN';
-    const isFrancophone = countryCode === 'CM' || countryCode === 'TD';
-    const decimals = isFrancophone ? 0 : 2;
-    const currencyLabel = pack.currency === 'INR' ? '₹' : pack.currency;
-    const fmt = (n: number) =>
-      isIndia
-        ? `₹${Number(n || 0).toLocaleString('en-IN')}`
-        : `${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} ${pack.currency}`;
+    const isCfa = countryCode === 'CM' || countryCode === 'TD';
+    // Always render payslip labels in pure English (no French text)
+    const isFrancophone = false;
+    const isRuleEngine = pack.params.taxEngine === 'RULE_ENGINE';
+    const decimals = eng.decimals !== undefined ? Number(eng.decimals) : isCfa ? 0 : 2;
+    const englishOnlyName = (raw: any) =>
+      String(raw ?? '')
+        .split(' / ')[0]
+        .replace(/\s*\((?:Salaire de base|Sursalaire|Indemnité de transport|Prime d'ancienneté|Crédit Foncier)\)/gi, '')
+        .trim();
+    const currencyCode = comp?.currencyCode || eng.currency || pack.currency;
+    const currencyLabel = currencyCode === 'INR' ? '₹' : currencyCode;
 
+    const roundDec = (n: number) => {
+      const f = Math.pow(10, decimals);
+      return Math.round((Number(n) || 0) * f) / f;
+    };
+    const esc = (s: any) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const fmt = (n: number) =>
+      currencyCode === 'INR'
+        ? `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`
+        : `${Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })} ${currencyCode}`;
+
+    // Real period attendance & approved leaves for the days strip
+    const [ys, ms] = String(slip.period || '').split('-');
+    const pYear = Number(ys) || new Date().getUTCFullYear();
+    const pMonth = Number(ms) || new Date().getUTCMonth() + 1;
+    const calDays = new Date(Date.UTC(pYear, pMonth, 0)).getUTCDate();
+    const monthStart = new Date(Date.UTC(pYear, pMonth - 1, 1, 0, 0, 0, 0));
+    const monthEnd = new Date(Date.UTC(pYear, pMonth, 0, 23, 59, 59, 999));
+
+    const [attendanceRows, leaveRows, holidayRows] = await Promise.all([
+      prisma.attendance
+        .findMany({
+          where: { employeeId: slip.employeeId, date: { gte: monthStart, lte: monthEnd } },
+          select: { status: true },
+        })
+        .catch(() => [] as any[]),
+      prisma.leave
+        .findMany({
+          where: {
+            employeeId: slip.employeeId,
+            status: 'APPROVED',
+            startDate: { lte: monthEnd },
+            endDate: { gte: monthStart },
+          },
+        })
+        .catch(() => [] as any[]),
+      prisma.holiday
+        .findMany({
+          where: { tenantId, date: { gte: monthStart, lte: monthEnd } },
+          select: { date: true },
+        })
+        .catch(() => [] as any[]),
+    ]);
+
+    const holidayKeys = new Set<string>();
+    for (const h of holidayRows) {
+      const hd = new Date(h.date);
+      holidayKeys.add(`${hd.getUTCFullYear()}-${String(hd.getUTCMonth() + 1).padStart(2, '0')}-${String(hd.getUTCDate()).padStart(2, '0')}`);
+    }
+    let workingDaysCount = 0;
+    for (let d = 1; d <= calDays; d++) {
+      const dt = new Date(Date.UTC(pYear, pMonth - 1, d));
+      const dow = dt.getUTCDay();
+      const key = `${pYear}-${String(pMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (dow !== 0 && dow !== 6 && !holidayKeys.has(key)) workingDaysCount++;
+    }
+
+    let presentDays = 0;
+    let lateDays = 0;
+    let halfDays = 0;
+    let absentDays = 0;
+    for (const a of attendanceRows) {
+      const st = String(a.status || '').toUpperCase();
+      if (st === 'ABSENT') absentDays += 1;
+      else if (st === 'PRESENT') presentDays += 1;
+      else if (st === 'LATE') {
+        presentDays += 1;
+        lateDays += 1;
+      } else if (st === 'HALFDAY') {
+        presentDays += 0.5;
+        halfDays += 1;
+      }
+    }
+
+    let annualLeaveDays = 0;
+    let unpaidLeaveDays = 0;
+    const leaveNotes: string[] = [];
+    const fmtShortDate = (d: Date) =>
+      `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    for (const lv of leaveRows) {
+      const s = lv.startDate > monthStart ? lv.startDate : monthStart;
+      const e = lv.endDate < monthEnd ? lv.endDate : monthEnd;
+      const overlap = Math.max(0, Math.floor((e.getTime() - s.getTime()) / 86_400_000) + 1);
+      const t = String(lv.type || '').toUpperCase();
+      if (t === 'LOSS_OF_PAY') {
+        unpaidLeaveDays += overlap;
+      } else {
+        annualLeaveDays += overlap;
+        leaveNotes.push(
+          `${t === 'EARNED' ? 'Annual leave' : t === 'SICK' ? 'Sick leave' : 'Leave'} (${fmtShortDate(lv.startDate)} – ${fmtShortDate(lv.endDate)})`
+        );
+      }
+    }
+
+    const daysBasis = Number(eng.daysBasis || pack.params.workingDaysPerMonth || calDays);
+    const lopDays = roundDec(Math.max(Number(slip.lopDays || 0), unpaidLeaveDays));
+    const otHours = Number(slip.otHours || 0);
+    const extraDays = otHours >= 8 ? Math.round((otHours / 8) * 100) / 100 : 0;
+    const paidSalaryDays =
+      eng.paidDays !== undefined && eng.paidDays !== null
+        ? Math.round((Number(eng.paidDays) + extraDays) * 100) / 100
+        : Math.max(0, Math.round((daysBasis - absentDays - lopDays + extraDays) * 100) / 100);
+
+    // Employee identifiers (read both payrollProfile.taxIds and employee.customFields)
     const taxIds = ((profile as any)?.taxIds || {}) as Record<string, any>;
-    const pan = profile?.pan || 'XXXXX0000X';
+    const pan = profile?.pan || cf.pan || '—';
+    const cnpsNum = taxIds.cnps || taxIds.cnpsNumber || cf.cnpsNumber || cf.cnps || profile?.uan || '—';
+    const niuNum = taxIds.niu || taxIds.niuNumber || cf.niuNumber || cf.niu || profile?.pan || '—';
+    const bankName = profile?.bankName || cf.bankName || '—';
+    const bankAccount = profile?.bankAccount || cf.bankAccount || cf.rib || '—';
+    const locationName = emp.location?.name || eng.siteName || '—';
+    const joiningDate = emp.joiningDate
+      ? new Date(emp.joiningDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : '—';
+    const nationality =
+      cf.nationality ||
+      (countryCode === 'CM'
+        ? 'Cameroonian'
+        : countryCode === 'TD'
+          ? 'Chadian'
+          : countryCode === 'IN'
+            ? 'Indian'
+            : cf.country || countryCode);
+
     const dob = emp.dateOfBirth ? new Date(emp.dateOfBirth).toISOString().slice(0, 10).replace(/-/g, '') : '01011990';
     const passwordHint = isIndia
-      ? `Password = PAN (first 5) + DOB(ddmmyyyy) → e.g. ${pan.slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`
-      : `${pack.name} (${pack.currency}) · ${isFrancophone ? 'Bulletin provisoire / DRAFT until local adviser sign-off' : 'Confidential employee payslip'}`;
+      ? `Password = PAN (first 5) + DOB(ddmmyyyy) → e.g. ${String(pan === '—' ? 'XXXXX0000X' : pan).slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`
+      : `${pack.name} (${currencyCode}) · ${isCfa ? 'Draft payslip until local adviser sign-off' : 'Confidential employee payslip'}`;
 
-    const lines = Array.isArray(slip.lines) ? (slip.lines as any[]) : [];
-    const visible = lines.filter((l) => {
+    const companyName =
+      template.companyName && template.companyName !== 'Company'
+        ? template.companyName
+        : tenantDoc?.name || runSummary.companyName || template.companyName || 'Company';
+
+    // Slip lines from payroll run
+    const slipLines = Array.isArray(slip.lines) ? (slip.lines as any[]) : [];
+    const visibleSlipLines = slipLines.filter((l) => {
       if (!template.showOt && l.code === 'OT') return false;
       if (!template.showClaims && l.code === 'CLAIM') return false;
       return true;
     });
 
+    // Reconstruct assigned Salary Structure earning components (exact match to Compensation tab)
+    const rawStructureComponents: SalaryComponentRule[] = Array.isArray(compProfile?.components)
+      ? (compProfile.components as SalaryComponentRule[])
+      : [];
+    const anchorType = (comp?.anchorType || compProfile?.anchorType || 'MONTHLY_GROSS') as
+      | 'ANNUAL_CTC'
+      | 'MONTHLY_CTC'
+      | 'MONTHLY_GROSS';
+    const anchorLabel =
+      anchorType === 'MONTHLY_GROSS'
+        ? isFrancophone
+          ? 'Salaire brut mensuel'
+          : 'Monthly Gross'
+        : isFrancophone
+          ? 'Base mensuelle'
+          : 'Monthly Base';
+
+    let computedSnapshot: any = null;
+    if (comp && rawStructureComponents.length > 0 && Number(comp.anchorValue || 0) > 0) {
+      try {
+        computedSnapshot = calculateCompensation({
+          anchorType,
+          anchorValue: Number(comp.anchorValue),
+          currencyCode,
+          components: rawStructureComponents,
+          componentOverrides: (comp.componentOverrides as Record<string, number>) || undefined,
+        });
+      } catch {
+        computedSnapshot = comp.computedSnapshot || null;
+      }
+    } else if (comp?.computedSnapshot) {
+      computedSnapshot = comp.computedSnapshot;
+    }
+
+    const rawStructureName = compProfile?.name || (isFrancophone ? `${countryCode} Standard Monthly` : 'Standard Monthly Structure');
+    const structureName = String(rawStructureName).replace(/\s*\bCTC\b\s*/gi, ' Monthly ').replace(/\s+/g, ' ').trim();
+    const structEarningLines: any[] = Array.isArray(computedSnapshot?.lines)
+      ? computedSnapshot.lines.filter((l: any) => l.section === 'EARNING' && Number(l.monthly || 0) > 0)
+      : [];
+    const contractMonthlyGross = roundDec(
+      structEarningLines.reduce((s, l) => s + Number(l.monthly || 0), 0) ||
+        Number(computedSnapshot?.totals?.monthlyGross ?? computedSnapshot?.monthlyGross ?? slip.monthlyGross ?? 0)
+    );
+
+    const ruleTextFor = (l: any, grossRef: number): string => {
+      const ct = String(l.calcType || '').toUpperCase();
+      const val = Number(l.value || 0);
+      if (ct === 'PERCENT_OF_ANCHOR') return `${val}% of ${anchorLabel}`;
+      if (ct === 'PERCENT_OF_COMPONENT') return `${val}% of ${l.baseRef || 'Base'}`;
+      if (ct === 'PERCENT_OF_GROSS') return `${val}% of Gross`;
+      if (ct === 'FIXED') return isFrancophone ? 'Fixe / Fixed' : 'Fixed / mo';
+      if (ct === 'BALANCE_OF_GROSS') {
+        const pct = grossRef > 0 ? Math.round((Number(l.monthly || 0) / grossRef) * 1000) / 10 : 0;
+        return pct > 0 ? `Balance (${pct}%)` : 'Balance';
+      }
+      return '—';
+    };
+
+    // Determine exact earned structure total so Earnings table matches Gross Pay EXACTLY.
+    // For rule-engine (CM/TD): engineResult.cashGross INCLUDES seniority + otPay + arrearsAmount.
+    // For non-rule-engine (IN/AE/US/SG): slip.monthlyGross is the base monthly gross (variable lines are separate).
+    const slipSeniority = Number(
+      eng.seniority ??
+        visibleSlipLines.find((l) => l.code === 'SENIORITY')?.amount ??
+        0
+    );
+    const slipOtPay = Number(slip.otPay || 0);
+    const slipClaims = Number(slip.claimsAmount || 0);
+    const slipArrears = Number(slip.arrearsAmount || 0);
+    const slipBonus = Number(slip.statutoryBonus || 0);
+    const isOffcycleBonus = String((slip.run as any)?.runType || 'REGULAR').toUpperCase() !== 'REGULAR' && slipBonus > 0 && Number(slip.monthlyGross || 0) === slipBonus;
+
+    const targetStructureEarned = isOffcycleBonus
+      ? 0
+      : isRuleEngine
+        ? roundDec(Math.max(0, Number(slip.monthlyGross || 0) - slipSeniority - slipOtPay - slipArrears))
+        : roundDec(Number(slip.monthlyGross || 0));
+
+    type DisplayEarningRow = { name: string; rule: string; contractAmt: number | null; earnedAmt: number; isVariable?: boolean };
+    const earningRows: DisplayEarningRow[] = [];
+
+    if (!isOffcycleBonus && structEarningLines.length > 0 && targetStructureEarned > 0 && contractMonthlyGross > 0) {
+      const ratio = targetStructureEarned / contractMonthlyGross;
+      let runningSum = 0;
+      structEarningLines.forEach((l, i) => {
+        const fullAmt = roundDec(Number(l.monthly || 0));
+        const isLast = i === structEarningLines.length - 1;
+        const earned = isLast
+          ? roundDec(Math.max(0, targetStructureEarned - runningSum))
+          : roundDec(fullAmt * ratio);
+        runningSum = roundDec(runningSum + earned);
+        earningRows.push({
+          name: englishOnlyName(l.name || l.code),
+          rule: ruleTextFor(l, contractMonthlyGross),
+          contractAmt: fullAmt,
+          earnedAmt: earned,
+        });
+      });
+    } else if (!isOffcycleBonus && targetStructureEarned > 0) {
+      earningRows.push({
+        name: isFrancophone ? 'Gross pay / Salaire brut' : 'Monthly Gross Salary',
+        rule: `${paidSalaryDays}/${daysBasis} d`,
+        contractAmt: contractMonthlyGross || targetStructureEarned,
+        earnedAmt: targetStructureEarned,
+      });
+    }
+
+    // Add variable earnings (never duplicate GROSS)
+    const variableCodeSeen = new Set<string>();
+    for (const l of visibleSlipLines) {
+      if (l.section !== 'EARNING') continue;
+      const code = String(l.code || '').toUpperCase();
+      if (code === 'GROSS') continue;
+      const amt = roundDec(Number(l.amount || 0));
+      if (amt <= 0) continue;
+      variableCodeSeen.add(code);
+      const label =
+        code === 'SENIORITY'
+          ? isFrancophone
+            ? "Seniority bonus / Prime d'ancienneté"
+            : 'Seniority Bonus'
+          : l.name || code;
+      earningRows.push({
+        name: label,
+        rule: code === 'OT' ? `${otHours}h OT` : code === 'SENIORITY' ? (isFrancophone ? 'Statutaire' : 'Statutory') : 'Variable',
+        contractAmt: null,
+        earnedAmt: amt,
+        isVariable: true,
+      });
+    }
+    if (!variableCodeSeen.has('SENIORITY') && slipSeniority > 0) {
+      earningRows.push({
+        name: isFrancophone ? "Seniority bonus / Prime d'ancienneté" : 'Seniority Bonus',
+        rule: isFrancophone ? 'Statutaire' : 'Statutory',
+        contractAmt: null,
+        earnedAmt: roundDec(slipSeniority),
+        isVariable: true,
+      });
+    }
+    if (isOffcycleBonus && !variableCodeSeen.has('BONUS') && slipBonus > 0) {
+      earningRows.push({
+        name: `${(slip.run as any)?.runType || 'BONUS'} payout`,
+        rule: 'Off-cycle',
+        contractAmt: null,
+        earnedAmt: roundDec(slipBonus),
+        isVariable: true,
+      });
+    }
+    if (!variableCodeSeen.has('CLAIM') && template.showClaims && slipClaims > 0) {
+      earningRows.push({
+        name: isFrancophone ? 'Approved reimbursements / Remboursements' : 'Approved Reimbursements',
+        rule: 'Claims',
+        contractAmt: null,
+        earnedAmt: roundDec(slipClaims),
+        isVariable: true,
+      });
+    }
+    if (!variableCodeSeen.has('ARREARS') && slipArrears > 0) {
+      earningRows.push({
+        name: isFrancophone ? 'Salary revision arrears / Rappel de salaire' : 'Salary Revision Arrears',
+        rule: 'Arrears',
+        contractAmt: null,
+        earnedAmt: roundDec(slipArrears),
+        isVariable: true,
+      });
+    }
+
+    // Deductions (employee) — include configured % hint when matching profile component exists
+    const profileRuleByCode = new Map<string, SalaryComponentRule>();
+    for (const c of rawStructureComponents) {
+      profileRuleByCode.set(String(c.code || '').toUpperCase(), c);
+    }
+    const formatLineRate = (code: string): string => {
+      const c = String(code || '').toUpperCase();
+      const matched =
+        profileRuleByCode.get(c) ||
+        (c === 'CNPS_EE' || c === 'PVID_EE' ? profileRuleByCode.get('CM_PVID_EE') : undefined) ||
+        (c === 'CNPS_ER' || c === 'PVID_ER' ? profileRuleByCode.get('CM_PVID_ER') : undefined) ||
+        (c === 'CFC_EE' ? profileRuleByCode.get('CM_CFC_EE') : undefined) ||
+        (c === 'CFC_ER' ? profileRuleByCode.get('CM_CFC_ER') : undefined) ||
+        (c === 'FNE' ? profileRuleByCode.get('CM_FNE') : undefined) ||
+        (c === 'PF' ? profileRuleByCode.get('CM_PF') : undefined) ||
+        (c === 'AT' ? profileRuleByCode.get('CM_AT') : undefined);
+      if (!matched) return 'Statutory';
+      if (matched.calcType === 'PERCENT_OF_GROSS' || matched.calcType === 'PERCENT_OF_ANCHOR') {
+        return `${matched.value}%${matched.cap ? ` (cap ${fmt(matched.cap)})` : ''}`;
+      }
+      if (matched.calcType === 'PERCENT_OF_COMPONENT') {
+        return `${matched.value}% of ${matched.baseRef || 'Base'}`;
+      }
+      return 'Slab / Band';
+    };
+
+    const deductionRows = visibleSlipLines
+      .filter((l) => l.section === 'DEDUCTION' && Number(l.amount || 0) > 0)
+      .map((l) => ({
+        name: englishOnlyName(l.name || l.code),
+        rate:
+          String(l.code || '').toUpperCase() === 'LOP'
+            ? `${lopDays} day(s)`
+            : String(l.code || '').toUpperCase() === 'EMI'
+              ? 'Loan / Advance'
+              : formatLineRate(l.code),
+        amount: roundDec(Number(l.amount || 0)),
+      }));
+
+    const employerRows = visibleSlipLines
+      .filter((l) => l.section === 'EMPLOYER_CONTRIBUTION' && Number(l.amount || 0) > 0)
+      .map((l) => ({
+        name: englishOnlyName(l.name || l.code),
+        rate: formatLineRate(l.code),
+        amount: roundDec(Number(l.amount || 0)),
+      }));
+
+    const provisionRows = visibleSlipLines
+      .filter((l) => l.section === 'PROVISION' && Number(l.amount || 0) > 0)
+      .map((l) => ({
+        name: englishOnlyName(l.name || l.code),
+        rate: 'Provision',
+        amount: roundDec(Number(l.amount || 0)),
+      }));
+
+    const totalEarnings = roundDec(earningRows.reduce((s, r) => s + r.earnedAmt, 0));
+    const totalContractEarnings = roundDec(
+      earningRows.filter((r) => !r.isVariable && r.contractAmt !== null).reduce((s, r) => s + Number(r.contractAmt || 0), 0)
+    );
+    const totalDeductions = roundDec(deductionRows.reduce((s, r) => s + r.amount, 0));
+    const totalEmployer = roundDec(employerRows.reduce((s, r) => s + r.amount, 0));
+    const totalProvision = roundDec(provisionRows.reduce((s, r) => s + r.amount, 0));
+    const netPay = roundDec(Number(slip.netPay || 0));
+    const insuranceAmt = roundDec(Number(eng.insurance || 0));
+    const totalCostToCompany = roundDec(
+      eng.payrollCost && Number(eng.payrollCost) > 0
+        ? Number(eng.payrollCost)
+        : totalEarnings + totalEmployer + totalProvision + insuranceAmt
+    );
+    const clientMargin = roundDec(Number(eng.margin || 0));
+    const clientVat = roundDec(Number(eng.vat || 0));
+    const clientTotalPayable = roundDec(Number(eng.totalPayable || eng.clientDue || 0));
+
+    // Amount in English words helper
+    const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+      'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const chunkWords = (n: number): string => {
+      if (n < 20) return ones[n];
+      if (n < 100) return `${tens[Math.floor(n / 10)]}${n % 10 ? '-' + ones[n % 10] : ''}`;
+      return `${ones[Math.floor(n / 100)]} Hundred${n % 100 ? ' ' + chunkWords(n % 100) : ''}`;
+    };
+    const toWords = (val: number): string => {
+      let n = Math.round(Math.abs(val || 0));
+      if (n === 0) return 'Zero';
+      const scales = ['', 'Thousand', 'Million', 'Billion'];
+      const parts: string[] = [];
+      let idx = 0;
+      while (n > 0) {
+        const chunk = n % 1000;
+        if (chunk > 0) parts.unshift(`${chunkWords(chunk)}${scales[idx] ? ' ' + scales[idx] : ''}`);
+        n = Math.floor(n / 1000);
+        idx++;
+      }
+      return (val < 0 ? 'Minus ' : '') + parts.join(' ');
+    };
+    const wordsCurrency =
+      currencyCode === 'XAF'
+        ? 'CFA Francs (XAF)'
+        : currencyCode === 'INR'
+          ? 'Indian Rupees'
+          : currencyCode === 'USD'
+            ? 'US Dollars'
+            : currencyCode === 'AED'
+              ? 'UAE Dirhams'
+              : currencyCode === 'SGD'
+                ? 'Singapore Dollars'
+                : currencyCode;
+
+    const monthLabel = new Date(Date.UTC(pYear, pMonth - 1, 1)).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    const docTitle = isFrancophone ? `Bulletin de paie / Payslip — ${slip.period}` : `Payslip — ${slip.period}`;
     const layoutClass = template.layout === 'COMPACT' ? 'compact' : template.layout === 'DETAILED' ? 'detailed' : 'standard';
-    const metaRow = isIndia
-      ? `PAN ${pan} · UAN ${profile?.uan || '—'} · Regime ${slip.taxRegime}`
-      : isFrancophone
-        ? `NIU ${taxIds.niu || '—'} · CNPS ${taxIds.cnpsNumber || '—'} · ${countryCode} · ${slip.taxRegime}`
-        : `${countryCode} · ${pack.currency} · ${slip.taxRegime}`;
-    const docTitle = isFrancophone ? `Bulletin de paie / Payslip ${slip.period}` : `Payslip ${slip.period}`;
+
+    const remarksArr = [...leaveNotes];
+    if (slip.onHold) remarksArr.push(`ON HOLD${slip.holdReason ? `: ${slip.holdReason}` : ''}`);
+    if (Number(slip.emiDeduction || 0) > 0) remarksArr.push('Loan / Advance EMI deducted');
+    if (lopDays > 0) remarksArr.push(`${lopDays} unpaid day(s) applied`);
+    const remarksText = remarksArr.join(' · ');
+
     const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><title>${docTitle} — ${emp.firstName} ${emp.lastName}</title>
+<html lang="${isFrancophone ? 'fr' : 'en'}"><head><meta charset="utf-8"/>
+<title>${esc(docTitle)} — ${esc(emp.firstName)} ${esc(emp.lastName)}</title>
 <style>
-body{font-family:Georgia,serif;color:#0f172a;margin:24px;background:#f8fafc}
-.card{max-width:760px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px}
-.header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:12px}
-.logo{font-size:20px;font-weight:700}
-table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px}
-th,td{padding:8px;border-bottom:1px solid #e2e8f0;text-align:left}
-th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
-.compact table{font-size:12px}
-.detailed .meta{font-size:12px;color:#64748b}
-.net{font-size:18px;font-weight:700;color:#047857}
-.hold{color:#b91c1c;font-weight:700}
-.footer{margin-top:20px;font-size:11px;color:#64748b}
-.lock{background:#fef3c7;border:1px solid #f59e0b;padding:8px;border-radius:8px;font-size:12px;margin-top:12px}
+*{box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#0f172a;margin:0;padding:24px;background:#eef2f7;font-size:12px;line-height:1.45}
+.toolbar{max-width:860px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center}
+.toolbar-info{color:#475569;font-size:12px}
+.btn-print{background:#0f4c5c;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn-print:hover{background:#0b3a46}
+.card{max-width:860px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,.06)}
+.banner{background:linear-gradient(135deg,#0f4c5c 0%,#134e4a 100%);color:#fff;padding:20px 26px;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.brand{display:flex;align-items:center;gap:12px}
+.brand img{max-height:42px;border-radius:6px;background:#fff;padding:2px}
+.logo{font-size:19px;font-weight:700;letter-spacing:-.01em}
+.sub-brand{font-size:11px;opacity:.85;margin-top:2px}
+.period-box{text-align:right}
+.period-title{font-size:15px;font-weight:700;letter-spacing:.01em}
+.period-meta{font-size:11px;opacity:.88;margin-top:3px}
+.hold-pill{display:inline-block;background:#dc2626;color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;margin-top:4px}
+.body{padding:20px 26px 24px}
+.info-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 18px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.info-item label{display:block;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#64748b;font-weight:600;margin-bottom:1px}
+.info-item span{font-size:12px;font-weight:600;color:#0f172a;word-break:break-word}
+.days-strip{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;margin-bottom:16px;text-align:center}
+.day-cell{padding:7px 4px;border-right:1px solid #e2e8f0;background:#fff}
+.day-cell:last-child{border-right:none}
+.day-cell .k{font-size:9px;text-transform:uppercase;color:#64748b;font-weight:600}
+.day-cell .v{font-size:13px;font-weight:700;color:#0f172a;margin-top:2px;font-variant-numeric:tabular-nums}
+.day-cell.hi{background:#ecfdf5}
+.day-cell.hi .v{color:#047857}
+.day-cell.warn{background:#fef2f2}
+.day-cell.warn .v{color:#b91c1c}
+.section-bar{display:flex;justify-content:space-between;align-items:center;padding:6px 10px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;border-radius:6px 6px 0 0;margin-top:14px}
+.sec-earn{background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;border-bottom:none}
+.sec-ded{background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-bottom:none}
+.sec-er{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-bottom:none}
+table{width:100%;border-collapse:collapse;border:1px solid #cbd5e1;font-size:11.5px}
+th{background:#f1f5f9;color:#334155;font-size:10px;text-transform:uppercase;letter-spacing:.03em;padding:7px 10px;border-bottom:1px solid #cbd5e1;text-align:left}
+td{padding:6.5px 10px;border-bottom:1px solid #e2e8f0;vertical-align:middle}
+tr:last-child td{border-bottom:none}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rule-tag{font-size:10.5px;color:#475569;background:#f1f5f9;padding:2px 6px;border-radius:4px;white-space:nowrap}
+.var-row td{background:#fafaf9}
+.subtotal td{background:#f8fafc;font-weight:700;border-top:1.5px solid #94a3b8;color:#0f172a}
+.cols-2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:2px}
+.net-panel{margin-top:16px;background:linear-gradient(135deg,#ecfdf5 0%,#f0fdf4 100%);border:1.5px solid #10b981;border-radius:10px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+.net-label{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#065f46;font-weight:700}
+.net-amount{font-size:22px;font-weight:800;color:#047857;font-variant-numeric:tabular-nums;margin-top:2px}
+.net-words{font-size:11px;color:#065f46;margin-top:3px}
+.cost-box{text-align:right;font-size:11px;color:#334155}
+.cost-box strong{color:#0f172a;font-variant-numeric:tabular-nums}
+.cost-big{font-size:14px;font-weight:700;color:#0f4c5c}
+.remarks{margin-top:12px;font-size:11px;color:#334155;background:#f8fafc;border-left:3px solid #0f4c5c;padding:7px 10px;border-radius:0 6px 6px 0}
+.notice{background:#fffbeb;border:1px solid #f59e0b;color:#92400e;padding:8px 12px;border-radius:8px;font-size:11px;margin-top:12px}
+.sigs{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:28px;padding-top:10px}
+.sig-line{border-top:1px solid #94a3b8;padding-top:6px;font-size:10.5px;color:#475569;display:flex;justify-content:space-between}
+.footer{margin-top:16px;padding-top:10px;border-top:1px dashed #cbd5e1;font-size:10.5px;color:#64748b;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px}
+.compact .body{padding:14px 18px}.compact td,.compact th{padding:5px 7px}
+@media print{
+  body{background:#fff;padding:0}
+  .toolbar{display:none!important}
+  .card{box-shadow:none;border:none;border-radius:0;max-width:none}
+  @page{size:A4 portrait;margin:10mm}
+}
+@media (max-width:720px){
+  .info-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .days-strip{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .cols-2{grid-template-columns:1fr}
+}
 </style></head><body>
+<div class="toolbar">
+  <div class="toolbar-info"><strong>${esc(emp.firstName)} ${esc(emp.lastName)}</strong> (${esc(emp.employeeId)}) · ${esc(structureName)}</div>
+  <button class="btn-print" onclick="window.print()">&#128424; ${isFrancophone ? 'Imprimer / Save PDF' : 'Print / Save PDF'}</button>
+</div>
+
 <div class="card ${layoutClass}">
-  <div class="header">
-    <div>
-      ${template.logoUrl ? `<img src="${template.logoUrl}" alt="logo" height="40"/>` : ''}
-      <div class="logo">${template.companyName || 'Company'}</div>
+  <div class="banner">
+    <div class="brand">
+      ${template.logoUrl ? `<img src="${esc(template.logoUrl)}" alt="logo"/>` : ''}
+      <div>
+        <div class="logo">${esc(companyName)}</div>
+        <div class="sub-brand">${esc(pack.name)} · ${esc(currencyCode)} · ${esc(structureName)}</div>
+      </div>
     </div>
-    <div style="text-align:right">
-      <div><strong>${isFrancophone ? 'Bulletin de paie / Payslip' : 'Payslip'}</strong> · ${slip.period}</div>
-      <div class="meta">${slip.run?.code || ''} · ${slip.run?.runType || 'REGULAR'} · ${pack.currency}</div>
+    <div class="period-box">
+      <div class="period-title">${isFrancophone ? 'BULLETIN DE PAIE / PAYSLIP' : 'PAYSLIP'}</div>
+      <div class="period-meta">${esc(monthLabel)} (${esc(slip.period)}) · ${esc(slip.run?.code || '')} · ${esc(slip.run?.runType || 'REGULAR')}</div>
+      ${slip.onHold ? `<div class="hold-pill">ON HOLD${slip.holdReason ? `: ${esc(slip.holdReason)}` : ''}</div>` : ''}
     </div>
   </div>
-  <p><strong>${emp.firstName} ${emp.lastName}</strong> (${emp.employeeId}) · ${emp.department} · ${emp.designation}</p>
-  <p class="meta">${metaRow}${slip.onHold ? ' · <span class="hold">ON HOLD</span>' : ''}</p>
-  <table>
-    <thead><tr><th>${isFrancophone ? 'Rubrique / Component' : 'Component'}</th><th>Section</th><th class="num">${isFrancophone ? `Montant / Amount (${currencyLabel})` : `Amount (${currencyLabel})`}</th></tr></thead>
-    <tbody>
-      ${visible
-        .map(
-          (l) =>
-            `<tr><td>${l.name}</td><td>${l.section}</td><td class="num">${fmt(Number(l.amount || 0))}</td></tr>`
-        )
-        .join('')}
-    </tbody>
-  </table>
-  <p class="net">${isFrancophone ? 'Net à payer / Net pay' : 'Net pay'}: ${fmt(Number(slip.netPay))}</p>
-  <div class="lock">${passwordHint}${isIndia ? '<br/>Protected download: use this password when opening the payslip package.' : ''}</div>
-  <div class="footer">${template.footerNote || ''}</div>
+
+  <div class="body">
+    <div class="info-grid">
+      <div class="info-item"><label>${isFrancophone ? 'Nom / Employee Name' : 'Employee Name'}</label><span>${esc(emp.firstName)} ${esc(emp.lastName)}</span></div>
+      <div class="info-item"><label>${isFrancophone ? 'Matricule / Employee ID' : 'Employee ID'}</label><span>${esc(emp.employeeId)}</span></div>
+      <div class="info-item"><label>${isFrancophone ? 'Poste / Designation' : 'Designation'}</label><span>${esc(emp.designation || '—')}</span></div>
+
+      <div class="info-item"><label>${isFrancophone ? 'Département / Department' : 'Department'}</label><span>${esc(emp.department || '—')}</span></div>
+      <div class="info-item"><label>${isFrancophone ? 'Site / Location' : 'Location'}</label><span>${esc(locationName)}</span></div>
+      <div class="info-item"><label>${isFrancophone ? "Date d'embauche / DOJ" : 'Date of Joining'}</label><span>${esc(joiningDate)}</span></div>
+
+      <div class="info-item"><label>${isFrancophone ? 'Structure salariale / Template' : 'Salary Structure'}</label><span>${esc(structureName)}</span></div>
+      <div class="info-item"><label>${isFrancophone ? 'Nationalité / Nationality' : 'Nationality'}</label><span>${esc(nationality)}</span></div>
+      <div class="info-item"><label>${isFrancophone ? 'Régime fiscal / Tax Regime' : 'Tax Regime'}</label><span>${esc(slip.taxRegime || '—')}</span></div>
+
+      ${isIndia
+        ? `<div class="info-item"><label>PAN</label><span>${esc(pan)}</span></div>
+           <div class="info-item"><label>UAN / PF No.</label><span>${esc(profile?.uan || '—')}</span></div>
+           <div class="info-item"><label>Bank / Account</label><span>${esc(bankName)}${bankAccount !== '—' ? ` · ${esc(bankAccount)}` : ''}</span></div>`
+        : `<div class="info-item"><label>${isFrancophone ? 'N° NIU / Tax ID' : 'Tax ID'}</label><span>${esc(niuNum)}</span></div>
+           <div class="info-item"><label>${isFrancophone ? 'N° CNPS / Social ID' : 'Social Security ID'}</label><span>${esc(cnpsNum)}</span></div>
+           <div class="info-item"><label>${isFrancophone ? 'Banque / RIB / Account' : 'Bank / Account'}</label><span>${esc(bankName)}${bankAccount !== '—' ? ` · ${esc(bankAccount)}` : ''}</span></div>`}
+    </div>
+
+    <div class="days-strip">
+      <div class="day-cell"><div class="k">${isFrancophone ? 'Jours / Mois' : 'Days in Mo.'}</div><div class="v">${calDays}</div></div>
+      <div class="day-cell"><div class="k">${isFrancophone ? 'Ouvrés' : 'Working'}</div><div class="v">${workingDaysCount}</div></div>
+      <div class="day-cell hi"><div class="k">${isFrancophone ? 'Présent' : 'Present'}</div><div class="v">${presentDays}</div></div>
+      <div class="day-cell ${lateDays > 0 ? 'warn' : ''}"><div class="k">${isFrancophone ? 'Retards' : 'Late Marks'}</div><div class="v">${lateDays}</div></div>
+      <div class="day-cell"><div class="k">${isFrancophone ? 'Demi-j.' : 'Half-day'}</div><div class="v">${halfDays}</div></div>
+      <div class="day-cell"><div class="k">${isFrancophone ? 'Congés' : 'Leaves'}</div><div class="v">${annualLeaveDays}</div></div>
+      <div class="day-cell ${absentDays > 0 ? 'warn' : ''}"><div class="k">${isFrancophone ? 'Absent' : 'Absent'}</div><div class="v">${absentDays}</div></div>
+      <div class="day-cell"><div class="k">${isFrancophone ? 'Fériés' : 'Holidays'}</div><div class="v">${holidayKeys.size}</div></div>
+      <div class="day-cell ${lopDays > 0 ? 'warn' : ''}"><div class="k">${isFrancophone ? 'Sans solde' : 'Unpaid'}</div><div class="v">${lopDays}</div></div>
+      <div class="day-cell"><div class="k">OT Hrs</div><div class="v">${otHours}</div></div>
+    </div>
+
+    <div class="section-bar sec-earn">
+      <span>1. ${isFrancophone ? 'GAINS & STRUCTURE SALARIALE / EARNINGS & SALARY STRUCTURE' : 'EARNINGS & SALARY STRUCTURE BREAKDOWN'}</span>
+      <span>${esc(currencyLabel)}</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:42%">${isFrancophone ? 'Rubrique / Component' : 'Component'}</th>
+          <th style="width:24%">${isFrancophone ? 'Base / Rule' : 'Structure Rule / Basis'}</th>
+          <th class="num" style="width:17%">${isFrancophone ? 'Contrat / Contract' : 'Monthly Contract'}</th>
+          <th class="num" style="width:17%">${isFrancophone ? 'Acquis / Earned' : 'Earned Amount'}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${earningRows.length > 0
+          ? earningRows
+              .map(
+                (r) => `<tr class="${r.isVariable ? 'var-row' : ''}">
+                  <td><strong>${esc(r.name)}</strong></td>
+                  <td><span class="rule-tag">${esc(r.rule)}</span></td>
+                  <td class="num">${r.contractAmt !== null ? esc(fmt(r.contractAmt)) : '—'}</td>
+                  <td class="num"><strong>${esc(fmt(r.earnedAmt))}</strong></td>
+                </tr>`
+              )
+              .join('')
+          : `<tr><td colspan="4" style="text-align:center;color:#64748b">No earning components recorded</td></tr>`}
+        <tr class="subtotal">
+          <td colspan="2">${isFrancophone ? 'Total Salaire Brut Mensuel / Total Monthly Gross' : 'Total Monthly Gross Earnings'}</td>
+          <td class="num">${totalContractEarnings > 0 ? esc(fmt(totalContractEarnings)) : '—'}</td>
+          <td class="num">${esc(fmt(totalEarnings))}</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="cols-2">
+      <div>
+        <div class="section-bar sec-ded">
+          <span>2. ${isFrancophone ? 'RETENUES SALARIALES / DEDUCTIONS' : 'EMPLOYEE DEDUCTIONS'}</span>
+          <span>EE</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>${isFrancophone ? 'Retenue / Deduction' : 'Deduction'}</th>
+              <th>${isFrancophone ? 'Taux' : 'Rate'}</th>
+              <th class="num">${isFrancophone ? 'Montant' : 'Amount'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${deductionRows.length > 0
+              ? deductionRows
+                  .map(
+                    (r) => `<tr>
+                      <td>${esc(r.name)}</td>
+                      <td><span class="rule-tag">${esc(r.rate)}</span></td>
+                      <td class="num">${esc(fmt(r.amount))}</td>
+                    </tr>`
+                  )
+                  .join('')
+              : `<tr><td colspan="3" style="text-align:center;color:#64748b">${isFrancophone ? 'Aucune retenue' : 'No deductions'}</td></tr>`}
+            <tr class="subtotal">
+              <td colspan="2">${isFrancophone ? 'Total Retenues / Deductions' : 'Total Deductions'}</td>
+              <td class="num">${esc(fmt(totalDeductions))}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div>
+        <div class="section-bar sec-er">
+          <span>3. ${isFrancophone ? 'CHARGES PATRONALES / EMPLOYER' : 'EMPLOYER CONTRIBUTIONS'}</span>
+          <span>ER</span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>${isFrancophone ? 'Charge / Contribution' : 'Contribution'}</th>
+              <th>${isFrancophone ? 'Taux' : 'Rate'}</th>
+              <th class="num">${isFrancophone ? 'Montant' : 'Amount'}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${employerRows.length > 0
+              ? employerRows
+                  .map(
+                    (r) => `<tr>
+                      <td>${esc(r.name)}</td>
+                      <td><span class="rule-tag">${esc(r.rate)}</span></td>
+                      <td class="num">${esc(fmt(r.amount))}</td>
+                    </tr>`
+                  )
+                  .join('')
+              : `<tr><td colspan="3" style="text-align:center;color:#64748b">${isFrancophone ? 'Aucune charge employeur' : 'None'}</td></tr>`}
+            ${provisionRows
+              .map(
+                (r) => `<tr class="var-row">
+                  <td>${esc(r.name)}</td>
+                  <td><span class="rule-tag">${esc(r.rate)}</span></td>
+                  <td class="num">${esc(fmt(r.amount))}</td>
+                </tr>`
+              )
+              .join('')}
+            <tr class="subtotal">
+              <td colspan="2">${isFrancophone ? 'Total Charges Patronales' : 'Total Employer Cost'}</td>
+              <td class="num">${esc(fmt(totalEmployer + totalProvision))}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="net-panel">
+      <div>
+        <div class="net-label">${isFrancophone ? 'Net à payer mensuel / Monthly Net Pay' : 'Monthly Net Take-Home Pay'}</div>
+        <div class="net-amount">${esc(fmt(netPay))}</div>
+        <div class="net-words"><em>${esc(toWords(netPay))} ${esc(wordsCurrency)} only</em></div>
+      </div>
+      <div class="cost-box">
+        <div>${isFrancophone ? 'Brut Mensuel / Monthly Gross' : 'Monthly Gross'}: <strong>${esc(fmt(totalEarnings))}</strong></div>
+        <div>${isFrancophone ? 'Retenues / Employee Deductions' : 'Employee Deductions'}: <strong>− ${esc(fmt(totalDeductions))}</strong></div>
+        <div>${isFrancophone ? 'Charges Patronales / Employer' : 'Employer Contributions'}: <strong>+ ${esc(fmt(totalEmployer + totalProvision))}</strong></div>
+        <div class="cost-big" style="margin-top:4px">${isFrancophone ? 'Coût Mensuel Total / Monthly Total Cost' : 'Total Monthly Payroll Cost'}: ${esc(fmt(totalCostToCompany))}</div>
+        ${clientTotalPayable > 0 && (clientMargin > 0 || clientVat > 0)
+          ? `<div style="margin-top:2px;color:#0f4c5c">${isFrancophone ? 'Total Mensuel Client' : 'Monthly Client Total Due'}: <strong>${esc(fmt(clientTotalPayable))}</strong></div>`
+          : ''}
+      </div>
+    </div>
+
+    ${remarksText ? `<div class="remarks"><strong>${isFrancophone ? 'Remarques / Remarks' : 'Remarks'}:</strong> ${esc(remarksText)}</div>` : ''}
+
+    <div class="notice">${esc(passwordHint)}${isIndia ? '<br/>Protected download: use this password when opening the payslip package.' : ''}</div>
+
+    <div class="sigs">
+      <div class="sig-line"><span>${isFrancophone ? 'Signature Employeur / Employer' : 'Authorized Signatory (Employer)'}</span><span>${esc(slip.period)}</span></div>
+      <div class="sig-line"><span>${isFrancophone ? 'Signature Employé / Employee' : 'Employee Signature'}</span><span>${esc(emp.employeeId)}</span></div>
+    </div>
+
+    <div class="footer">
+      <span>${esc(template.footerNote || 'This is a computer-generated payslip.')}</span>
+      <span>${esc(slip.run?.code || '')} · ${esc(slip.run?.status || '')}</span>
+    </div>
+  </div>
 </div></body></html>`;
 
     await prisma.payrollPayslip.update({
@@ -363,10 +1031,87 @@ th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
     return {
       payslipId: slip.id,
       passwordHint,
-      passwordExample: `${pan.slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`,
+      passwordExample: `${String(pan === '—' ? 'XXXXX0000X' : pan).slice(0, 5)}${dob.slice(6, 8)}${dob.slice(4, 6)}${dob.slice(0, 4)}`,
       html,
       employeeEmail: emp.email,
+      employeeName: `${emp.firstName || ''} ${emp.lastName || ''}`.trim(),
+      employeeCode: emp.employeeId || '',
+      period: slip.period,
+      monthlyGross: totalEarnings,
+      netPay,
+      currencyCode,
     };
+  }
+
+  static async generateAllPayslipsForRun(tenantId: string, runId: string) {
+    const run = await prisma.payrollRun.findFirst({
+      where: { id: runId, tenantId },
+      include: { payslips: { orderBy: { createdAt: 'asc' } } },
+    });
+    if (!run) throw new Error('Payroll run not found');
+
+    let generated = 0;
+    const errors: Array<{ payslipId: string; message: string }> = [];
+    for (const slip of run.payslips) {
+      try {
+        await this.generatePayslipHtml(tenantId, slip.id);
+        generated++;
+      } catch (e: any) {
+        errors.push({ payslipId: slip.id, message: e?.message || 'Failed to generate' });
+      }
+    }
+    const summary = { ...((run.summary as Record<string, any>) || {}), payslipsGenerated: generated, payslipsReady: generated === run.payslips.length };
+    await prisma.payrollRun.update({ where: { id: run.id }, data: { summary } });
+    return { runId: run.id, total: run.payslips.length, generated, errors };
+  }
+
+  static async getCombinedPayslipsHtml(tenantId: string, runId: string) {
+    const run = await prisma.payrollRun.findFirst({
+      where: { id: runId, tenantId },
+      include: {
+        payslips: {
+          where: { onHold: false },
+          orderBy: { createdAt: 'asc' },
+          include: { employee: { select: { firstName: true, lastName: true, employeeId: true } } },
+        },
+      },
+    });
+    if (!run) throw new Error('Payroll run not found');
+
+    let headStyles = '';
+    const pages: string[] = [];
+    for (const slip of run.payslips) {
+      const gen = await this.generatePayslipHtml(tenantId, slip.id);
+      const rawHtml = String(gen.html || '');
+      if (!headStyles) {
+        const styleMatch = rawHtml.match(/<style[^>]*>([\s\S]*?)<\/style>/i);
+        if (styleMatch) headStyles = styleMatch[1];
+      }
+      const bodyMatch = rawHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+      const inner = bodyMatch ? bodyMatch[1] : rawHtml;
+      pages.push(`<section class="slip-page">${inner}</section>`);
+    }
+
+    const combined = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Payslips — ${run.code} (${run.period})</title><style>${headStyles}
+      body { margin: 0; background: #f1f5f9; }
+      .bulk-bar { position: sticky; top: 0; z-index: 50; background: #0f172a; color: #fff; padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; font-family: system-ui, sans-serif; font-size: 13px; }
+      .bulk-bar button { background: #10b981; color: #fff; border: 0; padding: 7px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; }
+      .slip-page { padding: 18px 0; page-break-after: always; break-after: page; }
+      .slip-page:last-child { page-break-after: auto; break-after: auto; }
+      @media print {
+        body { background: #fff; }
+        .bulk-bar { display: none !important; }
+        .slip-page { padding: 0; margin: 0; }
+      }
+    </style></head><body>
+      <div class="bulk-bar">
+        <span><strong>${run.code}</strong> · ${run.period} · ${pages.length} payslip(s) ready</span>
+        <button onclick="window.print()">Print / Save All as PDF</button>
+      </div>
+      ${pages.join('\n')}
+    </body></html>`;
+
+    return { runId: run.id, code: run.code, period: run.period, count: pages.length, html: combined };
   }
 
   static async emailPayslip(tenantId: string, payslipId: string) {

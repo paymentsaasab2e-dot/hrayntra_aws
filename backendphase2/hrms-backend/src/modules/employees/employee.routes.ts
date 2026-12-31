@@ -11,6 +11,10 @@ router.use(authMiddleware, orgScopeMiddleware);
 
 router.get('/', EmployeeController.getAll);
 
+// Phase 1 ↔ Recruitment ↔ EMS ↔ Payroll shared record sync
+router.get('/sync-sources', authorize(['ADMIN', 'HR']), EmployeeController.getSyncSources);
+router.post('/sync-from-phase1', authorize(['ADMIN', 'HR']), EmployeeController.syncFromPhase1);
+
 // Global change requests (HR / Admin queue)
 router.get('/change-requests', authorize(['ADMIN', 'HR', 'MANAGER']), EmployeeController.getChangeRequests);
 router.patch('/change-requests/:requestId/status', authorize(['ADMIN', 'HR']), EmployeeController.updateChangeRequestStatus);

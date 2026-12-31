@@ -14,7 +14,7 @@ export const DEFAULT_LETTER_TEMPLATES: DefaultLetterTemplate[] = [
   {
     code: 'LTR-OFFER',
     name: 'Offer Letter',
-    description: 'Standard offer of employment with CTC and joining date.',
+    description: 'Standard offer of employment with monthly/annual gross salary and joining date.',
     isDefault: true,
     config: {
       letterType: 'OFFER',
@@ -23,11 +23,11 @@ export const DEFAULT_LETTER_TEMPLATES: DefaultLetterTemplate[] = [
 
 We are pleased to offer you the position of **{{employee.designation}}** in the **{{employee.department}}** department at {{company.name}}.
 
-Your annual Cost to Company (CTC) will be **{{compensation.annualCtc}}** ({{compensation.annualCtcInWords}}), subject to statutory deductions and the company's compensation policy.
+Your **Monthly Gross Salary** will be **{{compensation.monthlyGross}}** ({{compensation.monthlyGrossInWords}}), equivalent to an **Annual Gross Salary** of **{{compensation.annualGross}}**, subject to applicable statutory deductions and company payroll policy.
 
-Your expected date of joining is **{{employee.joiningDate}}**. Please report to {{employee.manager}} on your first day with originals of your identity, education and previous employment documents.
+Your expected date of joining is **{{employee.joiningDate}}** at **{{employee.location}}**. Please report to {{employee.manager}} on your first day with originals of your identity, education and previous employment documents.
 
-This offer is subject to satisfactory background verification and submission of the required documents. A detailed appointment letter will be issued on joining.
+This offer is subject to satisfactory verification and submission of the required documents. A detailed appointment letter will be issued on joining.
 
 We look forward to welcoming you to the team.`,
       signatoryName: 'HR Manager',
@@ -49,7 +49,7 @@ We look forward to welcoming you to the team.`,
 With reference to your application and subsequent discussions, we are pleased to appoint you as **{{employee.designation}}** in the **{{employee.department}}** department with effect from **{{employee.joiningDate}}**. Your Employee ID is **{{employee.code}}**.
 
 # Compensation
-Your annual CTC will be **{{compensation.annualCtc}}** ({{compensation.annualCtcInWords}}). The detailed break-up is provided in the salary annexure shared separately.
+Your monthly gross salary will be **{{compensation.monthlyGross}}** ({{compensation.monthlyGrossInWords}}), equivalent to an annual gross salary of **{{compensation.annualGross}}**. The detailed break-up is provided in the salary annexure shared separately.
 
 # Probation
 You will be on probation until **{{employee.confirmationDate}}**. Your services will be confirmed in writing on satisfactory completion of probation.
@@ -91,7 +91,7 @@ Congratulations, and we wish you continued success with {{company.name}}.`,
   {
     code: 'LTR-INCREMENT',
     name: 'Increment / Revision Letter',
-    description: 'Salary revision with effective date and new CTC.',
+    description: 'Salary revision with effective date and revised gross salary.',
     isDefault: true,
     config: {
       letterType: 'INCREMENT',
@@ -100,7 +100,7 @@ Congratulations, and we wish you continued success with {{company.name}}.`,
 
 In recognition of your contribution and performance, we are pleased to revise your compensation with effect from **{{extra.effectiveDate}}**.
 
-Your revised annual CTC will be **{{extra.newCtc}}**. {{extra.remarks}}
+Your revised monthly gross salary will be **{{extra.newSalary}}** (previous monthly gross: {{compensation.monthlyGross}}). {{extra.remarks}}
 
 All other terms of your employment remain unchanged. We appreciate your efforts and look forward to your continued contribution.`,
       signatoryName: 'HR Manager',
@@ -108,7 +108,7 @@ All other terms of your employment remain unchanged. We appreciate your efforts 
       footer: FOOTER,
       extraFields: [
         { key: 'effectiveDate', label: 'Effective date', type: 'date', required: true },
-        { key: 'newCtc', label: 'New annual CTC (e.g. ₹ 9,60,000)', type: 'text', required: true },
+        { key: 'newSalary', label: 'New monthly gross salary (e.g. 750,000 XAF)', type: 'text', required: true },
         { key: 'remarks', label: 'Remarks (optional)', type: 'textarea' },
       ],
     },
@@ -194,7 +194,7 @@ This Employment Agreement is entered into between **{{company.name}}** ({{compan
 The Employee is engaged in the role of **{{employee.designation}}** within the **{{employee.department}}** department, reporting to {{employee.manager}}, based at {{employee.location}}.
 
 # 2. Compensation & Benefits
-The Employee shall receive an annual Cost to Company / gross remuneration of **{{compensation.annualCtc}}** ({{compensation.monthlyCtc}} monthly), subject to applicable statutory deductions and company payroll policy.
+The Employee shall receive a monthly gross salary of **{{compensation.monthlyGross}}** (annual gross: **{{compensation.annualGross}}**), subject to applicable statutory deductions and company payroll policy.
 
 # 3. Working Hours, Leave & Policies
 The Employee agrees to follow assigned shift timings, attendance rules, leave policies, and the Employee Handbook issued by {{company.name}}.
@@ -360,7 +360,7 @@ We thank you for your contributions and wish you success ahead.
 
 Congratulations! We are pleased to inform you that in recognition of your performance and contributions at **{{company.name}}**, you are promoted from **{{employee.designation}}** to **{{extra.newDesignation}}**, effective **{{extra.effectiveDate}}**.
 
-Your revised annual remuneration will be **{{extra.revisedCtc}}** (current baseline: {{compensation.annualCtc}}). All other terms and conditions of your employment remain unchanged unless amended in writing.
+Your revised monthly gross salary will be **{{extra.revisedSalary}}** (current baseline: {{compensation.monthlyGross}}). All other terms and conditions of your employment remain unchanged unless amended in writing.
 
 We look forward to your continued leadership in the **{{employee.department}}** department.
 
@@ -371,7 +371,7 @@ We look forward to your continued leadership in the **{{employee.department}}** 
       extraFields: [
         { key: 'newDesignation', label: 'New Designation', type: 'text', required: true },
         { key: 'effectiveDate', label: 'Effective Date', type: 'date', required: true },
-        { key: 'revisedCtc', label: 'Revised Annual CTC / Salary', type: 'text', required: false },
+        { key: 'revisedSalary', label: 'Revised Monthly Gross Salary', type: 'text', required: false },
       ],
     },
   },

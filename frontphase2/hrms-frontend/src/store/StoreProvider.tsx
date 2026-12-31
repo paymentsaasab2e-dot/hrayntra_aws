@@ -475,6 +475,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     orgUnitId: employee.orgUnitId || employee.orgUnit?.id || null,
     orgUnitName: employee.orgUnit?.name || null,
     customFields: employee.customFields || {},
+    payrollProfile: employee.payrollProfile || null,
+    compensation: employee.compensation || null,
   }), [])
 
   const normalizeTaskStatus = React.useCallback((status: string | undefined): Task['status'] => {

@@ -57,9 +57,11 @@ export const MERGE_FIELDS: MergeFieldDef[] = [
   { key: 'employee.dateOfBirth', label: 'Date of birth', group: 'Employee', example: '19 February 1990' },
   { key: 'employee.location', label: 'Work location', group: 'Employee', example: 'Douala HQ' },
   { key: 'employee.manager', label: 'Reporting manager', group: 'Employee', example: 'Youssouf Mohamadou' },
-  { key: 'compensation.annualCtc', label: 'Annual CTC', group: 'Compensation', example: 'XAF 7,800,000' },
-  { key: 'compensation.monthlyCtc', label: 'Monthly CTC / Gross', group: 'Compensation', example: 'XAF 650,000' },
-  { key: 'compensation.annualCtcInWords', label: 'Annual CTC in words', group: 'Compensation', example: 'Rupees Eight Lakh Only' },
+  { key: 'compensation.monthlyGross', label: 'Monthly gross salary', group: 'Compensation', example: '650,000 XAF' },
+  { key: 'compensation.annualGross', label: 'Annual gross salary', group: 'Compensation', example: '7,800,000 XAF' },
+  { key: 'compensation.currency', label: 'Currency code', group: 'Compensation', example: 'XAF' },
+  { key: 'compensation.monthlyGrossInWords', label: 'Monthly gross in words', group: 'Compensation', example: 'Six Hundred Fifty Thousand CFA Francs (XAF) Only' },
+  { key: 'compensation.annualGrossInWords', label: 'Annual gross in words', group: 'Compensation', example: 'Seven Million Eight Hundred Thousand CFA Francs (XAF) Only' },
   { key: 'separation.lastWorkingDate', label: 'Last working date (from exit request)', group: 'Separation', example: '30 June 2026' },
   { key: 'separation.exitType', label: 'Exit type', group: 'Separation', example: 'Resignation' },
   { key: 'letter.date', label: 'Letter date (today)', group: 'Letter', example: '29 December 2026' },
@@ -74,10 +76,32 @@ export type ExtraFieldDef = {
   required?: boolean;
 };
 
+export type LetterHeaderStyle = 'classic' | 'centered' | 'banner' | 'minimal';
+export type LetterFontFamily = 'serif' | 'sans' | 'modern' | 'mono';
+
+export type LetterDesignConfig = {
+  companyDisplayName?: string;
+  companyTagline?: string;
+  logoUrl?: string;
+  accentColor?: string;
+  fontFamily?: LetterFontFamily;
+  fontSize?: number;
+  headerStyle?: LetterHeaderStyle;
+  paddingPx?: number;
+  showRefBar?: boolean;
+  showBorder?: boolean;
+  watermarkText?: string;
+  signatureLine?: boolean;
+};
+
 export type LetterTemplateConfig = {
   letterType: LetterType;
   subject: string;
   body: string;
+  /** Rich sanitized HTML produced by the visual Canva-style editor */
+  bodyHtml?: string;
+  /** Visual letterhead / typography / color styling */
+  design?: LetterDesignConfig;
   signatoryName?: string;
   signatoryTitle?: string;
   footer?: string;
@@ -158,19 +182,103 @@ export function mergeText(
   return { text: out, missing: Array.from(missing) };
 }
 
-/** Plain text body → safe HTML (paragraphs, line breaks, **bold**, "# Heading"). */
+/** Strip unsafe tags/handlers while preserving formatting, tables, colors, lists, and image data URLs. */
+export function sanitizeLetterHtml(raw: string): string {
+  let html = String(raw || '');
+  // Remove dangerous paired blocks
+  html = html.replace(/<\s*(script|style|iframe|object|embed|form|svg|noscript)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  // Remove dangerous self-closing / stray tags
+  html = html.replace(/<\s*\/?\s*(script|style|iframe|object|embed|form|input|button|textarea|select|link|meta|base)[^>]*>/gi, '');
+  // Remove inline event handlers (onClick, onError, etc.)
+  html = html.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  // Neutralize javascript:/vbscript: URLs
+  html = html.replace(/(href|src)\s*=\s*("|\')\s*(javascript|vbscript):[^"']*\2/gi, '$1=$2#$2');
+  return html.trim();
+}
+
+/** Convert visual merge-chip spans back to plain {{key}} tokens so placeholders always merge reliably. */
+export function unwrapMergeChips(html: string): string {
+  return String(html || '').replace(
+    /<span[^>]*data-merge-field=["']([a-zA-Z0-9_.]+)["'][^>]*>[\s\S]*?<\/span>/gi,
+    (_m, key: string) => `{{${key}}}`
+  );
+}
+
+/** Plain text / markdown-ish body → safe HTML (handles headings followed by single \n, lists, **bold**, *italic*). */
 export function bodyTextToHtml(text: string): string {
-  const escaped = escapeHtml(text).replace(/\r\n/g, '\n');
-  const blocks = escaped.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
-  return blocks
-    .map((block) => {
-      if (block.startsWith('# ')) {
-        return `<h3 style="margin:18px 0 6px;font-size:15px;">${block.slice(2)}</h3>`;
-      }
-      const withBold = block.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br/>');
-      return `<p style="margin:0 0 12px;line-height:1.65;">${withBold}</p>`;
-    })
-    .join('\n');
+  const normalized = String(text || '').replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const out: string[] = [];
+  let paraBuf: string[] = [];
+  let listItems: string[] = [];
+
+  const formatInline = (s: string) =>
+    escapeHtml(s)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+
+  const flushPara = () => {
+    if (!paraBuf.length) return;
+    out.push(`<p style="margin:0 0 12px;line-height:1.65;">${paraBuf.map(formatInline).join('<br/>')}</p>`);
+    paraBuf = [];
+  };
+
+  const flushList = () => {
+    if (!listItems.length) return;
+    out.push(
+      `<ul style="margin:0 0 12px 20px;padding:0;line-height:1.65;">${listItems
+        .map((item) => `<li style="margin:0 0 4px;">${formatInline(item)}</li>`)
+        .join('')}</ul>`
+    );
+    listItems = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      continue;
+    }
+    if (/^#{1,3}\s+/.test(trimmed)) {
+      flushPara();
+      flushList();
+      const heading = trimmed.replace(/^#{1,3}\s+/, '');
+      out.push(`<h3 style="margin:18px 0 6px;font-size:15px;font-weight:700;">${formatInline(heading)}</h3>`);
+      continue;
+    }
+    if (/^[-•]\s+/.test(trimmed)) {
+      flushPara();
+      listItems.push(trimmed.replace(/^[-•]\s+/, ''));
+      continue;
+    }
+    flushList();
+    paraBuf.push(rawLine);
+  }
+  flushPara();
+  flushList();
+  return out.join('\n');
+}
+
+const FONT_STACK: Record<LetterFontFamily, string> = {
+  serif: "Georgia, 'Times New Roman', serif",
+  sans: "'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif",
+  modern: "'Trebuchet MS', 'Helvetica Neue', Arial, sans-serif",
+  mono: "'Courier New', Courier, monospace",
+};
+
+function safeAccent(color?: string): string {
+  const c = String(color || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : '#0f3d4c';
+}
+
+function safeLogoUrl(url?: string): string | null {
+  const u = String(url || '').trim();
+  if (!u) return null;
+  if (/^data:image\/(png|jpe?g|webp|gif|svg\+xml);base64,/i.test(u)) return u;
+  if (/^https?:\/\//i.test(u)) return u;
+  if (u.startsWith('/api/')) return u;
+  return null;
 }
 
 export function wrapLetterHtml(params: {
@@ -184,26 +292,91 @@ export function wrapLetterHtml(params: {
   signatoryName?: string;
   signatoryTitle?: string;
   footer?: string;
+  design?: LetterDesignConfig;
 }): string {
   const e = escapeHtml;
+  const d = params.design || {};
+  const displayCompany = (d.companyDisplayName || '').trim() || params.companyName;
+  const tagline = (d.companyTagline || '').trim();
+  const accent = safeAccent(d.accentColor);
+  const font = FONT_STACK[d.fontFamily || 'serif'] || FONT_STACK.serif;
+  const fontSize = Math.min(18, Math.max(11, Number(d.fontSize) || 14));
+  const padding = Math.min(72, Math.max(20, Number(d.paddingPx) || 40));
+  const headerStyle: LetterHeaderStyle = d.headerStyle || 'classic';
+  const logo = safeLogoUrl(d.logoUrl);
+  const showRefBar = d.showRefBar !== false;
+  const showBorder = Boolean(d.showBorder);
+  const signatureLine = Boolean(d.signatureLine);
+  const watermark = (d.watermarkText || '').trim();
+
+  const logoImg = logo
+    ? `<img src="${e(logo)}" alt="${e(displayCompany)}" style="max-height:52px;max-width:180px;object-fit:contain;display:block;" />`
+    : '';
+
+  let headerBlock = '';
+  if (headerStyle === 'banner') {
+    headerBlock = `
+  <div style="background:${accent};color:#ffffff;padding:24px ${padding}px;margin:-${padding}px -${padding}px 24px -${padding}px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
+    <div>
+      <div style="font-size:22px;font-weight:700;letter-spacing:-0.01em;">${e(displayCompany)}</div>
+      ${tagline ? `<div style="font-size:12px;opacity:0.88;margin-top:4px;">${e(tagline)}</div>` : ''}
+    </div>
+    ${logoImg}
+  </div>`;
+  } else if (headerStyle === 'centered') {
+    headerBlock = `
+  <div style="text-align:center;border-bottom:2px solid ${accent};padding-bottom:14px;margin-bottom:22px;">
+    ${logo ? `<div style="margin:0 auto 10px;display:flex;justify-content:center;">${logoImg}</div>` : ''}
+    <div style="font-size:22px;font-weight:700;color:${accent};letter-spacing:0.01em;">${e(displayCompany)}</div>
+    ${tagline ? `<div style="font-size:12px;color:#64748b;margin-top:4px;">${e(tagline)}</div>` : ''}
+  </div>`;
+  } else if (headerStyle === 'minimal') {
+    headerBlock = `
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:16px;margin-bottom:20px;border-bottom:1px solid #e2e8f0;">
+    <div style="display:flex;align-items:center;gap:12px;">
+      ${logoImg}
+      <div>
+        <div style="font-size:18px;font-weight:700;color:#0f172a;">${e(displayCompany)}</div>
+        ${tagline ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${e(tagline)}</div>` : ''}
+      </div>
+    </div>
+    <div style="width:42px;height:4px;border-radius:999px;background:${accent};"></div>
+  </div>`;
+  } else {
+    headerBlock = `
+  <div style="border-bottom:2px solid ${accent};padding-bottom:12px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
+    <div>
+      <div style="font-size:21px;font-weight:700;color:${accent};">${e(displayCompany)}</div>
+      ${tagline ? `<div style="font-size:12px;color:#64748b;margin-top:3px;">${e(tagline)}</div>` : ''}
+    </div>
+    ${logoImg}
+  </div>`;
+  }
+
+  const watermarkHtml = watermark
+    ? `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;overflow:hidden;"><span style="font-size:64px;font-weight:800;letter-spacing:0.18em;color:${accent};opacity:0.06;transform:rotate(-32deg);text-transform:uppercase;white-space:nowrap;">${e(watermark)}</span></div>`
+    : '';
+
   return `
-<div style="font-family: Georgia, 'Times New Roman', serif; max-width: 720px; margin: 0 auto; padding: 36px 40px; color: #111827; font-size: 14px;">
-  <div style="border-bottom: 2px solid #0f3d4c; padding-bottom: 10px; margin-bottom: 22px;">
-    <div style="font-size: 20px; font-weight: bold; color: #0f3d4c;">${e(params.companyName)}</div>
-  </div>
-  <table style="width:100%; margin-bottom: 18px;"><tr>
-    <td style="vertical-align: top;"><strong>Ref:</strong> ${e(params.referenceNo)}</td>
-    <td style="vertical-align: top; text-align: right;"><strong>Date:</strong> ${e(params.letterDate)}</td>
-  </tr></table>
+<div style="position:relative;font-family:${font};max-width:760px;margin:0 auto;padding:${padding}px;color:#111827;font-size:${fontSize}px;line-height:1.6;background:#ffffff;${showBorder ? `border:1.5px solid ${accent};border-radius:6px;` : ''}overflow:hidden;">
+  ${watermarkHtml}
+  ${headerBlock}
+  ${showRefBar ? `<table style="width:100%;margin-bottom:18px;font-size:${Math.max(11, fontSize - 1)}px;color:#334155;"><tr>
+    <td style="vertical-align:top;"><strong>Ref:</strong> ${e(params.referenceNo)}</td>
+    <td style="vertical-align:top;text-align:right;"><strong>Date:</strong> ${e(params.letterDate)}</td>
+  </tr></table>` : ''}
   <p style="margin:0 0 4px;">To,</p>
   <p style="margin:0 0 18px;"><strong>${e(params.employeeName)}</strong>${params.employeeAddressLine ? '<br/>' + e(params.employeeAddressLine) : ''}</p>
-  <p style="margin:0 0 16px;"><strong>Subject: ${e(params.subject)}</strong></p>
-  ${params.bodyHtml}
-  <div style="margin-top: 36px;">
-    <p style="margin:0 0 40px;">For <strong>${e(params.companyName)}</strong></p>
-    <p style="margin:0;"><strong>${e(params.signatoryName || 'Authorised Signatory')}</strong></p>
-    ${params.signatoryTitle ? `<p style="margin:0;">${e(params.signatoryTitle)}</p>` : ''}
+  <p style="margin:0 0 18px;padding:8px 12px;border-left:3px solid ${accent};background:${accent}0d;"><strong>Subject: ${e(params.subject)}</strong></p>
+  <div style="position:relative;z-index:1;">
+    ${params.bodyHtml}
   </div>
-  ${params.footer ? `<div style="margin-top: 28px; padding-top: 10px; border-top: 1px solid #d1d5db; font-size: 11px; color: #6b7280;">${e(params.footer)}</div>` : ''}
+  <div style="margin-top:38px;position:relative;z-index:1;">
+    <p style="margin:0 0 38px;">For <strong>${e(displayCompany)}</strong></p>
+    ${signatureLine ? `<div style="width:190px;border-top:1px solid #334155;margin-bottom:6px;"></div>` : ''}
+    <p style="margin:0;color:${accent};"><strong>${e(params.signatoryName || 'Authorised Signatory')}</strong></p>
+    ${params.signatoryTitle ? `<p style="margin:2px 0 0;color:#475569;font-size:${Math.max(11, fontSize - 1)}px;">${e(params.signatoryTitle)}</p>` : ''}
+  </div>
+  ${params.footer ? `<div style="margin-top:30px;padding-top:10px;border-top:1px solid #d1d5db;font-size:11px;color:#6b7280;position:relative;z-index:1;">${e(params.footer)}</div>` : ''}
 </div>`.trim();
 }

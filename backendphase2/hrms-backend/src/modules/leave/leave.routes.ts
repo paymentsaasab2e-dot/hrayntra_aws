@@ -10,6 +10,7 @@ router.use(authMiddleware, orgScopeMiddleware);
 
 router.get('/my', LeaveController.getMyLeaves);
 router.get('/balance', LeaveController.getBalance);
+router.get('/balance/:employeeId', authorize(['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']), LeaveController.getEmployeeBalance);
 router.get('/work-week-roster', LeaveController.getWorkWeekRoster);
 router.post('/work-week-roster', authorize(['ADMIN', 'HR']), LeaveController.updateWorkWeekRoster);
 router.get('/shifts', LeaveController.getShifts);

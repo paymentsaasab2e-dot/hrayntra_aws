@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { TutorialController } from './tutorial.controller';
 import { authMiddleware } from '../../shared/middleware/auth';
+import { orgScopeMiddleware } from '../../shared/middleware/org-scope';
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, orgScopeMiddleware);
 
 router.get('/progress', TutorialController.getProgress);
 router.put('/progress', TutorialController.saveProgress);

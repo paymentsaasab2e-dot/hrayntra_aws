@@ -341,6 +341,43 @@ export function computeCountryExitBenefit(input: {
         note: 'Demo: 21 days/yr (1–5) then 30 days/yr on basic',
       };
     }
+    case 'CM_SEVERANCE': {
+      // Cameroon Labour Code severance / indemnité de licenciement (DRAFT — confirm exact collective agreement base):
+      // Eligible after 2 years continuous service. Tiered % of average monthly salary per year:
+      // Years 1-5: 20%, Years 6-10: 25%, Years 11-15: 30%, Years 16-20: 35%, Years 21+: 40%.
+      const y = Math.floor(Math.max(0, Number(input.yearsOfService || 0)));
+      if (y < 2) {
+        return {
+          amount: 0,
+          label: 'Cameroon Severance / Gratuity (DRAFT)',
+          eligible: false,
+          note: 'Requires at least 2 years of continuous service (confirm collective agreement terms)',
+        };
+      }
+      const monthlyBase = Number(input.lastBasicMonthly || 0);
+      let pctTotal = 0;
+      const tiers: Array<[number, number]> = [
+        [5, 0.2],
+        [5, 0.25],
+        [5, 0.3],
+        [5, 0.35],
+        [Infinity, 0.4],
+      ];
+      let remaining = y;
+      for (const [span, rate] of tiers) {
+        if (remaining <= 0) break;
+        const yrs = Math.min(remaining, span);
+        pctTotal += yrs * rate;
+        remaining -= yrs;
+      }
+      const amount = round2(monthlyBase * pctTotal);
+      return {
+        amount,
+        label: 'Cameroon Severance / Gratuity (DRAFT)',
+        eligible: true,
+        note: `Tiered Labour Code formula (${(pctTotal * 100).toFixed(0)}% of monthly base for ${y}y) — confirm base with local adviser`,
+      };
+    }
     default:
       return {
         amount: 0,

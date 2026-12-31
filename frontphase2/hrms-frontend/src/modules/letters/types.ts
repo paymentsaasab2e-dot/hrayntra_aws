@@ -3,10 +3,34 @@ export type LetterTypeKey =
   | 'APPOINTMENT'
   | 'CONFIRMATION'
   | 'INCREMENT'
+  | 'PROMOTION'
   | 'EXPERIENCE'
   | 'RELIEVING'
+  | 'RESIGNATION_ACCEPTANCE'
+  | 'AGREEMENT'
+  | 'NDA'
+  | 'EMPLOYEE_INFO_FORM'
+  | 'JOINING_FORM'
+  | 'DECLARATION'
   | 'WARNING'
   | 'CUSTOM'
+
+export const SYSTEM_LETTER_CODES = new Set([
+  'LTR-OFFER',
+  'LTR-APPOINTMENT',
+  'LTR-CONFIRMATION',
+  'LTR-INCREMENT',
+  'LTR-EXPERIENCE',
+  'LTR-RELIEVING',
+  'LTR-WARNING',
+  'LTR-AGREEMENT',
+  'LTR-NDA',
+  'LTR-EMP-INFO',
+  'LTR-JOINING',
+  'LTR-DECLARATION',
+  'LTR-RESIGN-ACCEPT',
+  'LTR-PROMOTION',
+])
 
 export interface LetterExtraField {
   key: string
@@ -15,10 +39,30 @@ export interface LetterExtraField {
   required?: boolean
 }
 
+export type LetterHeaderStyle = 'classic' | 'centered' | 'banner' | 'minimal'
+export type LetterFontFamily = 'serif' | 'sans' | 'modern' | 'mono'
+
+export interface LetterDesignConfig {
+  companyDisplayName?: string
+  companyTagline?: string
+  logoUrl?: string
+  accentColor?: string
+  fontFamily?: LetterFontFamily
+  fontSize?: number
+  headerStyle?: LetterHeaderStyle
+  paddingPx?: number
+  showRefBar?: boolean
+  showBorder?: boolean
+  watermarkText?: string
+  signatureLine?: boolean
+}
+
 export interface LetterTemplateConfig {
   letterType: LetterTypeKey
   subject: string
   body: string
+  bodyHtml?: string
+  design?: LetterDesignConfig
   signatoryName?: string
   signatoryTitle?: string
   footer?: string

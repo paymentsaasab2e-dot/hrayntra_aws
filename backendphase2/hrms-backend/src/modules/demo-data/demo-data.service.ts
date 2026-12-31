@@ -592,7 +592,28 @@ export class DemoDataService {
       });
     }
 
-    // 8) Leave Accrual Plan & Sample Leaves
+    // 8) Leave Accrual Plan & Realistic Leaves (current month, varied statuses including LOSS_OF_PAY)
+    const demoNow = new Date();
+    const demoYear = demoNow.getUTCFullYear();
+    const demoMonth = demoNow.getUTCMonth(); // 0-indexed
+    const demoTodayDay = demoNow.getUTCDate();
+    const cmHolidayKeySet = new Set(cmHolidays.map((h) => h.date));
+    const dateKeyOf = (d: Date) =>
+      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+
+    // Collect weekdays in current month up to yesterday (so leaves always fall on real workdays, never holidays/weekends)
+    const pastWorkdays: Date[] = [];
+    for (let day = 1; day < demoTodayDay; day += 1) {
+      const dt = new Date(Date.UTC(demoYear, demoMonth, day, 0, 0, 0, 0));
+      const dow = dt.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      if (cmHolidayKeySet.has(dateKeyOf(dt))) continue;
+      pastWorkdays.push(dt);
+    }
+    const pickWorkday = (idxFromStart: number, fallbackDay: number) =>
+      pastWorkdays[Math.min(Math.max(0, idxFromStart), Math.max(0, pastWorkdays.length - 1))] ||
+      new Date(Date.UTC(demoYear, demoMonth, Math.min(fallbackDay, demoTodayDay), 0, 0, 0, 0));
+
     await prisma.leaveAccrualPlan.create({
       data: {
         tenantId,
@@ -617,56 +638,159 @@ export class DemoDataService {
       },
     });
 
-    const leaveSamples = [
-      { idx: 4, type: 'EARNED' as const, startOffset: 2, endOffset: 5, status: 'PENDING' as const, reason: 'Family visit in Bafoussam' },
-      { idx: 6, type: 'CASUAL' as const, startOffset: 1, endOffset: 2, status: 'PENDING' as const, reason: 'Personal administrative appointment' },
-      { idx: 3, type: 'EARNED' as const, startOffset: -6, endOffset: -4, status: 'APPROVED' as const, reason: 'Annual rest leave (congé payé)' },
-      { idx: 7, type: 'SICK' as const, startOffset: -9, endOffset: -8, status: 'APPROVED' as const, reason: 'Medical consultation and recovery' },
-      { idx: 8, type: 'CASUAL' as const, startOffset: -3, endOffset: -3, status: 'APPROVED' as const, reason: 'Bank & CNPS paperwork' },
-      { idx: 5, type: 'EARNED' as const, startOffset: -12, endOffset: -10, status: 'REJECTED' as const, reason: 'Overlapping end-of-month sales closing' },
+    const approvedLeaveDateMap = new Map<string, Set<string>>();
+    const markApprovedLeaveDays = (empId: string, start: Date, end: Date) => {
+      const bucket = approvedLeaveDateMap.get(empId) || new Set<string>();
+      const cur = new Date(start.getTime());
+      while (cur <= end) {
+        bucket.add(dateKeyOf(cur));
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+      approvedLeaveDateMap.set(empId, bucket);
+    };
+
+    const leaveSamples: Array<{
+      idx: number;
+      type: 'EARNED' | 'CASUAL' | 'SICK' | 'LOSS_OF_PAY';
+      startDate: Date;
+      endDate: Date;
+      status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      reason: string;
+    }> = [
+      // Paid approved leaves (excluded from attendance logs so Calendar shows clean LEAVE tiles)
+      { idx: 2, type: 'CASUAL', startDate: pickWorkday(2, 4), endDate: pickWorkday(2, 4), status: 'APPROVED', reason: 'Bank & CNPS paperwork (Douala)' },
+      { idx: 3, type: 'EARNED', startDate: pickWorkday(4, 7), endDate: pickWorkday(6, 9), status: 'APPROVED', reason: 'Annual rest leave (congé payé)' },
+      { idx: 5, type: 'CASUAL', startDate: pickWorkday(5, 8), endDate: pickWorkday(6, 9), status: 'APPROVED', reason: 'Client family event in Yaoundé' },
+      { idx: 7, type: 'SICK', startDate: pickWorkday(3, 5), endDate: pickWorkday(4, 6), status: 'APPROVED', reason: 'Medical consultation and recovery' },
+      { idx: 8, type: 'CASUAL', startDate: pickWorkday(7, 11), endDate: pickWorkday(7, 11), status: 'APPROVED', reason: 'Personal administrative appointment' },
+      // Unpaid approved leaves (LOSS_OF_PAY — tests salary proration & Unpaid Days!)
+      { idx: 6, type: 'LOSS_OF_PAY', startDate: pickWorkday(8, 14), endDate: pickWorkday(9, 15), status: 'APPROVED', reason: 'Unpaid personal travel (congé sans solde)' },
+      { idx: 8, type: 'LOSS_OF_PAY', startDate: pickWorkday(10, 16), endDate: pickWorkday(10, 16), status: 'APPROVED', reason: 'Unpaid leave day (sans solde)' },
+      // Pending & rejected requests for approvals/leaves workflow testing
+      { idx: 4, type: 'EARNED', startDate: isoDateDaysAgo(-2), endDate: isoDateDaysAgo(-4), status: 'PENDING', reason: 'Family visit in Bafoussam' },
+      { idx: 7, type: 'CASUAL', startDate: isoDateDaysAgo(-1), endDate: isoDateDaysAgo(-2), status: 'PENDING', reason: 'Passport renewal at Délégation' },
+      { idx: 5, type: 'EARNED', startDate: pickWorkday(1, 2), endDate: pickWorkday(1, 2), status: 'REJECTED', reason: 'Overlapping end-of-month sales closing' },
     ];
     for (const lv of leaveSamples) {
       const emp = createdEmps[lv.idx];
       if (!emp) continue;
+      if (lv.status === 'APPROVED') {
+        markApprovedLeaveDays(emp.id, lv.startDate, lv.endDate);
+      }
       await prisma.leave.create({
         data: {
           employeeId: emp.id,
           type: lv.type,
-          startDate: isoDateDaysAgo(-lv.startOffset),
-          endDate: isoDateDaysAgo(-lv.endOffset),
+          startDate: lv.startDate,
+          endDate: lv.endDate,
           reason: lv.reason,
           status: lv.status,
-          appliedAt: isoDateDaysAgo(Math.max(1, -lv.startOffset + 2)),
-          adminRemark: lv.status === 'APPROVED' ? 'Approved by HR (Douala)' : lv.status === 'REJECTED' ? 'Please reschedule after closing.' : null,
+          appliedAt: isoDateDaysAgo(Math.max(1, Math.floor((demoNow.getTime() - lv.startDate.getTime()) / 86_400_000) + 2)),
+          adminRemark:
+            lv.status === 'APPROVED'
+              ? lv.type === 'LOSS_OF_PAY'
+                ? 'Approved unpaid leave — deducted in monthly payroll'
+                : 'Approved by HR (Douala)'
+              : lv.status === 'REJECTED'
+                ? 'Please reschedule after closing.'
+                : null,
         },
       });
     }
 
-    // 9) Attendance Logs (Last 10 working days + today, WAT UTC+1)
+    // 9) Full Current Month Attendance Logs (WAT UTC+1) with varied Present / Late / Half-day / Absent
+    // Skips weekends, Cameroon public holidays (e.g. Dec 25), and approved leave days cleanly.
+    const lateReasons = [
+      'Traffic at Pont du Wouri, Douala',
+      'Heavy rain delay — Bonabéri',
+      'Vehicle flat tire on Boulevard de la Liberté',
+    ];
+    // Per-employee realistic monthly scenarios (indexes into pastWorkdays)
+    const absentIdxByEmp: Record<number, number[]> = {
+      4: [9, 12], // CM-005 Emmanuel: 2 absent days
+      5: [10],    // CM-006 Aline: 1 absent day
+      7: [11],    // CM-008 Diane: 1 absent day
+      9: [8],     // CM-010 Chantal: 1 absent day
+    };
+    const halfDayIdxByEmp: Record<number, number[]> = {
+      1: [8],  // CM-002 Sonia: 1 half-day
+      5: [13], // CM-006 Aline: 1 half-day
+      9: [12], // CM-010 Chantal: 1 half-day
+    };
+    const lateIdxByEmp: Record<number, number[]> = {
+      1: [3],       // CM-002 Sonia: 1 late
+      2: [5, 11],   // CM-003 Jean-Luc: 2 late
+      4: [2, 14],   // CM-005 Emmanuel: 2 late
+      5: [3, 14],   // CM-006 Aline: 2 late
+      6: [4],       // CM-007 Blaise: 1 late
+      8: [2, 13],   // CM-009 Patrick: 2 late
+      9: [5],       // CM-010 Chantal: 1 late
+    };
+
     let attendanceCount = 0;
-    for (let dAgo = 14; dAgo >= 0; dAgo -= 1) {
-      const dayDate = isoDateDaysAgo(dAgo);
-      const dow = dayDate.getUTCDay();
-      if (dow === 0 || dow === 6) continue; // Mon-Fri working week
+    const todayStart = new Date(Date.UTC(demoYear, demoMonth, demoTodayDay, 0, 0, 0, 0));
+    const allMonthDates = [...pastWorkdays];
+    if (
+      todayStart.getUTCDay() !== 0 &&
+      todayStart.getUTCDay() !== 6 &&
+      !cmHolidayKeySet.has(dateKeyOf(todayStart))
+    ) {
+      allMonthDates.push(todayStart);
+    }
+
+    for (let dayIdx = 0; dayIdx < allMonthDates.length; dayIdx += 1) {
+      const dayDate = allMonthDates[dayIdx];
+      const dKey = dateKeyOf(dayDate);
+      const isToday = dKey === dateKeyOf(todayStart);
+
       for (let i = 0; i < createdEmps.length; i += 1) {
         const emp = createdEmps[i];
-        const isToday = dAgo === 0;
-        const isLate = (dAgo + i) % 9 === 0;
-        const checkIn = watTimestamp(dayDate, isLate ? 8 : 7, isLate ? 32 : 48 + (i % 10));
-        const checkOut = isToday ? null : watTimestamp(dayDate, 17, 5 + (i % 20));
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            date: dayDate,
-            checkInTime: checkIn,
-            checkOutTime: checkOut,
-            status: isLate ? 'LATE' : 'PRESENT',
-            punchStatus: 'ACCEPTED',
-            isActive: isToday,
-            punchMode: emp.locId === locKribi.id ? 'MOBILE' : 'WEB',
-            rejectionReason: isLate ? 'Traffic at Pont du Wouri, Douala' : null,
-          },
-        });
+        // Skip attendance if employee is on approved leave this day (so calendar shows clean LEAVE tile)
+        if (approvedLeaveDateMap.get(emp.id)?.has(dKey)) continue;
+
+        const isAbsent = !isToday && (absentIdxByEmp[i] || []).includes(dayIdx);
+        const isHalfDay = !isToday && !isAbsent && (halfDayIdxByEmp[i] || []).includes(dayIdx);
+        const isLate = !isToday && !isAbsent && !isHalfDay && (lateIdxByEmp[i] || []).includes(dayIdx);
+
+        if (isAbsent) {
+          await prisma.attendance.create({
+            data: {
+              employeeId: emp.id,
+              date: dayDate,
+              checkInTime: dayDate,
+              checkOutTime: null,
+              status: 'ABSENT',
+              punchStatus: 'ACCEPTED',
+              isActive: false,
+              punchMode: 'MANUAL',
+              rejectionReason: 'Unplanned absence (no check-in)',
+            },
+          });
+        } else {
+          const checkIn = watTimestamp(dayDate, isLate ? 8 : 7, isLate ? 28 + (i * 3) : 48 + (i % 10));
+          const checkOut = isToday
+            ? null
+            : isHalfDay
+              ? watTimestamp(dayDate, 13, 0 + (i % 15))
+              : watTimestamp(dayDate, 17, 5 + (i % 20));
+          await prisma.attendance.create({
+            data: {
+              employeeId: emp.id,
+              date: dayDate,
+              checkInTime: checkIn,
+              checkOutTime: checkOut,
+              status: isHalfDay ? 'HALFDAY' : isLate ? 'LATE' : 'PRESENT',
+              punchStatus: 'ACCEPTED',
+              isActive: isToday,
+              punchMode: emp.locId === locKribi.id ? 'MOBILE' : 'WEB',
+              rejectionReason: isLate
+                ? lateReasons[(dayIdx + i) % lateReasons.length]
+                : isHalfDay
+                  ? 'Half-day — afternoon medical appointment'
+                  : null,
+            },
+          });
+        }
         attendanceCount += 1;
       }
     }

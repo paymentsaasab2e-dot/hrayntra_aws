@@ -682,6 +682,13 @@ function normalizePublicFieldVisibility(incoming, existing) {
   if (!companyNameExplicit(incoming) && !companyNameExplicit(existing)) {
     merged.companyName = merged.client !== false;
   }
+  const hasRawJdFlag = (source) =>
+    source && typeof source === 'object' && !Array.isArray(source) && typeof source.useRawJdHtml === 'boolean';
+  if (hasRawJdFlag(incoming)) {
+    merged.useRawJdHtml = incoming.useRawJdHtml;
+  } else if (hasRawJdFlag(existing)) {
+    merged.useRawJdHtml = existing.useRawJdHtml;
+  }
   return merged;
 }
 
@@ -827,6 +834,9 @@ function stripHiddenPortalDescriptionSections(html, patterns) {
 
 function scrubPortalDescriptionForVisibility(visibility, showClient, value) {
   if (!value || !isPortalSyncFieldVisible(visibility, showClient, 'jobDescription')) return value;
+  if (visibility && typeof visibility === 'object' && visibility.useRawJdHtml === true) {
+    return value;
+  }
   const patterns = [];
   if (!isPortalSyncFieldVisible(visibility, showClient, 'keyResponsibilities')) {
     patterns.push(...PORTAL_DESCRIPTION_SECTION_STRIP.keyResponsibilities);

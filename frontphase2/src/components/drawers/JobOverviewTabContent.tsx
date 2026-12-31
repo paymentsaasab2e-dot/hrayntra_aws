@@ -216,13 +216,37 @@ export interface JobOverviewTabContentProps {
   job: JobForDrawer;
 }
 
+function sanitizeJobHtml(html: string): string {
+  return String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed[^>]*>/gi, '')
+    .replace(/<form[\s\S]*?<\/form>/gi, '')
+    .replace(/\s+on\w+="[^"]*"/gi, '')
+    .replace(/\s+on\w+='[^']*'/gi, '')
+    .replace(/\s+on\w+=[^\s>]+/gi, '')
+    .replace(/(href|src)\s*=\s*["']\s*javascript:[^"']*["']/gi, '$1="#"');
+}
+
+const RICH_JD_HTML_CLASS =
+  'text-sm text-slate-700 leading-relaxed [&_h1]:text-xl [&_h1]:font-bold [&_h1]:text-slate-900 [&_h1]:mt-3 [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:text-slate-900 [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-slate-900 [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:text-slate-900 [&_h4]:mt-3 [&_h4]:mb-1 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1.5 [&_li]:text-slate-700 [&_strong]:font-semibold [&_b]:font-semibold [&_em]:italic [&_i]:italic [&_u]:underline [&_s]:line-through [&_strike]:line-through [&_a]:text-sky-600 [&_a]:underline [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-xs [&_blockquote]:border-l-4 [&_blockquote]:border-sky-500 [&_blockquote]:bg-sky-50 [&_blockquote]:px-4 [&_blockquote]:py-2.5 [&_blockquote]:my-3 [&_blockquote]:rounded-r-lg [&_blockquote]:text-sky-900 [&_hr]:border-0 [&_hr]:border-t [&_hr]:border-slate-200 [&_hr]:my-4 [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-50 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_th]:text-slate-900 [&_td]:border [&_td]:border-slate-300 [&_td]:px-3 [&_td]:py-2';
+
 export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
   const { min: minExp, max: maxExp } = parseExperienceYears(job.experienceRequired);
   const requiredSkills = job.requiredSkills || [];
   const preferredSkills = job.preferredSkills || [];
+  const rawVisibility = job.publicFieldVisibility as
+    | (Record<string, boolean> & { useRawJdHtml?: boolean })
+    | null
+    | undefined;
+  const isJdOnlyMode = rawVisibility?.useRawJdHtml === true;
   const hasHtmlDescription = Boolean(job.description && /<[^>]+>/.test(job.description));
   const cleanDescriptionHtml = hasHtmlDescription
-    ? dedupeJobDescriptionHtml(job.description || '')
+    ? sanitizeJobHtml(
+        isJdOnlyMode ? job.description || '' : dedupeJobDescriptionHtml(job.description || ''),
+      )
     : '';
   const descriptionPlain = cleanDescriptionHtml
     ? stripHtml(cleanDescriptionHtml)
@@ -230,13 +254,14 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
       ? stripHtml(job.description)
       : '';
   const overviewPlain = job.overview ? stripHtml(job.overview) : '';
-  const extraSections = hasHtmlDescription
-    ? extractExtraSectionsFromDescription(cleanDescriptionHtml, job.title)
-    : [];
+  const extraSections =
+    hasHtmlDescription && !isJdOnlyMode
+      ? extractExtraSectionsFromDescription(cleanDescriptionHtml, job.title)
+      : [];
   const aboutCompanyText = String(job.aboutCompany || '').trim();
   const workModeLabel = displayValue(job.workMode || job.jobLocationType, '—');
   const [openSections, setOpenSections] = useState({
-    description: false,
+    description: true,
     details: true,
     compensation: true,
     requirements: true,
@@ -289,11 +314,11 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
       >
         {hasHtmlDescription ? (
           <div
-            className="prose prose-sm max-w-none min-h-[80px] rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-slate-800 prose-p:my-2 prose-ul:my-2"
+            className={`${RICH_JD_HTML_CLASS} min-h-[80px] rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-sm`}
             dangerouslySetInnerHTML={{ __html: cleanDescriptionHtml }}
           />
         ) : (
-          <div className="min-h-[80px] whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-3 text-sm text-slate-700">
+          <div className="min-h-[80px] whitespace-pre-wrap rounded-xl border border-slate-200 bg-white px-5 py-4 text-sm leading-relaxed text-slate-700 shadow-sm">
             {descriptionPlain || '—'}
           </div>
         )}
@@ -403,9 +428,13 @@ export function JobOverviewTabContent({ job }: JobOverviewTabContentProps) {
             <p className="mt-1 whitespace-pre-wrap text-sm font-medium text-slate-900">{overviewPlain}</p>
           </div>
         ) : null}
-        <OverviewList label="Key Responsibilities" items={job.keyResponsibilities} />
-        <OverviewList label="Preferred Education / Qualifications" items={job.requirements} />
-        <OverviewList label="Candidate Requirements" items={job.candidateRequirements} />
+        {!isJdOnlyMode ? (
+          <>
+            <OverviewList label="Key Responsibilities" items={job.keyResponsibilities} />
+            <OverviewList label="Preferred Education / Qualifications" items={job.requirements} />
+            <OverviewList label="Candidate Requirements" items={job.candidateRequirements} />
+          </>
+        ) : null}
         <OverviewSkillTags label="Required Skills" skills={requiredSkills} />
         <OverviewSkillTags label="Preferred Skills" skills={preferredSkills} />
         <div>

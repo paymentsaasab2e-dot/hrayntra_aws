@@ -32,6 +32,15 @@ export class LetterController {
     }
   }
 
+  static async resetTemplate(req: Request, res: Response) {
+    try {
+      const data = await LetterService.resetTemplateToDefault(req.orgScope!, String(req.params.id));
+      res.json({ success: true, data, message: 'Template restored to system default' });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   static async saveTemplate(req: Request, res: Response) {
     try {
       const scope = req.orgScope!;

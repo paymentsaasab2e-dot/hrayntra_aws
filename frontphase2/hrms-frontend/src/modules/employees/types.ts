@@ -20,6 +20,17 @@ export type Employee = {
   orgUnitId?: string | null
   orgUnitName?: string | null
   customFields?: Record<string, any>
+  payrollProfile?: {
+    id: string
+    countryCode?: string | null
+    bankAccount?: string | null
+    pan?: string | null
+  } | null
+  compensation?: {
+    id: string
+    anchorValue?: number | null
+    currencyCode?: string | null
+  } | null
 }
 
 export type CustomFieldType = 'TEXT' | 'NUMBER' | 'DATE' | 'SELECT' | 'BOOLEAN' | 'TEXTAREA'

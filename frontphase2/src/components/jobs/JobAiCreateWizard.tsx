@@ -104,6 +104,8 @@ import type { JobPreScreenAssessmentLink } from '@/lib/preScreenAssessmentTypes'
 import { buildJobContactPersonOptions } from '@/lib/jobClientContacts';
 import {
   DEFAULT_JOB_PUBLIC_FIELD_VISIBILITY,
+  isJobFieldPubliclyVisible,
+  parseJobPublicFieldVisibility,
   resolvePostedCompanyNameForSocial,
   type JobPublicFieldVisibility,
 } from '@/lib/jobPublicFieldVisibility';
@@ -689,8 +691,9 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
     status: 'processing' | 'ready' | 'error';
     error?: string;
   } | null>(null);
-  const [reviewJdOpen, setReviewJdOpen] = useState(false);
+  const [reviewJdOpen, setReviewJdOpen] = useState(true);
   const [reviewDetailsOpen, setReviewDetailsOpen] = useState(true);
+  const [jdOnlyMode, setJdOnlyMode] = useState(true);
   const jdFileInputRef = useRef<HTMLInputElement | null>(null);
   const [publishFlowStep, setPublishFlowStep] = useState<PublishFlowStep>(() => {
     const fromUrl = readDrawerQuery(DRAWER_QUERY.jobAiPublish);
@@ -837,7 +840,7 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
 
   useEffect(() => {
     if (step !== 'review') return;
-    setReviewJdOpen(false);
+    setReviewJdOpen(true);
     setReviewDetailsOpen(true);
   }, [step]);
 
@@ -1283,7 +1286,7 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
     (
       data: JobCreationPipelineResult,
       sourceJdText?: string,
-      options?: { replaceDescription?: boolean },
+      options?: { replaceDescription?: boolean; preserveHtml?: string },
     ) => {
       setDraft((prev) => {
         const base = options?.replaceDescription ? { ...prev, jobDescriptionHtml: '' } : prev;
@@ -1296,29 +1299,27 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
               (Array.isArray((data as { additionalSections?: unknown[] }).additionalSections) &&
                 (data as { additionalSections?: unknown[] }).additionalSections!.length > 0),
           );
-        const withSource =
-          !options?.replaceDescription &&
-          !hasStructuredPipelineHtml &&
-          sourceJdText &&
-          sourceJdText.trim().length >= 50
+        const preservedHtml = options?.preserveHtml?.trim() || '';
+        const preserveExactPastedJd =
+          !options?.replaceDescription && Boolean(sourceJdText && sourceJdText.trim().length >= 50);
+        const withSource = preservedHtml
+          ? { ...base, jobDescriptionHtml: preservedHtml }
+          : preserveExactPastedJd
             ? {
                 ...base,
-                jobDescriptionHtml: preferFullJobDescriptionHtml(
-                  sourceJdText,
-                  base.jobDescriptionHtml,
-                ),
+                jobDescriptionHtml: plainTextToJobDescriptionHtml(sourceJdText!),
               }
             : base;
         const next = pipelineToDraft(withSource, data);
-        if (hasStructuredPipelineHtml && data.jobDescriptionHtml) {
+        if (preservedHtml) {
+          // Keep the exact formatted HTML from the editor (fonts, colors, bullets, headings, tables).
+          next.jobDescriptionHtml = preservedHtml;
+        } else if (preserveExactPastedJd) {
+          // Keep the user's exact pasted JD formatting instead of letting an AI rewrite truncate/merge sections.
+          next.jobDescriptionHtml = plainTextToJobDescriptionHtml(sourceJdText!);
+        } else if (hasStructuredPipelineHtml && data.jobDescriptionHtml) {
           next.jobDescriptionHtml = data.jobDescriptionHtml;
-        } else if (!options?.replaceDescription && sourceJdText && sourceJdText.trim().length >= 50) {
-          next.jobDescriptionHtml = preferFullJobDescriptionHtml(
-            sourceJdText,
-            next.jobDescriptionHtml,
-          );
-        }
-        if (options?.replaceDescription && data.jobDescriptionHtml) {
+        } else if (options?.replaceDescription && data.jobDescriptionHtml) {
           next.jobDescriptionHtml = data.jobDescriptionHtml;
         }
         if (data.companyId || data.companyName) {
@@ -1341,20 +1342,25 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
 
   const handleAutoFillFromPastedJd = useCallback(async () => {
     if (jdGenerating) return;
-    const editorText = stripHtml(draft.jobDescriptionHtml || '');
+    const editorHtml = (draft.jobDescriptionHtml || '').trim();
+    const hasEditorHtml = /<[^>]+>/.test(editorHtml);
+    const editorText = stripJobDescriptionHtml(editorHtml);
     const sourceText = (pastedJobDescriptionText || editorText || '').trim();
     if (sourceText.length < 50) {
       setJdError('Paste a longer JD (at least 50 characters), then click Auto-fill.');
       return;
     }
+    const preservedHtml = hasEditorHtml
+      ? editorHtml
+      : plainTextToJobDescriptionHtml(sourceText);
     setJdError('');
     setJdGenerating(true);
     try {
-      // Keep the full paste in the editor immediately (don't wait for AI rewrite).
+      // Keep the exact formatted HTML in the editor untouched while AI extracts structured fields.
       markWizardDirty();
       setDraft((prev) => ({
         ...prev,
-        jobDescriptionHtml: plainTextToJobDescriptionHtml(sourceText),
+        jobDescriptionHtml: preservedHtml,
       }));
       const response = await apiGenerateJobFromPrompt({
         prompt: sourceText,
@@ -1364,7 +1370,7 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
       if (!data?.jobTitle) {
         throw new Error('Could not extract enough fields from the pasted description.');
       }
-      applyPipelineToDraft(data, sourceText);
+      applyPipelineToDraft(data, sourceText, { preserveHtml: preservedHtml });
       setStep('review');
     } catch (err: unknown) {
       setJdError(err instanceof Error ? err.message : 'Failed to auto-fill from pasted JD.');
@@ -1589,9 +1595,26 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
   };
 
   const validateReview = () => {
-                if (!draft.clientId || !draft.jobTitle.trim()) {
+    const vis = parseJobPublicFieldVisibility(draft.publicFieldVisibility);
+    const clientVisible = isJobFieldPubliclyVisible(vis, 'client', draft.showClientNamePublicly);
+    if (!draft.jobTitle.trim() || (clientVisible && !draft.clientId)) {
       setError('Own company or client, and job title, are required.');
       return false;
+    }
+    if (jdOnlyMode) {
+      const plainJd = htmlToPlainPreview(draft.jobDescriptionHtml).trim();
+      if (!plainJd) {
+        setError('Please enter or generate the Job Description before publishing.');
+        return false;
+      }
+      if (
+        isJobFieldPubliclyVisible(vis, 'targetHireDate', draft.showClientNamePublicly) &&
+        !draft.targetHireDate
+      ) {
+        setError('Target hire date is required.');
+        return false;
+      }
+      return true;
     }
     if (!draft.country.trim()) {
       setError('Country is required before publishing.');
@@ -2028,11 +2051,13 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
       const skills = draft.skills;
       const languages = draft.languages.filter((row) => row.language?.trim());
       const customSectionsHtml = customJdSectionsToHtml(draft.customJdSections || []);
-      const descriptionHtml = (() => {
-        const base = draft.jobDescriptionHtml.trim();
-        if (!base) return customSectionsHtml || undefined;
-        return mergeDescriptionWithCustomJdSections(base, draft.customJdSections) || undefined;
-      })();
+      const descriptionHtml = jdOnlyMode
+        ? draft.jobDescriptionHtml.trim() || undefined
+        : (() => {
+            const base = draft.jobDescriptionHtml.trim();
+            if (!base) return customSectionsHtml || undefined;
+            return mergeDescriptionWithCustomJdSections(base, draft.customJdSections) || undefined;
+          })();
 
       const locationParts = [draft.city, draft.state, draft.country]
         .map((v) => v.trim())
@@ -2065,7 +2090,10 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
         postingCompanyName: (draft.postingCompanyName || '').trim() || null,
         orgUnitId: draft.postingOrgUnitId || (postingChooser.canChoose ? null : undefined),
         showClientNamePublicly: draft.showClientNamePublicly,
-        publicFieldVisibility: draft.publicFieldVisibility,
+        publicFieldVisibility: {
+          ...draft.publicFieldVisibility,
+          useRawJdHtml: jdOnlyMode,
+        },
         forecastRevenue: draft.forecastRevenue.trim() || undefined,
         videoMediaLink: draft.videoMediaLink.trim() || undefined,
         skills,
@@ -2813,8 +2841,6 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
                           value={draft.jobDescriptionHtml}
                           onChange={(html) => {
                             patchDraft({ jobDescriptionHtml: html });
-                            const plain = stripJobDescriptionHtml(html);
-                            if (plain.length >= 50) setPastedJobDescriptionText(plain);
                           }}
                           placeholder="Paste the full job description here…"
                           minHeight={220}
@@ -3348,16 +3374,61 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
                 exit={{ opacity: 0, x: -12 }}
                 className="space-y-4"
               >
-                <p className="rounded-2xl border border-[#2098C8]/25 bg-gradient-to-r from-[#E8F6FC]/80 to-[#E8F6FC]/60 px-4 py-3 text-sm text-slate-600 shadow-sm">
-                  Review and edit every field extracted from the JD, then continue to publish.
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#2098C8]/25 bg-gradient-to-r from-[#E8F6FC]/85 to-white px-4 py-3 shadow-sm">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">
+                      Post from Job Description only
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {jdOnlyMode
+                        ? 'ON — Exact formatted JD + core posting details below (respects Settings → Public Visibility). Turn OFF to edit all extra fields.'
+                        : 'OFF — Full Role details below are shown so you can review and edit every field.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={jdOnlyMode}
+                    onClick={() => {
+                      const next = !jdOnlyMode;
+                      setJdOnlyMode(next);
+                      setReviewJdOpen(true);
+                      setReviewDetailsOpen(true);
+                      setError('');
+                    }}
+                    className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-[#2098C8]/40 ${
+                      jdOnlyMode ? 'bg-[#2098C8]' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        jdOnlyMode ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {jdOnlyMode ? (
+                  <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Job Title *
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.jobTitle}
+                      onChange={(e) => patchDraft({ jobTitle: e.target.value })}
+                      placeholder="e.g. Senior Sales Manager"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm font-medium text-slate-900 outline-none transition focus:border-[#2098C8] focus:bg-white focus:ring-2 focus:ring-[#2098C8]/15"
+                    />
+                  </div>
+                ) : null}
 
                 <div className="space-y-3">
                   <ReviewAccordionSection
                     title="Job Description"
                     subtitle={
                       reviewJdOpen
-                        ? 'Edit the full posting below'
+                        ? 'Format with fonts, sizes, colors, highlights, tables & sections — published exactly as styled'
                         : htmlToPlainPreview(draft.jobDescriptionHtml) ||
                           'Click to view and edit the full description'
                     }
@@ -3381,7 +3452,7 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
                       value={draft.jobDescriptionHtml}
                       onChange={(html) => patchDraft({ jobDescriptionHtml: html })}
                       placeholder="Job description…"
-                      minHeight={320}
+                      minHeight={360}
                       onPastePlainText={(pastedText) => {
                         if (pastedText.trim().length < 50) return false;
                         setPastedJobDescriptionText(pastedText.trim());
@@ -3394,8 +3465,12 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
                   </ReviewAccordionSection>
 
                   <ReviewAccordionSection
-                    title="Role details"
-                    subtitle="Title, client, location, pay, and requirements"
+                    title={jdOnlyMode ? 'Posting Details' : 'Role details'}
+                    subtitle={
+                      jdOnlyMode
+                        ? 'Role & posting details (hides Key Responsibilities, Qualifications, Candidate Requirements & Additional JD sections; respects Settings → Public Visibility)'
+                        : 'Title, client, location, pay, and requirements'
+                    }
                     icon={Briefcase}
                     open={reviewDetailsOpen}
                     onToggle={() => setReviewDetailsOpen((open) => !open)}
@@ -3420,6 +3495,7 @@ export function JobAiCreateWizard({ isOpen, onClose, onJobCreated, mode = 'ai' }
                       postingCompanyOptions={postingChooser.options}
                       canChoosePostingCompany={postingChooser.canChoose}
                       postingCompanyFieldLabel={postingChooser.fieldLabel}
+                      compactJdOnly={jdOnlyMode}
                     />
                   </ReviewAccordionSection>
                 </div>

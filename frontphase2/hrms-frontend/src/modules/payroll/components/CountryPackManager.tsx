@@ -4,7 +4,7 @@ import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import * as React from 'react'
 import { Button, Input, Select, Pagination } from '@hryantra/ui'
 import { useClientPagination } from '@/shared/useClientPagination'
-import { Plus, Trash2, Upload, Globe2, FileText, RefreshCw } from 'lucide-react'
+import { Plus, Trash2, Upload, Globe2, FileText, RefreshCw, ShieldCheck, Sparkles, X, CheckCircle2 } from 'lucide-react'
 import { api } from '@/shared/api'
 import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 import { HrmsCurrencyPicker } from '@/shared/HrmsCurrencyPicker'
@@ -18,11 +18,26 @@ const BASE_ENGINES = [
   { code: 'SG', label: 'Singapore engine (CPF / IRAS)' },
 ]
 
+const QUICK_ADD_COUNTRIES = [
+  { code: 'NG', name: 'Nigeria', currency: 'NGN', baseEngine: 'CM' },
+  { code: 'CI', name: 'Ivory Coast', currency: 'XOF', baseEngine: 'CM' },
+  { code: 'SN', name: 'Senegal', currency: 'XOF', baseEngine: 'CM' },
+  { code: 'GA', name: 'Gabon', currency: 'XAF', baseEngine: 'CM' },
+  { code: 'CG', name: 'Congo', currency: 'XAF', baseEngine: 'CM' },
+  { code: 'GH', name: 'Ghana', currency: 'GHS', baseEngine: 'IN' },
+  { code: 'KE', name: 'Kenya', currency: 'KES', baseEngine: 'IN' },
+  { code: 'ZA', name: 'South Africa', currency: 'ZAR', baseEngine: 'IN' },
+  { code: 'FR', name: 'France', currency: 'EUR', baseEngine: 'CM' },
+  { code: 'GB', name: 'United Kingdom', currency: 'GBP', baseEngine: 'IN' },
+]
+
 export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
   const [packs, setPacks] = React.useState<any[]>([])
   const [loading, setLoading] = React.useState(true)
   const [msg, setMsg] = React.useState('')
   const [mode, setMode] = React.useState<'list' | 'manual' | 'upload'>('list')
+  const [syncingCode, setSyncingCode] = React.useState<string | null>(null)
+  const [rulesPack, setRulesPack] = React.useState<any | null>(null)
 
   const [code, setCode] = React.useState('GB')
   const [name, setName] = React.useState('United Kingdom')
@@ -107,6 +122,25 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
     }
   }
 
+  const handleAutoSync = async (pack: any) => {
+    setSyncingCode(pack.code)
+    setMsg('')
+    try {
+      const res = await api.payroll.autoSyncCountryPack(pack.code)
+      const d = res?.data || {}
+      setMsg(
+        `Auto-synced ${d.countryName || pack.name}: ${
+          d.structureCreated ? 'Salary structure created · ' : 'Salary structure ready · '
+        }${d.holidaysAdded ?? 0} holiday(s) added${d.leavePlanSynced ? ' · Leave policy synced' : ' · Leave policy ready'}.`
+      )
+      onChanged?.()
+    } catch (e: any) {
+      setMsg(e.message || `Could not auto-sync ${pack.code}`)
+    } finally {
+      setSyncingCode(null)
+    }
+  }
+
   const remove = async (pack: any) => {
     const packCode = pack.code
     const key = pack.id || pack.code
@@ -136,8 +170,32 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
             {mode === 'manual' ? 'Add country (manual)' : 'Add country from document'}
           </h3>
           <p className="text-xs text-slate-500">
-            Built-in packs stay as-is. New countries get default salary components from a base engine, then you edit them in Salary structures.
+            Built-in packs stay as-is. Pick a quick preset below or choose any country from the list — then edit rates &amp; components in Salary structures.
           </p>
+          <div>
+            <span className="text-[11px] font-semibold text-slate-600">Quick presets (1-click fill)</span>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {QUICK_ADD_COUNTRIES.map((qc) => (
+                <button
+                  key={qc.code}
+                  type="button"
+                  onClick={() => {
+                    setCode(qc.code)
+                    setName(qc.name)
+                    setCurrency(qc.currency)
+                    setCloneFrom(qc.baseEngine)
+                  }}
+                  className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                    code === qc.code
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {qc.name} ({qc.code} · {qc.currency})
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="block text-xs font-semibold text-slate-600">
             Country
             <div className="mt-1">
@@ -280,10 +338,33 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
                   <td className="px-3 py-3">{(p.defaultComponents || []).length} lines ready</td>
                   <td className="px-3 py-3">{(p.documents || []).length}</td>
                   <td className="px-4 py-3 text-right">
-                    <Button size="sm" variant="outline" className="text-rose-700 border-rose-200" onClick={() => remove(p)}>
-                      <Trash2 className="size-3.5" />
-                      Delete
-                    </Button>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2 text-[11px] border-indigo-200 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-50"
+                        onClick={() => setRulesPack(p)}
+                      >
+                        <ShieldCheck className="size-3.5" />
+                        Rules
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={syncingCode === p.code}
+                        className="h-7 px-2 text-[11px] border-emerald-200 bg-emerald-50/50 text-emerald-800 hover:bg-emerald-50"
+                        onClick={() => handleAutoSync(p)}
+                      >
+                        <Sparkles className={`size-3.5 ${syncingCode === p.code ? 'animate-spin' : ''}`} />
+                        {syncingCode === p.code ? 'Syncing…' : 'Auto-Sync'}
+                      </Button>
+                      {!p.builtin && (
+                        <Button size="sm" variant="outline" className="h-7 px-2 text-[11px] text-rose-700 border-rose-200" onClick={() => remove(p)}>
+                          <Trash2 className="size-3.5" />
+                          Delete
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -291,6 +372,83 @@ export function CountryPackManager({ onChanged }: { onChanged?: () => void }) {
         </table>
       </div>
       {!loading && packs.length > 0 && <Pagination {...packsPagination} itemLabel="packs" />}
+
+      {/* Statutory Rules & Compliance Modal */}
+      {rulesPack && (
+        <div className="fixed inset-0 z-[230] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className="rounded-lg bg-slate-900 px-2 py-1 text-xs font-bold text-white">{rulesPack.code}</span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">{rulesPack.name} — Statutory Rules &amp; Policies</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Currency: <strong>{rulesPack.currency}</strong> · Auto-applied in payroll runs &amp; F&amp;F exit calculations
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setRulesPack(null)} className="rounded p-1 text-slate-400 hover:bg-slate-200">
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+              <div>
+                <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Tax, Benefits, Seniority &amp; Gratuity Rules
+                </h4>
+                <ul className="space-y-1.5">
+                  {(Array.isArray(rulesPack.statutoryNotes) && rulesPack.statutoryNotes.length > 0
+                    ? rulesPack.statutoryNotes
+                    : [rulesPack.structureHint || 'Standard cloned salary components — configure rates under Salary structures.']
+                  ).map((note: string, idx: number) => (
+                    <li key={idx} className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-slate-700">
+                      <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
+                      <span>{note}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {Array.isArray(rulesPack.documents) && rulesPack.documents.length > 0 && (
+                <div>
+                  <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Required Compliance Documents
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {rulesPack.documents.map((doc: any) => (
+                      <span
+                        key={doc.code}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                          doc.severity === 'BLOCKER'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {doc.label} ({doc.severity})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <Button
+                size="sm"
+                onClick={async () => {
+                  const target = rulesPack
+                  setRulesPack(null)
+                  await handleAutoSync(target)
+                }}
+              >
+                <Sparkles className="mr-1.5 size-3.5" />
+                Auto-Sync Structure, Holidays &amp; Leave
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setRulesPack(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

@@ -39,6 +39,7 @@ import { api } from '@/shared/api'
 import { HrmsBulkBar, HrmsSelectCheckbox } from '@/shared/HrmsBulkBar'
 import { OnboardingDrawer } from '@/modules/onboarding/components/OnboardingDrawer'
 import { BulkImportModal } from '@/modules/onboarding/components/BulkImportModal'
+import { OfferLetterUploadModal } from '@/modules/onboarding/components/OfferLetterUploadModal'
 import { GraduationConfirmModal } from '@/modules/onboarding/components/GraduationConfirmModal'
 import { GraduationSuccessModal } from '@/modules/onboarding/components/GraduationSuccessModal'
 import { CtcSimulatorModal } from '@/modules/onboarding/components/CtcSimulatorModal'
@@ -67,7 +68,7 @@ const INTAKE_CHANNELS = [
     type: 'Native HR Intake Form',
     icon: UserPlus,
     iconColor: 'text-indigo-600 bg-indigo-50 border-indigo-200/80',
-    schema: 'Full Demographics, Role, Dept, Contact, Country, City, CTC',
+    schema: 'Full Demographics, Role, Dept, Contact, Country, City, Gross Salary',
     automation: 'Direct 1-Click Graduation into Users + Employee master roster',
     status: 'Active (Default)',
     actionLabel: 'Initiate Candidate',
@@ -79,8 +80,8 @@ const INTAKE_CHANNELS = [
     type: 'Spreadsheet Batch Inflow',
     icon: FileSpreadsheet,
     iconColor: 'text-blue-600 bg-blue-50 border-blue-200/80',
-    schema: 'name, email, role, department, country, city, CTC, joindate',
-    automation: 'Bulk pipeline ingestion with automatic regional CTC matching',
+    schema: 'name, email, role, department, country, city, grossSalary, joindate',
+    automation: 'Bulk pipeline ingestion with automatic regional salary matching',
     status: 'Batch File Ready',
     actionLabel: 'Launch CSV / Excel Importer',
     actionType: 'open_bulk',
@@ -144,6 +145,7 @@ export default function OnboardingPage() {
   const [onboardingHires, setOnboardingHires] = React.useState<any[]>([])
   const [drawerOpen, setDrawerOpen] = React.useState(false)
   const [bulkOpen, setBulkOpen] = React.useState(false)
+  const [offerUploadOpen, setOfferUploadOpen] = React.useState(false)
   const [addPreboardingOpen, setAddPreboardingOpen] = React.useState(false)
   const [selectedHire, setSelectedHire] = React.useState<any | null>(null)
   const [graduationConfirmHire, setGraduationConfirmHire] = React.useState<any | null>(null)
@@ -514,6 +516,15 @@ export default function OnboardingPage() {
           <Button
             variant="outline"
             size="sm"
+            onClick={() => setOfferUploadOpen(true)}
+            className="text-xs h-8 text-emerald-700 hover:text-emerald-900 border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50"
+          >
+            <Sparkles className="size-3.5 mr-1 text-emerald-600" />
+            Upload Offer Letter
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setBulkOpen(true)}
             className="text-xs h-8 text-slate-700 hover:text-slate-900 border-slate-200"
           >
@@ -633,7 +644,7 @@ export default function OnboardingPage() {
               }`}
           >
             <Coins className="size-3.5 text-amber-600" />
-            <span>Salary & CTC Templates</span>
+            <span>Salary Structures &amp; Templates</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-amber-50 text-amber-700 font-bold border border-amber-200/70 font-mono">
               {displayProfiles.length}
             </span>
@@ -707,6 +718,9 @@ export default function OnboardingPage() {
                   <div className="flex flex-wrap items-center justify-center gap-2">
                     <Button variant="default" size="sm" onClick={openNew}>
                       <UserPlus className="size-4 mr-1.5" /> Initiate Onboarding
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => setOfferUploadOpen(true)}>
+                      <Sparkles className="size-4 mr-1.5" /> Upload Offer Letter
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => setBulkOpen(true)}>
                       <Upload className="size-4 mr-1.5" /> Bulk Import CSV / Excel
@@ -1172,7 +1186,7 @@ export default function OnboardingPage() {
                           onClick={() => handlePromoteCandidate(row)}
                           disabled={promotingId === row.id}
                           className="text-xs h-7 px-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-2xs rounded-lg"
-                          title="Convert directly to Active Onboarding Hire with CTC & PAN mapped"
+                          title="Convert directly to Active Onboarding Hire with salary & statutory profile mapped"
                         >
                           {promotingId === row.id ? (
                             'Converting...'
@@ -1206,7 +1220,7 @@ export default function OnboardingPage() {
                             if (match) setSimulatingProfile(match)
                           }}
                           className="size-7 rounded-lg flex items-center justify-center text-slate-600 hover:text-amber-700 hover:bg-amber-50 border border-slate-200 transition-colors shadow-2xs"
-                          title="Simulate CTC & Take-Home Breakdown"
+                          title="Simulate Gross Salary & Take-Home Breakdown"
                         >
                           <Calculator className="size-3.5" />
                         </button>
@@ -1229,7 +1243,7 @@ export default function OnboardingPage() {
         </SectionCard>
       )}
 
-      {/* ── TAB 3: SALARY & CTC TEMPLATES (TABULAR MATRIX) ── */}
+      {/* ── TAB 3: SALARY STRUCTURES & TEMPLATES (TABULAR MATRIX) ── */}
       {activeTab === 'templates' && (
         <SectionCard noPadding className="w-full overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border-b border-slate-100 bg-slate-50/60">
@@ -1355,7 +1369,7 @@ export default function OnboardingPage() {
                       </button>
                       <button
                         onClick={() => setSimulatingProfile(row)}
-                        title="Simulate CTC"
+                        title="Simulate Salary"
                         className="size-8 rounded-lg flex items-center justify-center text-teal-600 hover:bg-teal-50 border border-teal-200/60 hover:border-teal-300 transition-colors shadow-2xs"
                       >
                         <Calculator className="size-4" />
@@ -1392,7 +1406,7 @@ export default function OnboardingPage() {
             <div>
               <h3 className="text-sm font-bold text-slate-900">Candidate Inflow Channels & ATS Connectors</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Supported candidate ingestion pipelines with automated profile normalization, checklist assignment, and CTC mapping.
+                Supported candidate ingestion pipelines with automated profile normalization, checklist assignment, and salary structure mapping.
               </p>
             </div>
             <Button
@@ -1570,6 +1584,14 @@ export default function OnboardingPage() {
         onCopyUploadLink={handleCopyUploadLink}
       />
       <BulkImportModal mode="candidates" open={bulkOpen} onClose={() => setBulkOpen(false)} onImported={handleSaved} />
+      <OfferLetterUploadModal
+        open={offerUploadOpen}
+        onClose={() => setOfferUploadOpen(false)}
+        onSaved={() => {
+          setFeedback({ type: 'success', message: 'Offer letter extracted and candidate added to Onboarding with salary structure & document attached.' })
+          handleSaved()
+        }}
+      />
       <GraduationConfirmModal
         open={Boolean(graduationConfirmHire)}
         hire={graduationConfirmHire}

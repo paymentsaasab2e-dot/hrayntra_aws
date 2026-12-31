@@ -1,6 +1,7 @@
 import prisma, { getActiveTenantDbName } from '../../shared/prisma';
 import bcrypt from 'bcryptjs';
 import { CompensationService } from '../compensation/compensation.service';
+import { ensurePayrollProfileForEmployee } from '../employees/phase1-sync.service';
 import { PolicyService } from '../policies/policy.service';
 import { nextEmployeeCode } from '../../shared/provisioning/memberProvisioning';
 import { sendWelcomeUserEmail } from '../../shared/email/resend.service';
@@ -106,6 +107,25 @@ export class OnboardingService {
         tasks,
       },
     });
+
+    if (tenantId && data.offerLetterFile?.url) {
+      const kb = Math.max(1, Math.round(Number(data.offerLetterFile.sizeBytes || 0) / 1024));
+      await prisma.document
+        .create({
+          data: {
+            tenantId,
+            name: `Offer Letter — ${data.name}`,
+            type: String(data.offerLetterFile.originalName || 'PDF').split('.').pop()?.toUpperCase() || 'PDF',
+            category: 'Offer Letter',
+            uploadedBy: String(data.uploadedBy || 'HR'),
+            size: `${kb} KB`,
+            url: String(data.offerLetterFile.url),
+            status: 'Active',
+            tags: ['Offer Letter', 'Onboarding', String(hire.id)],
+          },
+        })
+        .catch(() => {});
+    }
 
     if (tenantId && data.compensation?.complianceProfileId) {
       await CompensationService.upsertCompensation(tenantId, {
@@ -261,6 +281,12 @@ export class OnboardingService {
         await CompensationService.linkCompensationToEmployee(id, employee.id, tenantId);
       } catch (e: any) {
         console.warn('Compensation link notice during graduation:', e?.message || e);
+      }
+      // Always guarantee shared Payroll Profile on graduation so employee immediately appears in Payroll
+      try {
+        await ensurePayrollProfileForEmployee(tenantId, employee.id, (hire as any).country || null);
+      } catch (e: any) {
+        console.warn('Payroll profile sync notice during graduation:', e?.message || e);
       }
     }
 

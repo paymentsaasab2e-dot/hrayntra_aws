@@ -1,4 +1,7 @@
-import type { JobPublicFieldVisibility } from './jobPublicFieldVisibility';
+import type {
+  JobPublicFieldVisibility,
+  JobPublicVisibilityField,
+} from './jobPublicFieldVisibility';
 import {
   DEFAULT_JOB_PUBLIC_FIELD_VISIBILITY,
   parseJobPublicFieldVisibility,
@@ -50,7 +53,7 @@ export type JobLinkedInPostTemplate = {
 /** Maps post sections → public field visibility keys used elsewhere in Create Job. */
 export const LINKEDIN_SECTION_TO_VISIBILITY: Record<
   LinkedInPostSectionKey,
-  Array<keyof JobPublicFieldVisibility>
+  Array<JobPublicVisibilityField>
 > = {
   role: ['jobTitle', 'client', 'companyName'],
   location: ['location'],

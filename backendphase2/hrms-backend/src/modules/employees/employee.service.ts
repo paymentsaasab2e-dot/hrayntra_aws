@@ -2,6 +2,7 @@ import prisma from '../../shared/prisma';
 import { nextEmployeeCode, provisionOnboardingForEmployeeOnly } from '../../shared/provisioning/memberProvisioning';
 import { OrgScopeContext, employeeWhereFromScope } from '../../shared/org/org-scope.service';
 import { requireTenantId } from '../../shared/tenant/tenant-scope';
+import { ensurePayrollProfileForEmployee } from './phase1-sync.service';
 
 const MONGO_OBJECT_ID = /^[0-9a-fA-F]{24}$/;
 
@@ -38,6 +39,8 @@ export class EmployeeService {
         user: { select: { email: true, role: true } },
         location: true,
         orgUnit: { select: { id: true, name: true, levelOrder: true, isLeaf: true } },
+        payrollProfile: { select: { id: true, countryCode: true, bankAccount: true, pan: true } },
+        compensation: { select: { id: true, anchorValue: true, currencyCode: true } },
       },
     });
   }
@@ -54,6 +57,8 @@ export class EmployeeService {
         user: { select: { email: true, role: true } },
         location: true,
         orgUnit: { select: { id: true, name: true, levelOrder: true, isLeaf: true } },
+        payrollProfile: { select: { id: true, countryCode: true, bankAccount: true, pan: true } },
+        compensation: { select: { id: true, anchorValue: true, currencyCode: true } },
       },
     });
     return employee;
@@ -118,9 +123,17 @@ export class EmployeeService {
         reportsToUserId: data.reportsToUserId ? optionalObjectId(data.reportsToUserId, 'Reporting manager') : null,
         totalLeaves: data.totalLeaves || 12,
         tenantId,
+        customFields: data.customFields || { syncSource: 'MANUAL', sourceLabel: 'Manual Entry', sharedRecord: true },
         ...(data.userId && { user: { connect: { id: data.userId } } }),
       },
     });
+
+    // Guarantee single shared record in EMS + Payroll immediately upon creation.
+    try {
+      await ensurePayrollProfileForEmployee(tenantId, employee.id, data.countryCode || null);
+    } catch {
+      // Non-blocking: employee record is still created.
+    }
 
     await provisionOnboardingForEmployeeOnly({
       name: `${employee.firstName} ${employee.lastName}`,
@@ -209,10 +222,35 @@ export class EmployeeService {
     }
     if (data.customFields !== undefined) updateData.customFields = data.customFields;
 
-    return prisma.employee.update({
+    const updated = await prisma.employee.update({
       where: { id: existing.id },
       data: updateData,
     });
+
+    // Propagate shared profile edits to linked OnboardingHire record.
+    try {
+      const linkedHire = await prisma.onboardingHire.findFirst({
+        where: { employeeId: existing.id },
+        select: { id: true },
+      });
+      if (linkedHire) {
+        const hirePatch: Record<string, any> = {};
+        if (data.firstName !== undefined || data.lastName !== undefined) {
+          hirePatch.name = `${updated.firstName} ${updated.lastName}`.trim();
+        }
+        if (data.email !== undefined) hirePatch.email = updated.email;
+        if (data.phone !== undefined) hirePatch.phone = updated.phone;
+        if (data.designation !== undefined) hirePatch.role = updated.designation;
+        if (data.department !== undefined) hirePatch.department = updated.department;
+        if (Object.keys(hirePatch).length > 0) {
+          await prisma.onboardingHire.update({ where: { id: linkedHire.id }, data: hirePatch });
+        }
+      }
+    } catch {
+      // Non-blocking sync
+    }
+
+    return updated;
   }
 
   static async delete(scope: OrgScopeContext, id: string) {

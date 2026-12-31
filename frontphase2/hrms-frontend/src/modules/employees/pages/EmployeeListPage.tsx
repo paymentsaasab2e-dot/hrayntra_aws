@@ -13,11 +13,13 @@ import Link from 'next/link'
 import { 
   Trash2, UserPlus, Users, Network, PartyPopper, Search, 
   ChevronRight, UserCheck, UserX, ShieldCheck, Sparkles, Building2,
-  Mail, Phone, Upload
+  Mail, Phone, Upload, Link2
 } from 'lucide-react'
 import { Employee } from '../types'
 import { OrgChartView } from '../components/OrgChartView'
 import { CelebrationsDirectory } from '../components/CelebrationsDirectory'
+import { Phase1SyncModal } from '../components/Phase1SyncModal'
+import { PayrollClientsManager } from '@/modules/payroll/components/PayrollClientsManager'
 import { BulkImportModal } from '@/modules/onboarding/components/BulkImportModal'
 import { HrmsBulkBar, HrmsSelectCheckbox } from '@/shared/HrmsBulkBar'
 import { HrmsPopupShell } from '@/shared/HrmsPopupShell'
@@ -62,7 +64,7 @@ export function EmployeeListPage() {
   const { employees, addEmployee, deleteEmployee, hasAction, refreshEmployees } = useStore()
   const canCreate = hasAction('employees_create')
   const canDelete = hasAction('employees_delete')
-  const [activeViewTab, setActiveViewTab] = React.useState<'directory' | 'org-chart' | 'celebrations'>('directory')
+  const [activeViewTab, setActiveViewTab] = React.useState<'directory' | 'org-chart' | 'celebrations' | 'clients'>('directory')
   
   // Search and Filtering State
   const [searchQuery, setSearchQuery] = React.useState('')
@@ -76,6 +78,7 @@ export function EmployeeListPage() {
 
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false)
   const [isCsvImportOpen, setIsCsvImportOpen] = React.useState(false)
+  const [isPhase1SyncOpen, setIsPhase1SyncOpen] = React.useState(false)
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set())
   const [bulkDeleting, setBulkDeleting] = React.useState(false)
   const [shiftByEmployee, setShiftByEmployee] = React.useState<Record<string, RosterShiftInfo>>({})
@@ -87,8 +90,9 @@ export function EmployeeListPage() {
       if (!res?.success || !Array.isArray(res.data)) return
       const nextMap: Record<string, EmployeeSalaryInfo> = {}
       for (const r of res.data) {
+        const monthlyGross = r.monthlyGross ?? (r.annualCtc != null ? r.annualCtc / 12 : null)
         const info: EmployeeSalaryInfo = {
-          annualCtc: r.annualCtc ?? null,
+          annualCtc: monthlyGross != null ? Math.round(monthlyGross * 12) : r.annualCtc ?? null,
           monthlyGross: r.monthlyGross ?? null,
           currencyCode: r.currencyCode || 'INR',
           structureName: r.structureName || null,
@@ -204,7 +208,15 @@ export function EmployeeListPage() {
     }
   }, [])
 
-  const handleTabChange = (tab: 'directory' | 'org-chart' | 'celebrations') => {
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return
+    const t = new URLSearchParams(window.location.search).get('tab')
+    if (t === 'clients' || t === 'org-chart' || t === 'celebrations') {
+      setActiveViewTab(t)
+    }
+  }, [])
+
+  const handleTabChange = (tab: 'directory' | 'org-chart' | 'celebrations' | 'clients') => {
     setActiveViewTab(tab)
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href)
@@ -373,14 +385,50 @@ export function EmployeeListPage() {
           .join('')
           .substring(0, 2)
           .toUpperCase()
+        const cf = (row.customFields || {}) as Record<string, any>
+        const src = String(cf.syncSource || '').toUpperCase()
+        const srcLabel =
+          src === 'PHASE1'
+            ? 'Phase 1'
+            : src === 'PLACEMENT'
+              ? 'Placement'
+              : src === 'SELECTED_CANDIDATE'
+                ? 'Selected'
+                : src === 'TEAM_USER'
+                  ? 'Team'
+                  : src === 'OFFER_LETTER'
+                    ? 'Offer Letter'
+                    : null
+        const srcCls =
+          src === 'PHASE1'
+            ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+            : src === 'PLACEMENT'
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              : 'bg-slate-100 text-slate-600 border-slate-200'
         return (
           <div className="flex min-w-0 items-center gap-2">
             <Avatar initials={initials} size="xs" gradient="navy" />
             <div className="min-w-0 truncate">
-              <span className="text-[13px] font-medium leading-none text-slate-900">
-                {name}
-              </span>
-              <span className="ml-1.5 text-[11px] text-slate-500">{row.id}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[13px] font-medium leading-none text-slate-900">
+                  {name}
+                </span>
+                <span className="shrink-0 text-[11px] text-slate-500">{row.id}</span>
+              </div>
+              {(srcLabel || row.payrollProfile) && (
+                <div className="mt-1 flex items-center gap-1">
+                  {srcLabel && (
+                    <span className={`inline-flex rounded border px-1.5 py-0 text-[9px] font-bold leading-4 ${srcCls}`}>
+                      {srcLabel}
+                    </span>
+                  )}
+                  {row.payrollProfile && (
+                    <span className="inline-flex rounded border border-teal-200 bg-teal-50 px-1.5 py-0 text-[9px] font-bold leading-4 text-teal-700">
+                      Payroll
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )
@@ -444,7 +492,7 @@ export function EmployeeListPage() {
               {monthlyText ? `${monthlyText} / mo` : `${ctcText} / yr`}
             </span>
             <span className="mt-0.5 block truncate text-[10px] text-slate-500">
-              {ctcText ? `CTC ${ctcText}/yr` : ''}
+              {ctcText ? `Annual ${ctcText}/yr` : ''}
               {sal.countryCode ? ` · ${sal.countryCode}` : ''}
             </span>
           </div>
@@ -594,6 +642,19 @@ export function EmployeeListPage() {
             <PartyPopper className="size-3.5" />
             Celebrations & Anniversaries
           </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('clients')}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all cursor-pointer ${
+              activeViewTab === 'clients'
+                ? 'bg-gradient-to-br from-[#3867ff] to-[#7864ff] text-white shadow-[0_10px_24px_-12px_rgba(56,103,255,0.7)]'
+                : 'border border-white/70 bg-white/80 text-slate-600 shadow-sm hover:border-[#7864FF]/30 hover:bg-white hover:text-[#101B35]'
+            }`}
+          >
+            <Building2 className="size-3.5" />
+            Clients
+          </button>
         </div>
 
         {canCreate && (
@@ -604,6 +665,15 @@ export function EmployeeListPage() {
                 New joiner
               </Button>
             </Link>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 px-3 text-xs font-semibold border-indigo-200 bg-indigo-50/50 text-indigo-700 hover:bg-indigo-50"
+              onClick={() => setIsPhase1SyncOpen(true)}
+            >
+              <Link2 className="size-3.5 mr-1.5" />
+              Sync from Phase 1
+            </Button>
             <Button variant="outline" size="sm" className="h-9 px-3 text-xs font-semibold" onClick={() => setIsCsvImportOpen(true)}>
               <Upload className="size-3.5 mr-1.5" />
               Import CSV
@@ -624,6 +694,49 @@ export function EmployeeListPage() {
       {activeViewTab === 'org-chart' && <OrgChartView />}
 
       {activeViewTab === 'celebrations' && <CelebrationsDirectory />}
+
+      {activeViewTab === 'clients' && (
+        <div className="space-y-4">
+          {/* End-to-End Client Flow Strip */}
+          <div className="rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 via-white to-emerald-50/50 p-4 shadow-2xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Client Workforce &amp; Billing Flow</h3>
+                <p className="text-xs text-slate-500">
+                  Synced with <strong>Payroll → Setup → Clients</strong> — manage all client companies and assigned employees from one place.
+                </p>
+              </div>
+              <Link
+                href="/payroll"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open Payroll Master Sheet
+                <ChevronRight className="size-3.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                { step: '1', title: 'Add / Import Client', desc: 'Create manually or click Import from CRM' },
+                { step: '2', title: 'Set Billing Terms', desc: 'Margin %, VAT %, Insurance & CNPS Risk Class' },
+                { step: '3', title: 'Assign Employees', desc: 'Map staff to each client company & site' },
+                { step: '4', title: 'Run & Filter Payroll', desc: 'Filter Master Sheet & total payable per client' },
+              ].map((item) => (
+                <div key={item.step} className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
+                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
+                    {item.step}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">{item.title}</div>
+                    <div className="text-[11px] text-slate-500">{item.desc}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <PayrollClientsManager />
+        </div>
+      )}
 
       {activeViewTab === 'directory' && (
         <>
@@ -774,6 +887,15 @@ export function EmployeeListPage() {
           />
         </>
       )}
+
+      <Phase1SyncModal
+        open={isPhase1SyncOpen}
+        onClose={() => setIsPhase1SyncOpen(false)}
+        onSynced={() => {
+          void refreshEmployees()
+          void loadEmployeeSalaries()
+        }}
+      />
 
       <BulkImportModal
         mode="employees"

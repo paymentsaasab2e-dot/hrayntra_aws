@@ -25,8 +25,11 @@ import {
   Tag,
   ArrowRight,
   FileSignature,
+  Pencil,
 } from 'lucide-react'
 import Link from 'next/link'
+import { LetterTemplateEditorModal } from '@/modules/letters/components/LetterTemplateEditorModal'
+import { LetterTemplate, SYSTEM_LETTER_CODES } from '@/modules/letters/types'
 
 type TemplateType =
   | 'ALL'
@@ -64,7 +67,7 @@ const TYPE_CONFIG: Record<
     badgeClass: 'bg-neutral-100 text-neutral-800',
   },
   SALARY: {
-    label: 'Salary (CTC)',
+    label: 'Salary Structures',
     icon: Banknote,
     colorClass: 'text-emerald-700',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
@@ -111,6 +114,10 @@ export function TemplatesHub() {
 
   // Inspection modal
   const [inspectedTemplate, setInspectedTemplate] = React.useState<HrTemplate | null>(null)
+
+  // Inline HR Letter editor modal
+  const [letterEditorOpen, setLetterEditorOpen] = React.useState(false)
+  const [editingLetter, setEditingLetter] = React.useState<LetterTemplate | null>(null)
 
   // Duplicate modal
   const [duplicatingTemplate, setDuplicatingTemplate] = React.useState<HrTemplate | null>(null)
@@ -221,7 +228,7 @@ export function TemplatesHub() {
         tags: createForm.tags
           ? createForm.tags.split(',').map((t) => t.trim()).filter(Boolean)
           : [],
-        configPayload: parsedPayload,
+        config: parsedPayload,
       })
       setFeedback({ type: 'success', message: `Template "${createForm.name}" created!` })
       setIsCreateOpen(false)
@@ -271,12 +278,24 @@ export function TemplatesHub() {
               </span>
             </div>
             <p className="text-xs text-ds-neutral-500 mt-0.5">
-              Reusable enterprise blueprints for Indian Salary CTC, Leave Plans, Holiday Calendars, Shift Rosters, and Onboarding/Exit Checklists.
+              Reusable templates for HR Letters, Salary Structures, Leave Plans, Holiday Calendars, Shift Rosters, and Onboarding/Exit Checklists. All 14 default HR Letter templates are pre-loaded and editable per tenant.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setEditingLetter(null)
+              setLetterEditorOpen(true)
+            }}
+            className="gap-2 border-violet-200 text-violet-700 hover:bg-violet-50"
+          >
+            <FileSignature className="size-4" />
+            New HR Letter
+          </Button>
           <Button
             variant="default"
             size="sm"
@@ -377,7 +396,7 @@ export function TemplatesHub() {
           <p className="text-xs text-ds-neutral-500 mt-1 max-w-sm">
             {searchQuery
               ? 'Try modifying your search query or clear the filter.'
-              : 'Create a blueprint to add CTC, leave, shift, or checklist templates.'}
+              : 'Create a blueprint to add salary, leave, shift, or checklist templates.'}
           </p>
         </div>
       ) : (
@@ -399,14 +418,16 @@ export function TemplatesHub() {
                       {conf.label}
                     </span>
                     <div className="flex items-center gap-1">
-                      {tpl.isDefault && (
+                      {(tpl.isDefault || (tpl.type === 'LETTER' && SYSTEM_LETTER_CODES.has(String(tpl.code || '').toUpperCase()))) && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
-                          Standard Default
+                          System Default
                         </span>
                       )}
-                      <span className="text-[10px] font-semibold text-ds-neutral-400">
-                        v{tpl.version}
-                      </span>
+                      {tpl.version ? (
+                        <span className="text-[10px] font-semibold text-ds-neutral-400">
+                          v{tpl.version}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 
@@ -466,13 +487,35 @@ export function TemplatesHub() {
 
                   <div className="flex items-center gap-1">
                     {tpl.type === 'LETTER' ? (
-                      <Link
-                        href="/letters"
-                        className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-[11px] font-semibold text-white hover:bg-violet-700"
-                      >
-                        <FileSignature className="size-3" />
-                        Open in HR Letters
-                      </Link>
+                      <>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={() => {
+                            setEditingLetter({
+                              id: tpl.id,
+                              name: tpl.name,
+                              code: tpl.code,
+                              description: tpl.description || '',
+                              isDefault: !!tpl.isDefault,
+                              isActive: (tpl as any).isActive !== false,
+                              config: tpl.config || tpl.configPayload || { letterType: 'CUSTOM', subject: '', body: '' },
+                            })
+                            setLetterEditorOpen(true)
+                          }}
+                          className="h-7 text-[11px] px-2.5 gap-1 bg-violet-600 hover:bg-violet-700 text-white"
+                        >
+                          <Pencil className="size-3" />
+                          Edit Template
+                        </Button>
+                        <Link
+                          href="/letters"
+                          title="Issue in HR Letters"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 text-[11px] font-semibold text-violet-700 hover:bg-violet-100"
+                        >
+                          <ArrowRight className="size-3" />
+                        </Link>
+                      </>
                     ) : (
                       <Button
                         variant="default"
@@ -820,7 +863,7 @@ export function TemplatesHub() {
                     }
                     className="w-full rounded-xl border border-ds-neutral-300 px-3 py-2 text-xs bg-white focus:ring-1 focus:ring-ds-brand-navy"
                   >
-                    <option value="SALARY">Salary Structure (CTC)</option>
+                    <option value="SALARY">Salary Structure</option>
                     <option value="LEAVE_PLAN">Leave Policy & Quotas</option>
                     <option value="HOLIDAY_CALENDAR">Holiday Calendar</option>
                     <option value="SHIFT">Shift & Roster</option>
@@ -888,6 +931,16 @@ export function TemplatesHub() {
           </div>
         </div>
       )}
+      {/* Inline HR Letter Template Editor Modal */}
+      <LetterTemplateEditorModal
+        open={letterEditorOpen}
+        template={editingLetter}
+        onClose={() => setLetterEditorOpen(false)}
+        onSaved={(message) => {
+          setFeedback({ type: 'success', message })
+          void loadTemplates()
+        }}
+      />
     </div>
   )
 }

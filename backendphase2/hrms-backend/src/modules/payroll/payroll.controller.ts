@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import { PayrollService } from './payroll.service';
 import { PayrollAdvancedService } from './payroll-advanced.service';
+import { PayrollClientService } from './payroll-client.service';
+import { CountrySyncService } from './country-sync.service';
+import { requireTenantId } from '../../shared/tenant/tenant-scope';
 
 function tenantId(req: Request) {
   return req.orgScope?.tenantId;
@@ -244,6 +247,95 @@ export class PayrollController {
     }
   }
 
+  static async listClients(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const data = await PayrollClientService.list(tenantId);
+      res.json({ success: true, data });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async createClient(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const data = await PayrollClientService.create(tenantId, req.body);
+      res.status(201).json({ success: true, data, message: `Client "${data.name}" created` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async updateClient(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const data = await PayrollClientService.update(tenantId, String(req.params.id), req.body);
+      res.json({ success: true, data, message: `Client "${data.name}" updated` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async deleteClient(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const data = await PayrollClientService.remove(tenantId, String(req.params.id));
+      res.json({ success: true, data, message: 'Client deleted' });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async assignClientEmployees(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const ids = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds : [];
+      const data = await PayrollClientService.assignEmployees(tenantId, String(req.params.id), ids);
+      res.json({ success: true, data, message: `Assigned ${data.assigned} employee(s) to client` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async listClientImportSources(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const source = String(req.query.source || 'CRM');
+      const data = await PayrollClientService.listImportSources(tenantId, source);
+      res.json({ success: true, data });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async bulkDeleteClients(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+      const data = await PayrollClientService.removeBulk(tenantId, ids);
+      res.json({ success: true, data, message: `Deleted ${data.deleted} client(s)` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async importCrmClients(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const source = String(req.body?.source || 'CRM').toUpperCase() === 'RECRUITMENT' ? 'RECRUITMENT' : 'CRM';
+      const externalIds = Array.isArray(req.body?.externalIds) ? req.body.externalIds : undefined;
+      const data = await PayrollClientService.importFromCrm(tenantId, { source, externalIds });
+      res.json({
+        success: true,
+        data,
+        message: `Imported ${data.imported} selected client(s) from ${source === 'RECRUITMENT' ? 'Recruitment' : 'CRM'}`,
+      });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
   static async runPayroll(req: Request, res: Response) {
     try {
       const tid = tenantId(req);
@@ -403,6 +495,28 @@ export class PayrollController {
     }
   }
 
+  static async generateAllPayslips(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) throw new Error('Tenant context required');
+      const data = await PayrollAdvancedService.generateAllPayslipsForRun(tenantId, String(req.params.id));
+      res.json({ success: true, data, message: `Generated ${data.generated}/${data.total} payslip(s)` });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
+  static async combinedPayslipsHtml(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) throw new Error('Tenant context required');
+      const data = await PayrollAdvancedService.getCombinedPayslipsHtml(tenantId, String(req.params.id));
+      res.json({ success: true, data });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+    }
+  }
+
   static async generatePayslip(req: Request, res: Response) {
     try {
       const tid = tenantId(req);
@@ -543,6 +657,20 @@ export class PayrollController {
       res.json({ success: true, data });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async autoSyncCountryPack(req: Request, res: Response) {
+    try {
+      const tenantId = requireTenantId(req.orgScope);
+      const data = await CountrySyncService.autoSyncCountry(tenantId, String(req.params.code));
+      res.json({
+        success: true,
+        data,
+        message: `Auto-synced ${data.countryName}: ${data.structureCreated ? 'structure created · ' : ''}${data.holidaysAdded} holiday(s) added${data.leavePlanSynced ? ' · leave policy created' : ''}.`,
+      });
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
     }
   }
 

@@ -48,8 +48,8 @@ export interface CompensationSnapshot {
   };
 }
 
-function round2(n: number) {
-  return Math.round(n * 100) / 100;
+function round4(n: number) {
+  return Math.round(n * 10000) / 10000;
 }
 
 function anchorToAnnual(anchorType: SalaryAnchorType, anchorValue: number) {
@@ -110,14 +110,14 @@ export function calculateCompensation(input: {
       annual = (base * value) / 100;
     }
 
-    annual = round2(annual);
+    // Maintain full floating-point precision internally; round only final output to 4 decimals
     computedAnnual[comp.code] = annual;
     lines.push({
       code: comp.code,
       name: comp.name,
       section: comp.section,
-      annual,
-      monthly: round2(annual / 12),
+      annual: round4(annual),
+      monthly: round4(annual / 12),
       calcType: comp.calcType,
       value,
       baseRef: comp.baseRef,
@@ -130,26 +130,24 @@ export function calculateCompensation(input: {
 
   for (const comp of balanceEarnings) {
     const targetGross = anchorAnnual;
-    const annual = round2(Math.max(0, targetGross - grossAnnual));
+    const annual = Math.max(0, targetGross - grossAnnual);
     computedAnnual[comp.code] = annual;
     grossAnnual += annual;
     lines.push({
       code: comp.code,
       name: comp.name,
       section: comp.section,
-      annual,
-      monthly: round2(annual / 12),
+      annual: round4(annual),
+      monthly: round4(annual / 12),
       calcType: comp.calcType,
       value: overrides[comp.code] ?? comp.value,
       baseRef: comp.baseRef,
     });
   }
 
-  grossAnnual = round2(
-    Object.entries(computedAnnual)
-      .filter(([code]) => earnings.some((e) => e.code === code))
-      .reduce((sum, [, v]) => sum + v, 0)
-  );
+  grossAnnual = Object.entries(computedAnnual)
+    .filter(([code]) => earnings.some((e) => e.code === code))
+    .reduce((sum, [, v]) => sum + v, 0);
 
   const deductions = sorted.filter((c) => c.section === 'DEDUCTION');
   for (const comp of deductions) {
@@ -169,14 +167,13 @@ export function calculateCompensation(input: {
     if (monthlyCap != null) {
       annual = Math.min(annual, monthlyCap * 12);
     }
-    annual = round2(annual);
     computedAnnual[comp.code] = annual;
     lines.push({
       code: comp.code,
       name: comp.name,
       section: comp.section,
-      annual,
-      monthly: round2(annual / 12),
+      annual: round4(annual),
+      monthly: round4(annual / 12),
       calcType: comp.calcType,
       value,
       baseRef: comp.baseRef,
@@ -201,28 +198,27 @@ export function calculateCompensation(input: {
     if (monthlyCap != null) {
       annual = Math.min(annual, monthlyCap * 12);
     }
-    annual = round2(annual);
     computedAnnual[comp.code] = annual;
     lines.push({
       code: comp.code,
       name: comp.name,
       section: comp.section,
-      annual,
-      monthly: round2(annual / 12),
+      annual: round4(annual),
+      monthly: round4(annual / 12),
       calcType: comp.calcType,
       value,
       baseRef: comp.baseRef,
     });
   }
 
-  const annualDeductions = round2(
-    lines.filter((l) => l.section === 'DEDUCTION').reduce((s, l) => s + l.annual, 0)
-  );
-  const annualEmployer = round2(
-    lines.filter((l) => l.section === 'EMPLOYER_CONTRIBUTION').reduce((s, l) => s + l.annual, 0)
-  );
-  const annualNet = round2(grossAnnual - annualDeductions);
-  const annualCtc = round2(grossAnnual + annualEmployer);
+  const annualDeductions = Object.entries(computedAnnual)
+    .filter(([code]) => deductions.some((d) => d.code === code))
+    .reduce((s, [, v]) => s + v, 0);
+  const annualEmployer = Object.entries(computedAnnual)
+    .filter(([code]) => employer.some((e) => e.code === code))
+    .reduce((s, [, v]) => s + v, 0);
+  const annualNet = grossAnnual - annualDeductions;
+  const annualCtc = grossAnnual + annualEmployer;
 
   return {
     anchorType: input.anchorType,
@@ -230,16 +226,16 @@ export function calculateCompensation(input: {
     currencyCode: input.currencyCode || 'INR',
     lines,
     totals: {
-      annualGross: grossAnnual,
-      monthlyGross: round2(grossAnnual / 12),
-      annualDeductions,
-      monthlyDeductions: round2(annualDeductions / 12),
-      annualEmployerContributions: annualEmployer,
-      monthlyEmployerContributions: round2(annualEmployer / 12),
-      annualNet,
-      monthlyNet: round2(annualNet / 12),
-      annualCtc,
-      monthlyCtc: round2(annualCtc / 12),
+      annualGross: round4(grossAnnual),
+      monthlyGross: round4(grossAnnual / 12),
+      annualDeductions: round4(annualDeductions),
+      monthlyDeductions: round4(annualDeductions / 12),
+      annualEmployerContributions: round4(annualEmployer),
+      monthlyEmployerContributions: round4(annualEmployer / 12),
+      annualNet: round4(annualNet),
+      monthlyNet: round4(annualNet / 12),
+      annualCtc: round4(annualCtc),
+      monthlyCtc: round4(annualCtc / 12),
     },
   };
 }

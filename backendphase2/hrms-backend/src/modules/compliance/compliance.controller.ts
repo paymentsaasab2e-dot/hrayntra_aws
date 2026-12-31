@@ -107,6 +107,57 @@ export class ComplianceController {
     }
   }
 
+  static async createDocument(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const userId = (req as any).user?.id;
+      const doc = await ComplianceService.createDocument(tenantId, req.body || {}, userId);
+      res.status(201).json({ success: true, message: `Added compliance "${doc.title}"`, data: doc });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async updateDocument(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const doc = await ComplianceService.updateDocument(tenantId, String(req.params.id), req.body || {});
+      res.json({ success: true, message: `Updated "${doc.title}"`, data: doc });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async deleteDocument(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const result = await ComplianceService.deleteDocument(tenantId, String(req.params.id));
+      res.json({ success: true, message: 'Compliance removed', data: result });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async seedPack(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const userId = (req as any).user?.id;
+      const packKey = String(req.body?.pack || 'STANDARD');
+      const result = await ComplianceService.seedCompliancePack(tenantId, packKey, userId);
+      res.json({
+        success: true,
+        message: `Loaded ${result.pack} compliance pack (${result.added} new item(s) added)`,
+        data: result,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   static async publishNewVersion(req: Request, res: Response) {
     try {
       const tenantId = req.orgScope?.tenantId;

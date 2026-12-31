@@ -12,11 +12,11 @@ import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 const SECTION_OPTIONS = [
   { value: 'EARNING', label: 'Earning', hint: 'Adds to employee salary' },
   { value: 'DEDUCTION', label: 'Deduction', hint: 'Taken from employee pay' },
-  { value: 'EMPLOYER_CONTRIBUTION', label: 'Employer cost', hint: 'Company pays (part of CTC)' },
+  { value: 'EMPLOYER_CONTRIBUTION', label: 'Employer cost', hint: 'Company pays (employer contribution)' },
 ]
 
 const CALC_OPTIONS = [
-  { value: 'PERCENT_OF_ANCHOR', label: '% of CTC offer', hint: 'Percentage of the main CTC number HR enters' },
+  { value: 'PERCENT_OF_ANCHOR', label: '% of Gross Salary', hint: 'Percentage of the gross salary amount HR enters' },
   { value: 'PERCENT_OF_COMPONENT', label: '% of another line', hint: 'Percentage of a component you pick in "Based on"' },
   { value: 'PERCENT_OF_GROSS', label: '% of gross salary', hint: 'Percentage of total earnings' },
   { value: 'FIXED', label: 'Fixed monthly amount', hint: 'Same amount every month (not %)' },
@@ -24,13 +24,13 @@ const CALC_OPTIONS = [
 ]
 
 const ANCHOR_OPTIONS = [
-  { value: 'ANNUAL_CTC', label: 'Annual CTC (yearly offer)' },
-  { value: 'MONTHLY_CTC', label: 'Monthly CTC' },
+  { value: 'ANNUAL_CTC', label: 'Annual Gross Salary' },
+  { value: 'MONTHLY_CTC', label: 'Monthly Gross Salary' },
   { value: 'MONTHLY_GROSS', label: 'Monthly gross salary' },
 ]
 
 const BASE_REF_OPTIONS = [
-  { value: 'ANCHOR', label: 'CTC offer (main number)' },
+  { value: 'ANCHOR', label: 'Gross salary (main number)' },
   { value: 'GROSS', label: 'Gross salary (all earnings)' },
 ]
 
@@ -75,7 +75,7 @@ type PackRow = {
 }
 
 function valueHint(calcType: string) {
-  if (calcType === 'FIXED') return 'Monthly ₹/$'
+  if (calcType === 'FIXED') return 'Fixed Amount'
   if (calcType === 'BALANCE_OF_GROSS') return 'Usually 0'
   return 'Percent %'
 }
@@ -125,7 +125,7 @@ function formFromPack(pack: PackRow): FormState {
     ? (JSON.parse(JSON.stringify(pack.defaultComponents)) as ComponentRule[])
     : []
   return {
-    name: `${pack.name} — Standard CTC`,
+    name: `${pack.name} — Standard Monthly`,
     country: pack.name,
     region: '',
     city: '',
@@ -768,7 +768,7 @@ export function ComplianceProfileEditor() {
                           disabled={comp.calcType === 'PERCENT_OF_ANCHOR'}
                         >
                           {comp.calcType === 'PERCENT_OF_ANCHOR' && (
-                            <option value="ANCHOR">CTC offer (main number)</option>
+                            <option value="ANCHOR">Gross salary (main number)</option>
                           )}
                           {comp.calcType === 'PERCENT_OF_GROSS' && (
                             <option value="GROSS">Gross salary (all earnings)</option>

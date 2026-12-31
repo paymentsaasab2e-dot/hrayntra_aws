@@ -1,6 +1,10 @@
+import fs from 'fs';
+import path from 'path';
 import { Request, Response } from 'express';
 import { resolveTenantId } from '../../shared/tenant/resolve-tenant';
+import { getTenantUploadDir, sanitizeFilename, sanitizeSegment } from '../../shared/storage/upload-paths';
 import { OnboardingService } from './onboarding.service';
+import { extractOfferLetterText, parseOfferLetterText } from './offer-letter-parser';
 
 export class OnboardingController {
   static async getAll(req: Request, res: Response) {
@@ -36,6 +40,46 @@ export class OnboardingController {
       res.status(200).json({ success: true, data: hire });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async parseOfferLetter(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      const file = (req as any).file as Express.Multer.File | undefined;
+      if (!file || !file.buffer) {
+        return res.status(400).json({ success: false, message: 'Please upload a PDF, DOCX, or TXT offer letter.' });
+      }
+      const rawText = await extractOfferLetterText(file.buffer, file.originalname);
+      if (!rawText || rawText.trim().length < 10) {
+        return res.status(400).json({
+          success: false,
+          message: 'Could not read text from this offer letter. If it is a scanned image PDF, please upload a text-based PDF or DOCX.',
+        });
+      }
+      const parsed = parseOfferLetterText(rawText);
+
+      // Persist uploaded file safely under unified documents bucket so saving the hire can link it directly
+      const safeName = `${Date.now()}-${sanitizeFilename(file.originalname)}`;
+      const dir = getTenantUploadDir('documents', tenantId);
+      fs.writeFileSync(path.join(dir, safeName), file.buffer);
+      const fileUrl = `/uploads/documents/${sanitizeSegment(String(tenantId || 'default'))}/${safeName}`;
+
+      res.status(200).json({
+        success: true,
+        data: {
+          ...parsed,
+          file: {
+            originalName: file.originalname,
+            sizeBytes: file.size,
+            mimeType: file.mimetype,
+            url: fileUrl,
+          },
+        },
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error?.message || 'Offer letter extraction failed.' });
     }
   }
 

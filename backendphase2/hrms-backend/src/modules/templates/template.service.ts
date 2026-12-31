@@ -7,6 +7,9 @@ import { LetterService } from '../letters/letter.service';
 export class TemplateService {
   static async getAll(scope: OrgScopeContext, type?: HrTemplateType) {
     const tenantId = requireTenantId(scope);
+    if (!type || type === 'LETTER') {
+      await LetterService.seedDefaultTemplates(scope);
+    }
     return prisma.hrTemplate.findMany({
       where: {
         tenantId,
@@ -33,9 +36,8 @@ export class TemplateService {
   }) {
     const tenantId = requireTenantId(scope);
 
-    if (data.type === 'LETTER') {
-      data.config = LetterService.validateConfig(data.config);
-    }
+    const config = data.config ?? (data as any).configPayload;
+    const normalizedConfig = data.type === 'LETTER' ? LetterService.validateConfig(config) : config;
 
     // If marked default, unset default on other templates of same type
     if (data.isDefault) {
@@ -53,7 +55,7 @@ export class TemplateService {
         code: data.code.toUpperCase().trim(),
         description: data.description,
         isDefault: !!data.isDefault,
-        config: data.config,
+        config: normalizedConfig,
       },
     });
   }

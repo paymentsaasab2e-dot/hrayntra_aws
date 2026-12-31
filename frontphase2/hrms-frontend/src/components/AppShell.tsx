@@ -388,6 +388,11 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     return <LoginScreen mode={platformLogin ? 'platform' : 'tenant'} />
   }
 
+  // Standalone full-viewport printable payslip route (no sidebar/topbar)
+  if (pathname.startsWith('/payroll/payslip/')) {
+    return <>{children}</>
+  }
+
   if (
     pathname !== '/' &&
     !pathname.startsWith('/superadmin') &&

@@ -15,6 +15,10 @@ router.post('/accept-all', ComplianceController.acceptAllPending);
 
 // Admin & HR management & audit
 router.post('/seed-standards', authorize(['ADMIN', 'HR']), ComplianceController.seedStandards);
+router.post('/seed-pack', authorize(['ADMIN', 'HR']), ComplianceController.seedPack);
+router.post('/documents', authorize(['ADMIN', 'HR']), ComplianceController.createDocument);
+router.put('/documents/:id', authorize(['ADMIN', 'HR']), ComplianceController.updateDocument);
+router.delete('/documents/:id', authorize(['ADMIN', 'HR']), ComplianceController.deleteDocument);
 router.post('/documents/:id/publish-version', authorize(['ADMIN', 'HR']), ComplianceController.publishNewVersion);
 router.get('/audit-trail', authorize(['ADMIN', 'HR']), ComplianceController.getAcceptanceAuditTrail);
 router.get('/overview', authorize(['ADMIN', 'HR']), ComplianceController.getComplianceOverview);

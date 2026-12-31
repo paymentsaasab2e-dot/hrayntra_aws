@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Pencil, Plus, Search, X } from 'lucide-react';
-import type { JobPublicFieldVisibility } from '../../lib/jobPublicFieldVisibility';
+import {
+  isJobFieldPubliclyVisible,
+  parseJobPublicFieldVisibility,
+  type JobPublicFieldVisibility,
+  type JobPublicVisibilityField,
+} from '../../lib/jobPublicFieldVisibility';
 import { IndustryMultiSelect } from '../forms/IndustryMultiSelect';
 import { LanguageSuggestInput, ProficiencySuggestInput } from '../forms/LanguageProficiencySuggestInput';
 import { JobLocationFields } from '../location/JobLocationFields';
@@ -115,6 +120,8 @@ interface CreateJobDetailsFormProps {
   postingCompanyOptions?: { id: string; name: string }[];
   canChoosePostingCompany?: boolean;
   postingCompanyFieldLabel?: string;
+  /** Compact mode for "Post from Job Description only" — shows only core posting fields and hides any hidden by Public Visibility settings. */
+  compactJdOnly?: boolean;
 }
 
 const inputClass =
@@ -322,7 +329,19 @@ export function CreateJobDetailsForm({
   postingCompanyOptions = [],
   canChoosePostingCompany = false,
   postingCompanyFieldLabel = 'Company name',
+  compactJdOnly = false,
 }: CreateJobDetailsFormProps) {
+  const publicVisibility = useMemo(
+    () => parseJobPublicFieldVisibility(formData.publicFieldVisibility),
+    [formData.publicFieldVisibility],
+  );
+  const showField = useCallback(
+    (field: JobPublicVisibilityField) =>
+      !compactJdOnly ||
+      isJobFieldPubliclyVisible(publicVisibility, field, formData.showClientNamePublicly),
+    [compactJdOnly, publicVisibility, formData.showClientNamePublicly],
+  );
+  const hideExtractedJdFields = compactJdOnly || publicVisibility.useRawJdHtml === true;
   const assignable = useAssignableMembers(true, 'Jobs', {
     initialCompanyId: formData.assignedToCompanyId,
   });
@@ -695,46 +714,52 @@ export function CreateJobDetailsForm({
 
   return (
     <div className="space-y-4">
-      <div>
-        <FieldLabelRow label="Nationality" />
-        <input
-          type="text"
-          value={formData.nationality}
-          onChange={(e) => patchForm({ nationality: e.target.value })}
-          placeholder="e.g. Indian, American"
-          className={inputClass}
-        />
-      </div>
+      {showField('nationality') ? (
+        <div>
+          <FieldLabelRow label="Nationality" />
+          <input
+            type="text"
+            value={formData.nationality}
+            onChange={(e) => patchForm({ nationality: e.target.value })}
+            placeholder="e.g. Indian, American"
+            className={inputClass}
+          />
+        </div>
+      ) : null}
 
-      <div>
-        <FieldLabelRow label="Job Title" required />
-        <input
-          type="text"
-          value={formData.jobTitle}
-          onChange={(e) => patchForm({ jobTitle: e.target.value })}
-          placeholder="Customer Success Manager"
-          className={inputClass}
-        />
-      </div>
+      {!compactJdOnly ? (
+        <div>
+          <FieldLabelRow label="Job Title" required />
+          <input
+            type="text"
+            value={formData.jobTitle}
+            onChange={(e) => patchForm({ jobTitle: e.target.value })}
+            placeholder="Customer Success Manager"
+            className={inputClass}
+          />
+        </div>
+      ) : null}
 
-      <div>
-        <FieldLabelRow label="Priority (optional)" />
-        <select
-          value={formData.priority}
-          onChange={(e) => patchForm({ priority: e.target.value })}
-          className={inputClass}
-        >
-          {PRIORITY_OPTIONS.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </select>
-      </div>
+      {showField('priority') ? (
+        <div>
+          <FieldLabelRow label="Priority (optional)" />
+          <select
+            value={formData.priority}
+            onChange={(e) => patchForm({ priority: e.target.value })}
+            className={inputClass}
+          >
+            {PRIORITY_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
-      {canChoosePostingCompany && postingCompanyOptions.length > 1 ? (
+      {showField('companyName') && canChoosePostingCompany && postingCompanyOptions.length > 1 ? (
         <DropdownField
-          label={postingCompanyFieldLabel || 'Company name'}
+          label={compactJdOnly ? 'Organization name' : postingCompanyFieldLabel || 'Company name'}
           required
           placeholder="Select company"
           valueLabel={formData.postingCompanyName || undefined}
@@ -764,9 +789,14 @@ export function CreateJobDetailsForm({
             </li>
           ))}
         </DropdownField>
-      ) : !hideCompanyField && (formData.postingCompanyName || postingCompanyOptions[0]?.name) ? (
+      ) : showField('companyName') &&
+        !hideCompanyField &&
+        (formData.postingCompanyName || postingCompanyOptions[0]?.name) ? (
         <div>
-          <FieldLabelRow label={postingCompanyFieldLabel || 'Company name'} required />
+          <FieldLabelRow
+            label={compactJdOnly ? 'Organization name' : postingCompanyFieldLabel || 'Company name'}
+            required
+          />
           <input
             type="text"
             readOnly
@@ -779,7 +809,7 @@ export function CreateJobDetailsForm({
         </div>
       ) : null}
 
-      {hideCompanyField && !canChoosePostingCompany ? (
+      {!showField('client') ? null : hideCompanyField && !canChoosePostingCompany ? (
         <div className="rounded-xl border border-indigo-100/80 bg-indigo-50/40 px-4 py-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-indigo-700/70">
             {workspaceOwnerHeading || 'Company'}
@@ -842,7 +872,7 @@ export function CreateJobDetailsForm({
         </DropdownField>
       )}
 
-      {!hideCompanyField ? (
+      {!hideCompanyField && showField('contactPerson') ? (
       <DropdownField
         label="Contact Person (optional)"
         placeholder={formData.companyId ? 'Select contact' : 'Select a client first'}
@@ -901,104 +931,117 @@ export function CreateJobDetailsForm({
       </DropdownField>
       ) : null}
 
-      <div>
-        <FieldLabelRow label="No of Positions" required />
-        <input
-          type="number"
-          min={1}
-          value={formData.numberOfOpenings}
-          onChange={(e) => patchForm({ numberOfOpenings: e.target.value })}
-          className={inputClass}
-        />
-      </div>
-
-      <div>
-        <FieldLabelRow
-          label="Location (Country / State / City)"
-        />
-        <JobLocationFields
-          country={formData.country}
-          state={formData.state}
-          city={formData.city}
-          onChange={(patch) => patchForm(patch)}
-          labelClass={labelClass}
-          inputClass={inputClass}
-        />
-      </div>
-
-      <div>
-        <FieldLabelRow label="Industry Type (optional)" />
-        <IndustryMultiSelect
-          value={formData.industryType}
-          onChange={(industryType) => patchForm({ industryType })}
-          companyName={selectedCompany?.companyName ?? ''}
-          placeholder="Type an industry (e.g. technology, healthcare)"
-        />
-      </div>
-
-      <div>
-        <FieldLabelRow
-          label="Employment Type (optional)"
-        />
-        <select
-          value={formData.employmentType}
-          onChange={(e) => patchForm({ employmentType: e.target.value })}
-          className={inputClass}
-        >
-          <option value="">Select employment type</option>
-          {EMPLOYMENT_TYPES.map((opt) => (
-            <option key={opt} value={opt}>
-              {opt}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <FieldLabelRow
-          label="Target Hire Date"
-          required
-        />
-        <EditDateField
-          label="Target Hire Date"
-          hideLabel
-          outputIso
-          placeholder="DD/MM/YYYY"
-          value={formData.targetHireDate}
-          onChange={(targetHireDate) => patchForm({ targetHireDate })}
-        />
-      </div>
-
-      <div>
-        <FieldLabelRow
-          label="Years of Experience (optional)"
-        />
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {showField('openings') ? (
         <div>
-          <label className={labelClass}>Minimum Years of Experience (optional)</label>
+          <FieldLabelRow label="No of Positions" required />
           <input
             type="number"
-            min={0}
-            value={formData.minExperience}
-            onChange={(e) => patchForm({ minExperience: e.target.value })}
-            placeholder="0"
+            min={1}
+            value={formData.numberOfOpenings}
+            onChange={(e) => patchForm({ numberOfOpenings: e.target.value })}
             className={inputClass}
           />
         </div>
+      ) : null}
+
+      {showField('location') ? (
         <div>
-          <label className={labelClass}>Maximum Years of Experience (optional)</label>
-          <input
-            type="number"
-            min={0}
-            value={formData.maxExperience}
-            onChange={(e) => patchForm({ maxExperience: e.target.value })}
-            placeholder="10"
-            className={inputClass}
+          <FieldLabelRow
+            label="Location (Country / State / City)"
+          />
+          <JobLocationFields
+            country={formData.country}
+            state={formData.state}
+            city={formData.city}
+            onChange={(patch) => patchForm(patch)}
+            labelClass={labelClass}
+            inputClass={inputClass}
           />
         </div>
-      </div>
-      </div>
+      ) : null}
 
+      {showField('industryType') ? (
+        <div>
+          <FieldLabelRow label="Industry Type (optional)" />
+          <IndustryMultiSelect
+            value={formData.industryType}
+            onChange={(industryType) => patchForm({ industryType })}
+            companyName={selectedCompany?.companyName ?? ''}
+            placeholder="Type an industry (e.g. technology, healthcare)"
+          />
+        </div>
+      ) : null}
+
+      {showField('employmentType') ? (
+        <div>
+          <FieldLabelRow
+            label="Employment Type (optional)"
+          />
+          <select
+            value={formData.employmentType}
+            onChange={(e) => patchForm({ employmentType: e.target.value })}
+            className={inputClass}
+          >
+            <option value="">Select employment type</option>
+            {EMPLOYMENT_TYPES.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+
+      {showField('targetHireDate') ? (
+        <div>
+          <FieldLabelRow
+            label="Target Hire Date"
+            required
+          />
+          <EditDateField
+            label="Target Hire Date"
+            hideLabel
+            outputIso
+            placeholder="DD/MM/YYYY"
+            value={formData.targetHireDate}
+            onChange={(targetHireDate) => patchForm({ targetHireDate })}
+          />
+        </div>
+      ) : null}
+
+      {showField('experience') ? (
+        <div>
+          <FieldLabelRow
+            label="Years of Experience (optional)"
+          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className={labelClass}>Minimum Years of Experience (optional)</label>
+            <input
+              type="number"
+              min={0}
+              value={formData.minExperience}
+              onChange={(e) => patchForm({ minExperience: e.target.value })}
+              placeholder="0"
+              className={inputClass}
+            />
+          </div>
+          <div>
+            <label className={labelClass}>Maximum Years of Experience (optional)</label>
+            <input
+              type="number"
+              min={0}
+              value={formData.maxExperience}
+              onChange={(e) => patchForm({ maxExperience: e.target.value })}
+              placeholder="10"
+              className={inputClass}
+            />
+          </div>
+        </div>
+        </div>
+      ) : null}
+
+      {showField('salary') ? (
       <div>
         <FieldLabelRow label="Salary range (optional)" />
         <div className="flex max-w-2xl flex-wrap items-center gap-3">
@@ -1210,6 +1253,8 @@ export function CreateJobDetailsForm({
           />
         </div>
       </div>
+      ) : null}
+      {showField('languages') ? (
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <label className={labelClass}>Language & Proficiency</label>
@@ -1256,29 +1301,32 @@ export function CreateJobDetailsForm({
           </div>
         )}
       </div>
+      ) : null}
 
-      <ListTextareaField
-        label="Key Responsibilities"
-        value={formData.keyResponsibilitiesText}
-        onChange={(value) => patchForm({ keyResponsibilitiesText: value })}
-        placeholder={'e.g. Design and develop features\nCollaborate with cross-functional teams'}
-      />
+      {!hideExtractedJdFields ? (
+        <>
+          <ListTextareaField
+            label="Key Responsibilities"
+            value={formData.keyResponsibilitiesText}
+            onChange={(value) => patchForm({ keyResponsibilitiesText: value })}
+            placeholder={'e.g. Design and develop features\nCollaborate with cross-functional teams'}
+          />
 
-      <ListTextareaField
-        label="Preferred Education / Qualifications"
-        value={formData.qualificationsExperienceText}
-        onChange={(value) => patchForm({ qualificationsExperienceText: value })}
-        placeholder={'e.g. B.Tech in Computer Science\n3+ years in React development'}
-      />
+          <ListTextareaField
+            label="Preferred Education / Qualifications"
+            value={formData.qualificationsExperienceText}
+            onChange={(value) => patchForm({ qualificationsExperienceText: value })}
+            placeholder={'e.g. B.Tech in Computer Science\n3+ years in React development'}
+          />
 
-      <ListTextareaField
-        label="Candidate Requirements"
-        value={formData.candidateRequirementsText}
-        onChange={(value) => patchForm({ candidateRequirementsText: value })}
-        placeholder={'e.g. Must be available to join within 30 days\nValid work authorization required'}
-      />
+          <ListTextareaField
+            label="Candidate Requirements"
+            value={formData.candidateRequirementsText}
+            onChange={(value) => patchForm({ candidateRequirementsText: value })}
+            placeholder={'e.g. Must be available to join within 30 days\nValid work authorization required'}
+          />
 
-      <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-sm font-semibold text-slate-900">Additional JD sections</p>
@@ -1355,7 +1403,10 @@ export function CreateJobDetailsForm({
           </div>
         )}
       </div>
+        </>
+      ) : null}
 
+      {showField('skills') ? (
       <div>
         <FieldLabelRow label="Skills" />
         <div className="flex gap-2">
@@ -1396,7 +1447,9 @@ export function CreateJobDetailsForm({
           </div>
         ) : null}
       </div>
+      ) : null}
 
+      {showField('aboutCompany') ? (
       <div>
         <FieldLabelRow label="About Company" />
         <textarea
@@ -1411,6 +1464,7 @@ export function CreateJobDetailsForm({
           About Company is visible under Public Visibility.
         </p>
       </div>
+      ) : null}
 
       {assignable.canSelectCompany ? (
         <div>
@@ -1439,7 +1493,7 @@ export function CreateJobDetailsForm({
 
       <DropdownField
         label="Manager"
-        required={useLineManagerPicker || assignable.canSelectCompany}
+        required={compactJdOnly || useLineManagerPicker || assignable.canSelectCompany}
         placeholder={
           needsOrganizationFirst
             ? 'Select an organization first'
@@ -1492,6 +1546,7 @@ export function CreateJobDetailsForm({
         You can assign this job to anyone Assignment Rules allow, including yourself.
       </p>
 
+      {showField('recruiterProfile') ? (
       <div>
         <FieldLabelRow label="Recruiters / Team members" />
         {selectedAssignees.length > 0 ? (
@@ -1632,6 +1687,7 @@ export function CreateJobDetailsForm({
           also see this job.
         </p>
       </div>
+      ) : null}
     </div>
   );
 }

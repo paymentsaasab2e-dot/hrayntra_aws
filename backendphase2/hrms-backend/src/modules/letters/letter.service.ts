@@ -11,6 +11,7 @@ import { DEFAULT_LETTER_TEMPLATES } from './letter-defaults';
 import {
   ExtraFieldDef,
   LETTER_TYPES,
+  LetterDesignConfig,
   LetterTemplateConfig,
   MERGE_FIELDS,
   bodyTextToHtml,
@@ -18,6 +19,8 @@ import {
   formatInr,
   mergeText,
   numberToIndianWords,
+  sanitizeLetterHtml,
+  unwrapMergeChips,
   wrapLetterHtml,
 } from './letter-engine';
 
@@ -60,9 +63,15 @@ export class LetterService {
   static validateConfig(config: any): LetterTemplateConfig {
     if (!config || typeof config !== 'object') throw new Error('Letter configuration is required');
     const subject = String(config.subject || '').trim();
-    const body = String(config.body || '').trim();
+    const rawBodyHtml = typeof config.bodyHtml === 'string' && config.bodyHtml.trim()
+      ? sanitizeLetterHtml(unwrapMergeChips(config.bodyHtml))
+      : undefined;
+    const strippedFromHtml = rawBodyHtml
+      ? rawBodyHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+    const body = String(config.body || strippedFromHtml || '').trim();
     if (!subject) throw new Error('Letter subject is required');
-    if (!body) throw new Error('Letter body is required');
+    if (!body && !rawBodyHtml) throw new Error('Letter body is required');
     const letterType = LETTER_TYPES.some((t) => t.key === config.letterType) ? config.letterType : 'CUSTOM';
 
     const extraFields: ExtraFieldDef[] = Array.isArray(config.extraFields)
@@ -76,10 +85,40 @@ export class LetterService {
           .filter((f: ExtraFieldDef) => f.key && f.label)
       : [];
 
+    const rawDesign = config.design && typeof config.design === 'object' ? config.design : undefined;
+    const design: LetterDesignConfig | undefined = rawDesign
+      ? {
+          companyDisplayName: rawDesign.companyDisplayName ? String(rawDesign.companyDisplayName).slice(0, 120) : undefined,
+          companyTagline: rawDesign.companyTagline ? String(rawDesign.companyTagline).slice(0, 200) : undefined,
+          logoUrl: rawDesign.logoUrl && String(rawDesign.logoUrl).length < 600_000 ? String(rawDesign.logoUrl) : undefined,
+          accentColor: rawDesign.accentColor && /^#[0-9a-fA-F]{3,8}$/.test(String(rawDesign.accentColor))
+            ? String(rawDesign.accentColor)
+            : '#0f3d4c',
+          fontFamily: ['serif', 'sans', 'modern', 'mono'].includes(rawDesign.fontFamily)
+            ? rawDesign.fontFamily
+            : 'serif',
+          fontSize: Number.isFinite(Number(rawDesign.fontSize))
+            ? Math.min(18, Math.max(11, Number(rawDesign.fontSize)))
+            : 14,
+          headerStyle: ['classic', 'centered', 'banner', 'minimal'].includes(rawDesign.headerStyle)
+            ? rawDesign.headerStyle
+            : 'classic',
+          paddingPx: Number.isFinite(Number(rawDesign.paddingPx))
+            ? Math.min(72, Math.max(20, Number(rawDesign.paddingPx)))
+            : 40,
+          showRefBar: rawDesign.showRefBar !== false,
+          showBorder: Boolean(rawDesign.showBorder),
+          watermarkText: rawDesign.watermarkText ? String(rawDesign.watermarkText).slice(0, 40) : undefined,
+          signatureLine: Boolean(rawDesign.signatureLine),
+        }
+      : undefined;
+
     return {
       letterType,
       subject,
       body,
+      ...(rawBodyHtml ? { bodyHtml: rawBodyHtml } : {}),
+      ...(design ? { design } : {}),
       signatoryName: config.signatoryName ? String(config.signatoryName) : undefined,
       signatoryTitle: config.signatoryTitle ? String(config.signatoryTitle) : undefined,
       footer: config.footer ? String(config.footer) : undefined,
@@ -89,36 +128,65 @@ export class LetterService {
 
   static async listTemplates(scope: OrgScopeContext) {
     const tenantId = requireTenantId(scope);
+    await this.seedDefaultTemplates(scope);
     return prisma.hrTemplate.findMany({
       where: { tenantId, type: 'LETTER' },
       orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
     });
   }
 
-  /** Adds any default letter template the tenant does not have yet (idempotent). */
+  /** Adds any default letter template the tenant does not have yet (idempotent, never overwrites edits). */
   static async seedDefaultTemplates(scope: OrgScopeContext) {
     const tenantId = requireTenantId(scope);
+    const existingRows = await prisma.hrTemplate.findMany({
+      where: { tenantId, type: 'LETTER' },
+      select: { code: true },
+    });
+    const existingCodes = new Set(existingRows.map((r) => String(r.code || '').toUpperCase()));
     let added = 0;
     for (const tpl of DEFAULT_LETTER_TEMPLATES) {
-      const existing = await prisma.hrTemplate.findFirst({
-        where: { tenantId, type: 'LETTER', code: tpl.code },
-        select: { id: true },
-      });
-      if (existing) continue;
-      await prisma.hrTemplate.create({
-        data: {
-          tenantId,
-          type: 'LETTER',
-          code: tpl.code,
-          name: tpl.name,
-          description: tpl.description,
-          isDefault: tpl.isDefault,
-          config: tpl.config as any,
-        },
-      });
-      added++;
+      if (existingCodes.has(tpl.code.toUpperCase())) continue;
+      try {
+        await prisma.hrTemplate.create({
+          data: {
+            tenantId,
+            type: 'LETTER',
+            code: tpl.code,
+            name: tpl.name,
+            description: tpl.description,
+            isDefault: tpl.isDefault,
+            config: tpl.config as any,
+          },
+        });
+        existingCodes.add(tpl.code.toUpperCase());
+        added++;
+      } catch {
+        // Ignore duplicate race condition from parallel requests
+      }
     }
     return { added, total: DEFAULT_LETTER_TEMPLATES.length };
+  }
+
+  /** Restores one of the built-in system templates to its default wording for this tenant only. */
+  static async resetTemplateToDefault(scope: OrgScopeContext, templateId: string) {
+    const tenantId = requireTenantId(scope);
+    const existing = await this.getTemplate(tenantId, templateId);
+    const sys = DEFAULT_LETTER_TEMPLATES.find(
+      (t) => t.code.toUpperCase() === String(existing.code || '').toUpperCase()
+    );
+    if (!sys) {
+      throw new Error('This template is custom and does not have a system default to restore.');
+    }
+    return prisma.hrTemplate.update({
+      where: { id: existing.id },
+      data: {
+        name: sys.name,
+        description: sys.description,
+        isDefault: sys.isDefault,
+        isActive: true,
+        config: sys.config as any,
+      },
+    });
   }
 
   private static async getTemplate(tenantId: string, templateId: string) {
@@ -159,18 +227,77 @@ export class LetterService {
       }),
     ]);
 
-    let annualCtc: number | null = null;
     const comp = employee.compensation;
+    const currency = String(comp?.currencyCode || 'INR').toUpperCase();
+    const isInr = currency === 'INR';
+    const snap = (comp?.computedSnapshot || null) as any;
+
+    let annualGross: number | null = null;
     if (comp) {
-      annualCtc = comp.anchorType === 'ANNUAL_CTC' ? comp.anchorValue : comp.anchorValue * 12;
+      annualGross =
+        snap?.annualGross ??
+        snap?.totals?.annualGross ??
+        (comp.anchorType === 'ANNUAL_CTC' ? comp.anchorValue : comp.anchorValue * 12);
     }
+    const monthlyGross = annualGross !== null ? annualGross / 12 : null;
+
+    const fmtSalary = (val: number | null) => {
+      if (val === null || !Number.isFinite(Number(val))) return '';
+      if (isInr) return formatInr(val);
+      const dec = currency === 'XAF' || currency === 'XOF' || currency === 'JPY' ? 0 : 2;
+      return `${new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: dec,
+      }).format(val)} ${currency}`;
+    };
+
+    const intWords = (value: number): string => {
+      const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten',
+        'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+      const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+      const chunk = (n: number): string => {
+        if (n < 20) return ones[n];
+        if (n < 100) return `${tens[Math.floor(n / 10)]}${n % 10 ? ' ' + ones[n % 10] : ''}`;
+        return `${ones[Math.floor(n / 100)]} Hundred${n % 100 ? ' ' + chunk(n % 100) : ''}`;
+      };
+      let n = Math.floor(Math.abs(Number(value) || 0));
+      if (n === 0) return 'Zero';
+      const scales = ['', 'Thousand', 'Million', 'Billion'];
+      const parts: string[] = [];
+      let i = 0;
+      while (n > 0) {
+        const c = n % 1000;
+        if (c > 0) parts.unshift(`${chunk(c)}${scales[i] ? ' ' + scales[i] : ''}`);
+        n = Math.floor(n / 1000);
+        i++;
+      }
+      return parts.join(' ').trim();
+    };
+
+    const currencyWords = (val: number | null) => {
+      if (val === null) return '';
+      if (isInr) return `Rupees ${numberToIndianWords(val)} Only`;
+      const unit =
+        currency === 'XAF' || currency === 'XOF'
+          ? 'CFA Francs (XAF)'
+          : currency === 'USD'
+            ? 'US Dollars'
+            : currency === 'EUR'
+              ? 'Euros'
+              : currency === 'AED'
+                ? 'UAE Dirhams'
+                : currency;
+      return `${intWords(val)} ${unit} Only`;
+    };
 
     const exitLabel = separation?.exitType
       ? String(separation.exitType).replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())
       : '';
 
-    const annualCtcFormatted = annualCtc !== null ? formatInr(annualCtc) : '';
-    const monthlyCtcFormatted = annualCtc !== null ? formatInr(annualCtc / 12) : '';
+    const annualGrossFormatted = fmtSalary(annualGross);
+    const monthlyGrossFormatted = fmtSalary(monthlyGross);
+    const annualWords = currencyWords(annualGross);
+    const monthlyWords = currencyWords(monthlyGross);
     const companyName = tenant?.name || 'Company';
     const companyAddress = employee.location?.address || employee.location?.name || '';
     const employeeFullName = `${employee.firstName} ${employee.lastName}`.trim();
@@ -194,10 +321,15 @@ export class LetterService {
       'employee.dateOfBirth': formatDateLong(employee.dateOfBirth),
       'employee.location': employee.location?.name || '',
       'employee.manager': manager?.displayName || manager?.email || '',
-      'compensation.annualCtc': annualCtcFormatted,
-      'compensation.monthlyCtc': monthlyCtcFormatted,
-      'compensation.annualCtcInWords':
-        annualCtc !== null ? `Rupees ${numberToIndianWords(annualCtc)} Only` : '',
+      'compensation.annualGross': annualGrossFormatted,
+      'compensation.monthlyGross': monthlyGrossFormatted,
+      'compensation.currency': currency,
+      'compensation.annualGrossInWords': annualWords,
+      'compensation.monthlyGrossInWords': monthlyWords,
+      // Backward-compatible aliases (use actual currency & gross — never hardcoded INR/Rupees!)
+      'compensation.annualCtc': annualGrossFormatted,
+      'compensation.monthlyCtc': monthlyGrossFormatted,
+      'compensation.annualCtcInWords': annualWords,
       'separation.lastWorkingDate': formatDateLong(separation?.approvedLWD || separation?.requestedLWD),
       'separation.exitType': exitLabel,
       'letter.date': formatDateLong(new Date()),
@@ -209,7 +341,7 @@ export class LetterService {
       designation: employee.designation,
       department: employee.department,
       joining_date: joiningDateLong,
-      salary: annualCtcFormatted,
+      salary: monthlyGrossFormatted || annualGrossFormatted,
       company_name: companyName,
       company_address: companyAddress,
     };
@@ -229,24 +361,34 @@ export class LetterService {
     ctx: Record<string, string>,
     opts: { companyName: string; employeeName: string; blankMissing?: boolean }
   ) {
-    const subject = mergeText(config.subject, ctx, opts.blankMissing);
-    const body = mergeText(config.body, ctx, opts.blankMissing);
-    const footer = config.footer ? mergeText(config.footer, ctx, true).text : undefined;
+    const resolvedCompany = config.design?.companyDisplayName?.trim() || opts.companyName;
+    const renderCtx =
+      config.design?.companyDisplayName?.trim()
+        ? { ...ctx, 'company.name': resolvedCompany, company_name: resolvedCompany }
+        : ctx;
+    const subject = mergeText(config.subject, renderCtx, opts.blankMissing);
+    const hasRichBody = Boolean(config.bodyHtml && config.bodyHtml.trim());
+    const mergedBody = hasRichBody
+      ? mergeText(sanitizeLetterHtml(unwrapMergeChips(config.bodyHtml!)), renderCtx, opts.blankMissing)
+      : mergeText(config.body, renderCtx, opts.blankMissing);
+    const bodyHtml = hasRichBody ? mergedBody.text : bodyTextToHtml(mergedBody.text);
+    const footer = config.footer ? mergeText(config.footer, renderCtx, true).text : undefined;
     const html = wrapLetterHtml({
-      companyName: opts.companyName,
-      letterDate: ctx['letter.date'],
-      referenceNo: ctx['letter.referenceNo'],
+      companyName: resolvedCompany,
+      letterDate: renderCtx['letter.date'],
+      referenceNo: renderCtx['letter.referenceNo'],
       employeeName: opts.employeeName,
       subject: subject.text,
-      bodyHtml: bodyTextToHtml(body.text),
+      bodyHtml,
       signatoryName: config.signatoryName,
       signatoryTitle: config.signatoryTitle,
       footer,
+      design: config.design,
     });
     return {
       subject: subject.text,
       html,
-      missing: Array.from(new Set([...subject.missing, ...body.missing])),
+      missing: Array.from(new Set([...subject.missing, ...mergedBody.missing])),
     };
   }
 
@@ -263,7 +405,36 @@ export class LetterService {
     } else {
       throw new Error('templateId or draft is required');
     }
-    if (!input.employeeId) throw new Error('Select an employee to preview');
+    if (!input.employeeId || input.employeeId === '__sample__') {
+      const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { name: true } });
+      const companyName = tenant?.name || 'Your Company';
+      const ctx: Record<string, string> = {};
+      for (const f of MERGE_FIELDS) {
+        ctx[f.key] = f.example || '';
+      }
+      ctx['company.name'] = companyName;
+      ctx['letter.date'] = formatDateLong(new Date());
+      ctx['letter.referenceNo'] = 'LTR-PREVIEW';
+      ctx['compensation.annualCtc'] = ctx['compensation.annualGross'];
+      ctx['compensation.monthlyCtc'] = ctx['compensation.monthlyGross'];
+      ctx['compensation.annualCtcInWords'] = ctx['compensation.annualGrossInWords'];
+      ctx['employee_name'] = ctx['employee.name'];
+      ctx['employee_id'] = ctx['employee.code'];
+      ctx['designation'] = ctx['employee.designation'];
+      ctx['department'] = ctx['employee.department'];
+      ctx['joining_date'] = ctx['employee.joiningDate'];
+      ctx['salary'] = ctx['compensation.monthlyGross'];
+      ctx['company_name'] = companyName;
+      ctx['company_address'] = ctx['company.address'];
+      for (const f of config.extraFields || []) {
+        ctx[`extra.${f.key}`] = (input.extra && input.extra[f.key]) || `[${f.label}]`;
+      }
+      const rendered = this.render(config, ctx, {
+        companyName,
+        employeeName: ctx['employee.name'],
+      });
+      return { ...rendered, extraFields: config.extraFields || [], letterType: config.letterType, isSample: true };
+    }
 
     const employee = await this.findEmployee(scope, input.employeeId);
     const { ctx, tenantName } = await this.buildContext(scope, employee, input.extra || {}, {

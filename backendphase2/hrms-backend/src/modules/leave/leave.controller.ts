@@ -63,11 +63,23 @@ export class LeaveController {
 
   static async getBalance(req: Request, res: Response) {
     try {
-      const employeeId = (req as any).user?.employeeId || req.params.employeeId;
-      const balance = await LeaveService.getLeaveBalance(employeeId);
+      const employeeId = req.params.employeeId || (req as any).user?.employeeId;
+      const balance = await LeaveService.getLeaveBalance(String(employeeId));
       res.json({ success: true, data: balance });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
+    }
+  }
+
+  static async getEmployeeBalance(req: Request, res: Response) {
+    try {
+      const data = await LeaveService.getLeaveBalanceBreakdown(
+        String(req.params.employeeId),
+        req.orgScope?.tenantId || null
+      );
+      res.json({ success: true, data });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
     }
   }
 

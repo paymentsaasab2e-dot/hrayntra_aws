@@ -17,6 +17,8 @@ import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import { ComplianceProfileEditor } from '@/modules/compensation/components/ComplianceProfileEditor'
 import { CountryPackManager } from '@/modules/payroll/components/CountryPackManager'
 import { EmployeePayrollPanel } from '@/modules/payroll/components/EmployeePayrollPanel'
+import { PayrollMasterSheet } from '@/modules/payroll/components/PayrollMasterSheet'
+import { PayrollClientsManager } from '@/modules/payroll/components/PayrollClientsManager'
 import {
   RefreshCw,
   CheckCircle2,
@@ -32,6 +34,7 @@ import {
   Wallet,
   Lock,
   Download,
+  Printer,
 } from 'lucide-react'
 
 type MainTab = 'runs' | 'setup' | 'inputs' | 'governance' | 'outputs'
@@ -57,6 +60,7 @@ const MAIN_TABS: {
     hint: 'Structure · country',
     subs: [
       { key: 'countries', label: 'Countries' },
+      { key: 'clients', label: 'Clients' },
       { key: 'structures', label: 'Salary structures' },
       { key: 'profiles', label: 'Employee pay' },
       { key: 'ot', label: 'OT rules' },
@@ -152,6 +156,21 @@ function PayrollPageInner() {
 
   const [loading, setLoading] = React.useState(true)
   const [msg, setMsg] = React.useState<{ text: string; type: 'success' | 'error' } | null>(null)
+  const [payPeriodMode, setPayPeriodMode] = React.useState<'monthly' | 'annual'>('monthly')
+  const isAnnualView = payPeriodMode === 'annual'
+  const payMult = isAnnualView ? 12 : 1
+  const fmtPay = (n: number, currency?: string | null) =>
+    fmtMoney(Number(n || 0) * payMult, currency)
+  const prevAnnualViewRef = React.useRef(isAnnualView)
+  React.useEffect(() => {
+    if (prevAnnualViewRef.current === isAnnualView) return
+    prevAnnualViewRef.current = isAnnualView
+    setRevCtc((prev) => {
+      const n = parseFloat(prev)
+      if (!Number.isFinite(n) || n <= 0) return prev
+      return String(Math.round(isAnnualView ? n * 12 : n / 12))
+    })
+  }, [isAnnualView])
 
   const [period, setPeriod] = React.useState(() => new Date().toISOString().slice(0, 7))
   const [checklist, setChecklist] = React.useState<any>(null)
@@ -168,7 +187,7 @@ function PayrollPageInner() {
 
   const [revModal, setRevModal] = React.useState(false)
   const [revEmp, setRevEmp] = React.useState('')
-  const [revCtc, setRevCtc] = React.useState('720000')
+  const [revCtc, setRevCtc] = React.useState('60000')
   const [revFrom, setRevFrom] = React.useState('2026-10-01')
   const [revArrears, setRevArrears] = React.useState('2')
   const [revReason, setRevReason] = React.useState('Mid-year revision')
@@ -190,6 +209,15 @@ function PayrollPageInner() {
   const [locks, setLocks] = React.useState<any[]>([])
   const [audit, setAudit] = React.useState<any[]>([])
   const [fnfList, setFnfList] = React.useState<any[]>([])
+
+  const tenantCurrency = React.useMemo(() => {
+    const fromRun = selectedRun?.summary?.primaryCurrency || runs?.[0]?.summary?.primaryCurrency
+    if (fromRun) return String(fromRun).toUpperCase()
+    const fromComp = employees?.find((e: any) => e?.compensation?.currencyCode)?.compensation?.currencyCode
+    if (fromComp) return String(fromComp).toUpperCase()
+    const fromProf = profiles?.find((p: any) => p?.countryCode === 'CM' || p?.countryCode === 'TD')
+    return fromProf ? 'XAF' : 'INR'
+  }, [selectedRun, runs, employees, profiles])
   const [template, setTemplate] = React.useState<any>(null)
   const [exportPreview, setExportPreview] = React.useState('')
   const [bonusAmt, setBonusAmt] = React.useState('25000')
@@ -201,7 +229,7 @@ function PayrollPageInner() {
   const [fnfElDays, setFnfElDays] = React.useState('10')
   const [bankCode, setBankCode] = React.useState('HDFC')
   const [variance, setVariance] = React.useState<any>(null)
-  const [runEngineView, setRunEngineView] = React.useState<'payslips' | 'statutory' | 'client' | 'checks'>('payslips')
+  const [runEngineView, setRunEngineView] = React.useState<'sheet' | 'payslips' | 'statutory' | 'client' | 'checks'>('sheet')
   const [statutoryDue, setStatutoryDue] = React.useState<any[]>([])
   const [clientSheet, setClientSheet] = React.useState<any>(null)
   const [runChecks, setRunChecks] = React.useState<any>(null)
@@ -235,7 +263,7 @@ function PayrollPageInner() {
       setStatutoryDue(Array.isArray(dueRes?.data?.rows) ? dueRes.data.rows : [])
       setClientSheet(csRes?.data || null)
       setRunChecks(chkRes?.data || null)
-      setRunEngineView('payslips')
+      setRunEngineView('sheet')
       if (main !== 'runs') switchMain('runs')
       else if (sub !== 'register') switchSub('register')
     } catch (err: any) {
@@ -341,8 +369,9 @@ function PayrollPageInner() {
         runType: 'REGULAR',
         code: `REG-${period}`,
       })
+      const genCount = res?.data?.payslipsGenerated
       setMsg({
-        text: `${force ? 'Revised' : 'Processed'} ${period}: ${res?.data?.employeeCount || 0} employees · net ${inr(res?.data?.totalNet || 0)}`,
+        text: `${force ? 'Revised' : 'Processed'} ${period}: ${res?.data?.employeeCount || 0} employees · net ${fmtMoney(res?.data?.totalNet || 0, res?.data?.summary?.primaryCurrency || tenantCurrency)}${genCount ? ` · ${genCount} payslips auto-generated` : ''}`,
         type: 'success',
       })
       await load()
@@ -357,7 +386,7 @@ function PayrollPageInner() {
   const handleForceRunWithConfirm = async () => {
     const count = checklist?.blockers ?? 0
     const ok = await hrmsConfirm(
-      `Pre-run checklist has ${count} blocker${count === 1 ? '' : 's'} (missing bank details, statutory IDs, or CTC). Run ${period} as a draft anyway? Employees without CTC will need compensation updated before locking or paying.`,
+      `Pre-run checklist has ${count} blocker${count === 1 ? '' : 's'} (missing bank details, statutory IDs, or salary structure). Run ${period} as a draft anyway? Employees without an assigned salary structure will need compensation updated before locking or paying.`,
       {
         title: 'Run Draft Payroll Anyway',
         tone: 'warning',
@@ -375,9 +404,41 @@ function PayrollPageInner() {
       <PageHeroBanner
         eyebrow="Payroll operations"
         title="Payroll"
-        description="Process monthly pay like a real company: set structures & countries → capture inputs → run / revise the cycle → lock, export, and settle exits."
+        description={
+          isAnnualView
+            ? 'Annualized view (×12 from monthly payroll runs). Switch to Monthly for day-to-day salary calculations.'
+            : 'Monthly payroll basis: set structures & countries → capture inputs → run / revise the monthly cycle → lock, export, and settle exits.'
+        }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Salary calculation basis"
+              className="inline-flex items-center rounded-xl border border-slate-200 bg-white/90 p-0.5 shadow-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setPayPeriodMode('monthly')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  payPeriodMode === 'monthly'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Monthly
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayPeriodMode('annual')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  payPeriodMode === 'annual'
+                    ? 'bg-slate-900 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Annual
+              </button>
+            </div>
             <Button variant="outline" size="sm" onClick={() => load()} disabled={loading}>
               <RefreshCw className={`size-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -476,7 +537,7 @@ function PayrollPageInner() {
                       runType: 'BONUS',
                       bonusAmount: parseFloat(bonusAmt) || 25000,
                     })
-                    setMsg({ text: `Off-cycle ${res?.data?.code}: net ${inr(res?.data?.totalNet || 0)}`, type: 'success' })
+                    setMsg({ text: `Off-cycle ${res?.data?.code}: net ${fmtMoney(res?.data?.totalNet || 0, tenantCurrency)}`, type: 'success' })
                     await load()
                     if (res?.data?.id) await openRun(res.data.id)
                   } catch (err: any) {
@@ -500,8 +561,8 @@ function PayrollPageInner() {
                   <th className="px-3 py-3">Type</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3 text-right">Employees</th>
-                  <th className="px-3 py-3 text-right">Gross</th>
-                  <th className="px-3 py-3 text-right">Net pay</th>
+                  <th className="px-3 py-3 text-right">{isAnnualView ? 'Gross (Annual)' : 'Gross (Monthly)'}</th>
+                  <th className="px-3 py-3 text-right">{isAnnualView ? 'Net pay (Annual)' : 'Net pay (Monthly)'}</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -531,8 +592,8 @@ function PayrollPageInner() {
                         )}
                       </td>
                       <td className="px-3 py-3 text-right">{r.employeeCount || r._count?.payslips || 0}</td>
-                      <td className="px-3 py-3 text-right">{inr(r.totalGross)}</td>
-                      <td className="px-3 py-3 text-right font-bold text-emerald-700">{inr(r.totalNet)}</td>
+                      <td className="px-3 py-3 text-right">{fmtPay(r.totalGross, r.summary?.primaryCurrency)}</td>
+                      <td className="px-3 py-3 text-right font-bold text-emerald-700">{fmtPay(r.totalNet, r.summary?.primaryCurrency)}</td>
                       <td className="px-4 py-3">
                         <div className="flex flex-wrap justify-end gap-1.5">
                           <Button size="sm" variant="outline" onClick={() => openRun(r.id)}>
@@ -579,13 +640,13 @@ function PayrollPageInner() {
                     )}
                   </h3>
                   <p className="mt-1 text-xs text-slate-500">
-                    Status <strong>{selectedRun.status}</strong> · Gross {fmtMoney(selectedRun.totalGross, runCur)} · Deductions{' '}
-                    {fmtMoney(selectedRun.totalDeductions, runCur)} · Net {fmtMoney(selectedRun.totalNet, runCur)}
+                    Status <strong>{selectedRun.status}</strong> · {isAnnualView ? 'Annualized (×12)' : 'Monthly basis'} · Gross {fmtPay(selectedRun.totalGross, runCur)} · Deductions{' '}
+                    {fmtPay(selectedRun.totalDeductions, runCur)} · Net {fmtPay(selectedRun.totalNet, runCur)}
                     {selectedRun.summary?.employerChargesTotal > 0 && (
-                      <> · Employer charges {fmtMoney(selectedRun.summary.employerChargesTotal, runCur)}</>
+                      <> · Employer charges {fmtPay(selectedRun.summary.employerChargesTotal, runCur)}</>
                     )}
                     {selectedRun.summary?.clientDueTotal > 0 && (
-                      <> · Client due <strong>{fmtMoney(selectedRun.summary.clientDueTotal, runCur)}</strong></>
+                      <> · Client due <strong>{fmtPay(selectedRun.summary.clientDueTotal, runCur)}</strong></>
                     )}
                     {variance?.flagCount != null && <> · Variance flags {variance.flagCount}</>}
                   </p>
@@ -614,19 +675,47 @@ function PayrollPageInner() {
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={async () => {
+                    onClick={() => {
                       const slip = (selectedRun.payslips || []).find((p: any) => !p.onHold)
                       if (!slip) return setMsg({ text: 'No payslip available', type: 'error' })
-                      const res = await api.payroll.generatePayslip(slip.id)
-                      const w = window.open('', '_blank')
-                      if (w) {
-                        w.document.write(res?.data?.html || '')
-                        w.document.close()
-                      }
+                      const base =
+                        typeof window !== 'undefined' && window.location.pathname.startsWith('/hrms-app')
+                          ? '/hrms-app'
+                          : ''
+                      window.open(`${base}/payroll/payslip/${encodeURIComponent(slip.id)}`, '_blank', 'noopener,noreferrer')
                     }}
                   >
                     Sample payslip
                   </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-emerald-200 bg-emerald-50/60 text-emerald-800 hover:bg-emerald-50"
+                    onClick={async () => {
+                      try {
+                        setMsg({ text: 'Preparing all payslips for printing…', type: 'success' })
+                        const res = await api.payroll.combinedPayslipsHtml(selectedRun.id)
+                        const html = String(res?.data?.html || '')
+                        if (!html) {
+                          setMsg({ text: 'No non-held payslips found in this run.', type: 'error' })
+                          return
+                        }
+                        const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+                        const url = URL.createObjectURL(blob)
+                        window.open(url, '_blank', 'noopener,noreferrer')
+                        setTimeout(() => URL.revokeObjectURL(url), 60_000)
+                        setMsg({ text: `${res?.data?.count ?? 0} payslip(s) ready to print / save as PDF.`, type: 'success' })
+                      } catch (e: any) {
+                        setMsg({ text: e?.message || 'Could not load combined payslips', type: 'error' })
+                      }
+                    }}
+                  >
+                    <Printer className="size-3.5" />
+                    Print All Payslips ({(selectedRun.payslips || []).filter((s: any) => !s.onHold).length})
+                  </Button>
+                  <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+                    {(selectedRun.payslips || []).filter((s: any) => Boolean(s.payslipHtml)).length || selectedRun.summary?.payslipsGenerated || 0}/{(selectedRun.payslips || []).length} Payslips Ready
+                  </span>
                   <Button
                     size="sm"
                     variant="outline"
@@ -644,15 +733,15 @@ function PayrollPageInner() {
 
               {selectedRun.summary && (
                 <div className="flex flex-wrap gap-2 text-[11px] font-semibold text-slate-600">
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">LOP {fmtMoney(selectedRun.summary.lopTotal, runCur)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">OT {fmtMoney(selectedRun.summary.otTotal, runCur)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">Claims {fmtMoney(selectedRun.summary.claimsTotal, runCur)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">EMI {fmtMoney(selectedRun.summary.emiTotal, runCur)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">Fees/PT {fmtMoney(selectedRun.summary.ptTotal, runCur)}</span>
-                  <span className="rounded-lg bg-slate-50 px-2 py-1">Tax {fmtMoney(selectedRun.summary.tdsTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">LOP {fmtPay(selectedRun.summary.lopTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">OT {fmtPay(selectedRun.summary.otTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Claims {fmtPay(selectedRun.summary.claimsTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">EMI {fmtPay(selectedRun.summary.emiTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Fees/PT {fmtPay(selectedRun.summary.ptTotal, runCur)}</span>
+                  <span className="rounded-lg bg-slate-50 px-2 py-1">Tax {fmtPay(selectedRun.summary.tdsTotal, runCur)}</span>
                   {selectedRun.summary.employerChargesTotal > 0 && (
                     <span className="rounded-lg bg-indigo-50 px-2 py-1 text-indigo-700">
-                      ER Charges {fmtMoney(selectedRun.summary.employerChargesTotal, runCur)}
+                      ER Charges {fmtPay(selectedRun.summary.employerChargesTotal, runCur)}
                     </span>
                   )}
                 </div>
@@ -662,9 +751,10 @@ function PayrollPageInner() {
                 <div className="flex flex-wrap gap-2 border-b border-slate-100 pb-2 text-xs">
                   {(
                     [
-                      { k: 'payslips', label: 'Payslips' },
+                      { k: 'sheet', label: 'Master Sheet (Full)' },
+                      { k: 'payslips', label: 'Payslips (Compact)' },
                       { k: 'statutory', label: `Statutory Due (${statutoryDue.length})` },
-                      { k: 'client', label: 'Client Sheet' },
+                      { k: 'client', label: 'Client Summary' },
                       {
                         k: 'checks',
                         label: `Rule Checks (STOP ${runChecks?.stopCount || 0} · REVIEW ${runChecks?.reviewCount || 0})`,
@@ -687,7 +777,22 @@ function PayrollPageInner() {
                 </div>
               )}
 
-              {runEngineView === 'payslips' && (
+              {runEngineView === 'sheet' && selectedRun.masterSheet && (
+                <PayrollMasterSheet
+                  sheet={selectedRun.masterSheet}
+                  runCode={selectedRun.code}
+                  viewMode={payPeriodMode}
+                  onOpenPayslip={(payslipId) => {
+                    const base =
+                      typeof window !== 'undefined' && window.location.pathname.startsWith('/hrms-app')
+                        ? '/hrms-app'
+                        : ''
+                    window.open(`${base}/payroll/payslip/${encodeURIComponent(payslipId)}`, '_blank', 'noopener,noreferrer')
+                  }}
+                />
+              )}
+
+              {(runEngineView === 'payslips' || (runEngineView === 'sheet' && !selectedRun.masterSheet)) && (
                 <>
                   <div className="max-h-80 overflow-auto rounded-xl border border-slate-100">
                     <table className="w-full text-left text-xs">
@@ -695,7 +800,7 @@ function PayrollPageInner() {
                         <tr>
                           <th className="px-3 py-2">Employee</th>
                           <th className="px-3 py-2">Gross</th>
-                          <th className="px-3 py-2">LOP</th>
+                          <th className="px-3 py-2">Unpaid Days</th>
                           <th className="px-3 py-2">OT</th>
                           <th className="px-3 py-2">Fees/PT</th>
                           <th className="px-3 py-2">Tax</th>
@@ -710,23 +815,36 @@ function PayrollPageInner() {
                           return (
                             <tr key={p.id} className="border-t border-slate-100">
                               <td className="px-3 py-2 font-medium text-slate-800">
-                                {p.employee?.firstName} {p.employee?.lastName}
+                                <button
+                                  type="button"
+                                  className="text-left hover:text-indigo-700 hover:underline"
+                                  title="Open monthly payslip"
+                                  onClick={() => {
+                                    const base =
+                                      typeof window !== 'undefined' && window.location.pathname.startsWith('/hrms-app')
+                                        ? '/hrms-app'
+                                        : ''
+                                    window.open(`${base}/payroll/payslip/${encodeURIComponent(p.id)}`, '_blank', 'noopener,noreferrer')
+                                  }}
+                                >
+                                  {p.employee?.firstName} {p.employee?.lastName}
+                                </button>
                                 {empMeta?.country && (
                                   <span className="ml-1.5 rounded bg-slate-100 px-1 text-[10px] text-slate-600">
                                     {empMeta.country}
                                   </span>
                                 )}
                               </td>
-                              <td className="px-3 py-2">{fmtMoney(p.monthlyGross, pCur)}</td>
+                              <td className="px-3 py-2">{fmtPay(p.monthlyGross, pCur)}</td>
                               <td className="px-3 py-2">
-                                {p.lopDays}d / {fmtMoney(p.lopDeduction, pCur)}
+                                {p.lopDays}d / {fmtPay(p.lopDeduction, pCur)}
                               </td>
                               <td className="px-3 py-2">
-                                {p.otHours}h / {fmtMoney(p.otPay, pCur)}
+                                {p.otHours}h / {fmtPay(p.otPay, pCur)}
                               </td>
-                              <td className="px-3 py-2">{fmtMoney(p.professionalTax, pCur)}</td>
-                              <td className="px-3 py-2">{fmtMoney(p.tds, pCur)}</td>
-                              <td className="px-3 py-2 font-bold text-emerald-700">{fmtMoney(p.netPay, pCur)}</td>
+                              <td className="px-3 py-2">{fmtPay(p.professionalTax, pCur)}</td>
+                              <td className="px-3 py-2">{fmtPay(p.tds, pCur)}</td>
+                              <td className="px-3 py-2 font-bold text-emerald-700">{fmtPay(p.netPay, pCur)}</td>
                               <td className="px-3 py-2">{p.onHold ? <span className="text-rose-600 font-semibold">ON HOLD</span> : '—'}</td>
                             </tr>
                           )
@@ -760,9 +878,9 @@ function PayrollPageInner() {
                           <td className="px-3 py-2 font-semibold">{row.country}</td>
                           <td className="px-3 py-2">{row.nameEn} <span className="text-slate-400">/ {row.nameFr}</span></td>
                           <td className="px-3 py-2">{row.authority}</td>
-                          <td className="px-3 py-2">{fmtMoney(row.employeeShare, runCur)}</td>
-                          <td className="px-3 py-2">{fmtMoney(row.employerShare, runCur)}</td>
-                          <td className="px-3 py-2 font-bold">{fmtMoney(row.totalToPay, runCur)}</td>
+                          <td className="px-3 py-2">{fmtPay(row.employeeShare, runCur)}</td>
+                          <td className="px-3 py-2">{fmtPay(row.employerShare, runCur)}</td>
+                          <td className="px-3 py-2 font-bold">{fmtPay(row.totalToPay, runCur)}</td>
                           <td className="px-3 py-2">{row.dueDate}</td>
                         </tr>
                       ))}
@@ -775,10 +893,10 @@ function PayrollPageInner() {
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-3 text-xs text-slate-600">
                     <span>Staff paid: <strong>{clientSheet.staffPaid}</strong></span>
-                    <span>Net salaries: <strong>{fmtMoney(clientSheet.netSalaries, clientSheet.currency)}</strong></span>
-                    <span>ER charges/taxes/ins: <strong>{fmtMoney(clientSheet.employerChargesTaxesInsurance, clientSheet.currency)}</strong></span>
-                    <span>Margin &amp; VAT: <strong>{fmtMoney(clientSheet.marginAndVat, clientSheet.currency)}</strong></span>
-                    <span>To pay by client: <strong className="text-emerald-700">{fmtMoney(clientSheet.clientDue, clientSheet.currency)}</strong></span>
+                    <span>Net salaries: <strong>{fmtPay(clientSheet.netSalaries, clientSheet.currency)}</strong></span>
+                    <span>ER charges/taxes/ins: <strong>{fmtPay(clientSheet.employerChargesTaxesInsurance, clientSheet.currency)}</strong></span>
+                    <span>Margin &amp; VAT: <strong>{fmtPay(clientSheet.marginAndVat, clientSheet.currency)}</strong></span>
+                    <span>To pay by client: <strong className="text-emerald-700">{fmtPay(clientSheet.clientDue, clientSheet.currency)}</strong></span>
                   </div>
                   <div className="max-h-72 overflow-auto rounded-xl border border-slate-100">
                     <table className="w-full text-left text-xs">
@@ -799,12 +917,12 @@ function PayrollPageInner() {
                           <tr key={r.emp} className="border-t border-slate-100">
                             <td className="px-3 py-2 font-medium">{r.name}</td>
                             <td className="px-3 py-2">{r.paidDays}</td>
-                            <td className="px-3 py-2">{fmtMoney(r.grossPay, clientSheet.currency)}</td>
-                            <td className="px-3 py-2">{fmtMoney(r.eeDeductions, clientSheet.currency)}</td>
-                            <td className="px-3 py-2">{fmtMoney(r.netSalary, clientSheet.currency)}</td>
-                            <td className="px-3 py-2">{fmtMoney(r.erCharges + r.flatSocial + r.flatTax + r.insurance, clientSheet.currency)}</td>
-                            <td className="px-3 py-2">{fmtMoney(r.margin + r.vat, clientSheet.currency)}</td>
-                            <td className="px-3 py-2 font-bold text-emerald-700">{fmtMoney(r.clientDue, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtPay(r.grossPay, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtPay(r.eeDeductions, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtPay(r.netSalary, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtPay(r.erCharges + r.flatSocial + r.flatTax + r.insurance, clientSheet.currency)}</td>
+                            <td className="px-3 py-2">{fmtPay(r.margin + r.vat, clientSheet.currency)}</td>
+                            <td className="px-3 py-2 font-bold text-emerald-700">{fmtPay(r.clientDue, clientSheet.currency)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -861,7 +979,7 @@ function PayrollPageInner() {
             <ShieldCheck className="size-4" /> Pre-run checklist
           </h3>
           <p className="text-xs text-slate-500">
-            Validates country documents, CTC, joiners/exits, and attendance before you process the register.
+            Validates country documents, salary structures, joiners/exits, and attendance before you process the register.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Input value={period} onChange={(e) => setPeriod(e.target.value)} className="h-9 max-w-[10rem] text-xs" />
@@ -923,9 +1041,11 @@ function PayrollPageInner() {
       {/* ── SETUP ────────────────────────────────────────────── */}
       {main === 'setup' && sub === 'countries' && <CountryPackManager />}
 
+      {main === 'setup' && sub === 'clients' && <PayrollClientsManager />}
+
       {main === 'setup' && sub === 'structures' && <ComplianceProfileEditor />}
 
-      {main === 'setup' && sub === 'profiles' && <EmployeePayrollPanel />}
+      {main === 'setup' && sub === 'profiles' && <EmployeePayrollPanel viewMode={payPeriodMode} />}
 
       {main === 'setup' && sub === 'ot' && (
         <div className="max-w-lg space-y-3 rounded-2xl border border-slate-200 bg-white p-4">
@@ -962,7 +1082,9 @@ function PayrollPageInner() {
       {main === 'inputs' && sub === 'revisions' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-slate-600">Effective-dated CTC revisions. Arrears feed the next payroll run.</p>
+            <p className="text-sm text-slate-600">
+              Effective-dated {isAnnualView ? 'annual' : 'monthly'} salary revisions. Arrears feed the next monthly payroll run.
+            </p>
             <Button size="sm" onClick={() => setRevModal(true)}>
               <Plus className="size-3.5" /> New revision
             </Button>
@@ -975,12 +1097,15 @@ function PayrollPageInner() {
                     {r.employee?.firstName} {r.employee?.lastName}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {inr(r.previousCtc)} → {inr(r.newCtc)} · from {String(r.effectiveFrom).slice(0, 10)} · {r.arrearsMonths} mo arrears
+                    {isAnnualView
+                      ? `${fmtMoney(r.previousCtc, tenantCurrency)} → ${fmtMoney(r.newCtc, tenantCurrency)} / yr`
+                      : `${fmtMoney((r.previousCtc || 0) / 12, tenantCurrency)} → ${fmtMoney((r.newCtc || 0) / 12, tenantCurrency)} / mo`}{' '}
+                    · from {String(r.effectiveFrom).slice(0, 10)} · {r.arrearsMonths} mo arrears
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="font-bold text-indigo-700">{inr(r.arrearsAmount)}</p>
-                  <p className="text-[11px] text-slate-400">diff/mo {inr(r.monthlyDiff)}</p>
+                  <p className="font-bold text-indigo-700">{fmtMoney(r.arrearsAmount, tenantCurrency)}</p>
+                  <p className="text-[11px] text-slate-400">diff/mo {fmtMoney(r.monthlyDiff, tenantCurrency)}</p>
                 </div>
               </div>
             </div>
@@ -1000,7 +1125,7 @@ function PayrollPageInner() {
                     {inv.employee?.firstName} {inv.employee?.lastName} · {inv.financialYear}
                   </p>
                   <p className="text-xs text-slate-500">
-                    Relief {inr(inv.tdsReliefAnnual)} · status {inv.status}
+                    Relief {fmtMoney(inv.tdsReliefAnnual, tenantCurrency)} · status {inv.status}
                   </p>
                 </div>
                 {inv.status === 'SUBMITTED' && (
@@ -1050,7 +1175,7 @@ function PayrollPageInner() {
                   {c.employee?.firstName} {c.employee?.lastName} · {c.category}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {inr(c.amount)} · {c.status}
+                  {fmtMoney(c.amount, tenantCurrency)} · {c.status}
                 </p>
               </div>
               {c.status === 'PENDING' && (
@@ -1083,8 +1208,8 @@ function PayrollPageInner() {
                 {l.employee?.firstName} {l.employee?.lastName} · {l.loanType}
               </p>
               <p className="text-xs text-slate-500">
-                Principal {inr(l.principal)} · EMI {inr(l.emiAmount)} · paid {l.emisPaid}/{l.tenureMonths} · balance{' '}
-                {inr(l.remainingBalance)} · {l.status}
+                Principal {fmtMoney(l.principal, tenantCurrency)} · EMI {fmtMoney(l.emiAmount, tenantCurrency)} · paid {l.emisPaid}/{l.tenureMonths} · balance{' '}
+                {fmtMoney(l.remainingBalance, tenantCurrency)} · {l.status}
               </p>
             </div>
           ))}
@@ -1266,7 +1391,7 @@ function PayrollPageInner() {
               ))}
             </select>
             <Input value={fnfElDays} onChange={(e) => setFnfElDays(e.target.value)} placeholder="EL days" className="w-24" />
-            <Input value={fnfAsset} onChange={(e) => setFnfAsset(e.target.value)} placeholder="Asset recovery ₹" className="w-36" />
+            <Input value={fnfAsset} onChange={(e) => setFnfAsset(e.target.value)} placeholder="Asset recovery" className="w-36" />
             <Button
               size="sm"
               onClick={async () => {
@@ -1284,7 +1409,7 @@ function PayrollPageInner() {
                   notes: 'Exit — EL encash + asset recovery',
                 })
                 setMsg({
-                  text: `F&F draft · gratuity ${inr(res?.data?.gratuityAmount || 0)} · net ${inr(res?.data?.netPayable || 0)}`,
+                  text: `F&F draft · gratuity ${fmtMoney(res?.data?.gratuityAmount || 0, tenantCurrency)} · net ${fmtMoney(res?.data?.netPayable || 0, tenantCurrency)}`,
                   type: 'success',
                 })
                 load()
@@ -1301,8 +1426,8 @@ function PayrollPageInner() {
                     {f.employee?.firstName} {f.employee?.lastName} · {f.status}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {f.yearsOfService}y · EL {f.leaveEncashDays}d {inr(f.leaveEncashment)} · gratuity {inr(f.gratuityAmount)} · net{' '}
-                    {inr(f.netPayable)}
+                    {f.yearsOfService}y · EL {f.leaveEncashDays}d {fmtMoney(f.leaveEncashment, tenantCurrency)} · gratuity {fmtMoney(f.gratuityAmount, tenantCurrency)} · net{' '}
+                    {fmtMoney(f.netPayable, tenantCurrency)}
                   </p>
                 </div>
                 {f.status === 'DRAFT' && (
@@ -1366,15 +1491,26 @@ function PayrollPageInner() {
               </option>
             ))}
           </select>
-          <Input value={revCtc} onChange={(e) => setRevCtc(e.target.value)} placeholder="New annual CTC" />
+          <Input
+            value={revCtc}
+            onChange={(e) => setRevCtc(e.target.value)}
+            placeholder={isAnnualView ? 'New annual salary' : 'New monthly salary'}
+          />
+          <p className="text-[11px] text-slate-500">
+            {isAnnualView
+              ? `Monthly equivalent: ${fmtMoney((parseFloat(revCtc) || 0) / 12, tenantCurrency)} / mo`
+              : `Annual equivalent: ${fmtMoney((parseFloat(revCtc) || 0) * 12, tenantCurrency)} / yr`}
+          </p>
           <Input type="date" value={revFrom} onChange={(e) => setRevFrom(e.target.value)} />
           <Input value={revArrears} onChange={(e) => setRevArrears(e.target.value)} placeholder="Arrears months" />
           <Input value={revReason} onChange={(e) => setRevReason(e.target.value)} placeholder="Reason" />
           <Button
             onClick={async () => {
+              const rawVal = parseFloat(revCtc) || 0
+              const newAnnualVal = isAnnualView ? rawVal : rawVal * 12
               await api.payroll.createRevision({
                 employeeId: revEmp,
-                newCtc: parseFloat(revCtc),
+                newCtc: newAnnualVal,
                 effectiveFrom: revFrom,
                 arrearsMonths: parseInt(revArrears, 10) || 0,
                 reason: revReason,

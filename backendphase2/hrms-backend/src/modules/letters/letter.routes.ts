@@ -14,6 +14,7 @@ router.get('/mine', LetterController.listMine);
 router.get('/catalog', authorize(['ADMIN', 'HR']), LetterController.catalog);
 router.get('/templates', authorize(['ADMIN', 'HR']), LetterController.listTemplates);
 router.post('/templates/seed-standards', authorize(['ADMIN', 'HR']), LetterController.seedTemplates);
+router.post('/templates/:id/reset-default', authorize(['ADMIN', 'HR']), LetterController.resetTemplate);
 router.post('/templates', authorize(['ADMIN', 'HR']), LetterController.saveTemplate);
 router.put('/templates/:id', authorize(['ADMIN', 'HR']), LetterController.saveTemplate);
 router.post('/preview', authorize(['ADMIN', 'HR']), LetterController.preview);

@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { DemoDataController } from './demo-data.controller';
 import { authMiddleware, authorize } from '../../shared/middleware/auth';
+import { orgScopeMiddleware } from '../../shared/middleware/org-scope';
 
 const router = Router();
 
-router.use(authMiddleware);
+router.use(authMiddleware, orgScopeMiddleware);
 
 router.post(
   '/clear',

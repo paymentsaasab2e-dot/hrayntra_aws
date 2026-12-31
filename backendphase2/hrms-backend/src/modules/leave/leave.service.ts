@@ -76,6 +76,131 @@ export class LeaveService {
     return null;
   }
 
+  static async getLeaveBalanceBreakdown(employeeIdOrCode: string, tenantIdHint?: string | null) {
+    const empId = await this.resolveEmployeeId(employeeIdOrCode);
+    const employee = await prisma.employee.findUnique({
+      where: { id: empId },
+      select: {
+        id: true,
+        employeeId: true,
+        totalLeaves: true,
+        tenantId: true,
+        orgUnitId: true,
+        user: { select: { tenantId: true } },
+        payrollProfile: { select: { countryCode: true } },
+      },
+    });
+    if (!employee) throw new Error('Employee not found');
+
+    const tenantId = tenantIdHint || (await this.resolveTenantIdForEmployee(employee));
+    const plan = tenantId
+      ? await prisma.leaveAccrualPlan
+          .findFirst({
+            where: { tenantId },
+            orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+          })
+          .catch(() => null)
+      : null;
+
+    const isCm = employee.payrollProfile?.countryCode === 'CM' || employee.payrollProfile?.countryCode === 'TD';
+    const annualEnt = plan ? Number(plan.annualEarned ?? 0) : isCm ? 24 : Number(employee.totalLeaves || 18);
+    const sickEnt = plan ? Number(plan.annualSick ?? 0) : isCm ? 15 : 6;
+    const casualEnt = plan ? Number(plan.annualCasual ?? 0) : 6;
+
+    const currentYear = new Date().getUTCFullYear();
+    const yearStart = new Date(`${currentYear}-01-01T00:00:00.000Z`);
+    const yearEnd = new Date(`${currentYear}-12-31T23:59:59.999Z`);
+
+    const leaves = await prisma.leave.findMany({
+      where: {
+        employeeId: empId,
+        startDate: { lte: yearEnd },
+        endDate: { gte: yearStart },
+      },
+      select: { type: true, status: true, startDate: true, endDate: true },
+    });
+
+    const buckets: Record<string, { taken: number; pending: number }> = {
+      EARNED: { taken: 0, pending: 0 },
+      SICK: { taken: 0, pending: 0 },
+      CASUAL: { taken: 0, pending: 0 },
+      LOSS_OF_PAY: { taken: 0, pending: 0 },
+    };
+
+    for (const lv of leaves) {
+      const s = lv.startDate > yearStart ? lv.startDate : yearStart;
+      const e = lv.endDate < yearEnd ? lv.endDate : yearEnd;
+      const days = Math.max(1, Math.floor((e.getTime() - s.getTime()) / 86_400_000) + 1);
+      const t = String(lv.type || 'CASUAL').toUpperCase();
+      const key =
+        t === 'EARNED' || t === 'ANNUAL' || t === 'PRIVILEGE'
+          ? 'EARNED'
+          : t === 'SICK' || t === 'MEDICAL'
+            ? 'SICK'
+            : t === 'LOSS_OF_PAY' || t === 'UNPAID' || t === 'LOP'
+              ? 'LOSS_OF_PAY'
+              : 'CASUAL';
+      const st = String(lv.status || '').toUpperCase();
+      if (st === 'APPROVED') buckets[key].taken += days;
+      else if (st === 'PENDING') buckets[key].pending += days;
+    }
+
+    const byType = [
+      {
+        code: 'EARNED',
+        label: 'Annual / Earned Leave',
+        entitlement: annualEnt,
+        taken: buckets.EARNED.taken,
+        pending: buckets.EARNED.pending,
+        remaining: Math.max(0, annualEnt - buckets.EARNED.taken),
+        payrollLinked: false,
+      },
+      {
+        code: 'SICK',
+        label: 'Sick Leave',
+        entitlement: sickEnt,
+        taken: buckets.SICK.taken,
+        pending: buckets.SICK.pending,
+        remaining: Math.max(0, sickEnt - buckets.SICK.taken),
+        payrollLinked: false,
+      },
+      {
+        code: 'CASUAL',
+        label: 'Casual Leave',
+        entitlement: casualEnt,
+        taken: buckets.CASUAL.taken,
+        pending: buckets.CASUAL.pending,
+        remaining: Math.max(0, casualEnt - buckets.CASUAL.taken),
+        payrollLinked: false,
+      },
+      {
+        code: 'LOSS_OF_PAY',
+        label: 'Unpaid Leave (Payroll Deduction)',
+        entitlement: null as number | null,
+        taken: buckets.LOSS_OF_PAY.taken,
+        pending: buckets.LOSS_OF_PAY.pending,
+        remaining: null as number | null,
+        payrollLinked: true,
+      },
+    ];
+
+    const totalEntitlement = annualEnt + sickEnt + casualEnt;
+    const totalTaken = buckets.EARNED.taken + buckets.SICK.taken + buckets.CASUAL.taken;
+    const totalPending = buckets.EARNED.pending + buckets.SICK.pending + buckets.CASUAL.pending;
+
+    return {
+      year: currentYear,
+      employeeId: employee.employeeId,
+      planName: plan?.name || (isCm ? 'Cameroon Baseline (24/15/6)' : 'Standard Leave Plan'),
+      totalEntitlement,
+      totalTaken,
+      totalPending,
+      totalRemaining: Math.max(0, totalEntitlement - totalTaken),
+      unpaidDays: buckets.LOSS_OF_PAY.taken,
+      byType,
+    };
+  }
+
   static async getLeaveBalance(employeeId: string) {
     const empId = await this.resolveEmployeeId(employeeId);
     const employee = await prisma.employee.findUnique({

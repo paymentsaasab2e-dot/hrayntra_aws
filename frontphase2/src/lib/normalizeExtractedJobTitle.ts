@@ -7,6 +7,8 @@ export function normalizeExtractedJobTitle(
 ): string {
   let title = String(raw || '')
     .replace(/\r?\n+/g, ' ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/^#+\s+/, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (!title) return '';

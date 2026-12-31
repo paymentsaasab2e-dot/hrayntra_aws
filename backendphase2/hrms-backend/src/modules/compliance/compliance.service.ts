@@ -3,13 +3,34 @@ import { logger } from '../../shared/logger';
 import { NotificationService } from '../notifications/notification.service';
 
 export interface CreateComplianceDocumentInput {
-  type: 'TOS' | 'PRIVACY_POLICY' | 'DPA' | 'SLA';
+  type: string;
   title: string;
-  version: string;
+  version?: string;
   content: string;
   summary?: string;
   effectiveDate?: Date | string;
   isMandatory?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateComplianceDocumentInput {
+  title?: string;
+  content?: string;
+  summary?: string;
+  effectiveDate?: Date | string;
+  isMandatory?: boolean;
+  isActive?: boolean;
+}
+
+function normalizeComplianceType(raw: string): string {
+  const clean = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 40);
+  if (!clean) throw new Error('Compliance type is required');
+  return clean;
 }
 
 export interface PublishNewVersionInput {
@@ -149,6 +170,212 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
 
     logger.info('compliance.defaults.seeded', { tenantId, count: results.length });
     return results;
+  }
+
+  static async createDocument(
+    tenantId: string,
+    input: CreateComplianceDocumentInput,
+    publishedByUserId?: string
+  ) {
+    const type = normalizeComplianceType(input.type);
+    const title = String(input.title || '').trim();
+    const version = String(input.version || '1.0').trim();
+    const content = String(input.content || '').trim();
+    if (!title) throw new Error('Compliance title is required');
+    if (!content) throw new Error('Compliance content is required');
+
+    const dup = await prisma.complianceDocument.findUnique({
+      where: { tenantId_type_version: { tenantId, type, version } },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new Error(`Compliance "${type}" version ${version} already exists. Use Bump Version to publish updates.`);
+    }
+
+    const created = await prisma.complianceDocument.create({
+      data: {
+        tenantId,
+        type,
+        title,
+        version,
+        content,
+        summary: input.summary ? String(input.summary).trim() : null,
+        effectiveDate: input.effectiveDate ? new Date(input.effectiveDate) : new Date(),
+        isMandatory: input.isMandatory !== false,
+        isActive: input.isActive !== false,
+        publishedByUserId: publishedByUserId && /^[a-fA-F0-9]{24}$/.test(publishedByUserId) ? publishedByUserId : undefined,
+      },
+    });
+
+    if (created.isActive && created.isMandatory) {
+      void NotificationService.notifyTenantAll({
+        tenantId,
+        event: 'COMPLIANCE_NEW_VERSION',
+        title: `New compliance required: ${created.title}`,
+        description: `Please review and accept "${created.title}" (v${created.version}) under Compliance.`,
+        relatedPath: '/compliance',
+        relatedId: created.id,
+      }).catch(() => {});
+    }
+
+    logger.info('compliance.document.created', { tenantId, id: created.id, type, version });
+    return created;
+  }
+
+  static async updateDocument(
+    tenantId: string,
+    documentId: string,
+    input: UpdateComplianceDocumentInput
+  ) {
+    const existing = await prisma.complianceDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+    if (!existing) throw new Error('Compliance document not found');
+
+    const data: Record<string, any> = {};
+    if (input.title !== undefined) data.title = String(input.title).trim();
+    if (input.summary !== undefined) data.summary = input.summary ? String(input.summary).trim() : null;
+    if (input.content !== undefined) data.content = String(input.content).trim();
+    if (input.effectiveDate) data.effectiveDate = new Date(input.effectiveDate);
+    if (input.isMandatory !== undefined) data.isMandatory = Boolean(input.isMandatory);
+    if (input.isActive !== undefined) data.isActive = Boolean(input.isActive);
+
+    return prisma.complianceDocument.update({
+      where: { id: existing.id },
+      data,
+    });
+  }
+
+  static async deleteDocument(tenantId: string, documentId: string) {
+    const existing = await prisma.complianceDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+    if (!existing) throw new Error('Compliance document not found');
+
+    await prisma.complianceAcceptance.deleteMany({
+      where: { tenantId, documentId: existing.id },
+    });
+    await prisma.complianceDocument.delete({ where: { id: existing.id } });
+    return { success: true, id: existing.id };
+  }
+
+  static async seedCompliancePack(
+    tenantId: string,
+    packKey: string,
+    publishedByUserId?: string
+  ) {
+    const key = String(packKey || 'STANDARD').toUpperCase();
+    if (key === 'STANDARD') {
+      const seeded = await this.seedDefaultDocuments(tenantId, publishedByUserId);
+      return { pack: 'STANDARD', added: seeded.length, documents: seeded };
+    }
+
+    const packDocs: Record<string, CreateComplianceDocumentInput[]> = {
+      CM: [
+        {
+          type: 'CM_LABOUR_CODE',
+          title: 'Cameroon Labour Code Workplace Compliance',
+          version: '1.0',
+          summary: 'Core working hours (40h/wk), rest periods, paid leave (24 days/yr), and disciplinary rights under Law No. 92/007.',
+          content: `# Cameroon Labour Code Compliance Notice (v1.0)\n**Reference:** Law No. 92/007 of 14 August 1992 (Editable template — confirm with local counsel)\n\n## 1. Working Hours & Rest\n- Standard statutory working week is 40 hours (or sector equivalent).\n- Employees are entitled to weekly rest and recognized Cameroon public holidays.\n\n## 2. Paid Annual Leave & Sick Leave\n- Baseline paid annual leave accrues at 2 working days per month (24 working days/year), subject to collective agreement adjustments.\n- Medical absences must be documented per company HR policy.\n\n## 3. Equal Opportunity & Workplace Conduct\nDiscrimination, harassment, or retaliation in any form is strictly prohibited.`,
+          isMandatory: true,
+        },
+        {
+          type: 'CNPS_TAX_NOTICE',
+          title: 'CNPS Social Security & Tax Declaration Notice',
+          version: '1.0',
+          summary: 'Mandatory employee obligation to provide valid NIU, CNPS number, and bank/Mobile Money details for payroll.',
+          content: `# CNPS & Tax Compliance Notice (Cameroon)\n\nEmployees agree to provide accurate statutory details required for monthly payroll declarations:\n- **NIU** (Unique Tax Identifier — DGI)\n- **CNPS Number** (Social Security)\n- **National ID / CNI or Passport**\n- **Bank Account (RIB / IBAN) or Mobile Money Account**\n\nMonthly statutory deductions (CNPS Pension, IRPP, CAC, CFC, RAV, TDL) are applied automatically according to applicable Cameroon tax regulations.`,
+          isMandatory: true,
+        },
+        {
+          type: 'NDA_CONFIDENTIALITY',
+          title: 'Confidentiality & Non-Disclosure Agreement (NDA)',
+          version: '1.0',
+          summary: 'Protection of client, payroll, candidate, and proprietary company information.',
+          content: `# Confidentiality & Non-Disclosure Policy\n\nAll employees must safeguard confidential business, client, employee, and candidate data accessed during employment. Unauthorized sharing, copying, or disclosure during or after employment is prohibited.`,
+          isMandatory: true,
+        },
+        {
+          type: 'CODE_OF_CONDUCT',
+          title: 'Employee Code of Conduct & Ethics',
+          version: '1.0',
+          summary: 'Integrity, anti-bribery, attendance honesty, and professional workplace standards.',
+          content: `# Employee Code of Conduct\n\n1. Maintain honesty and professionalism with clients, partners, and colleagues.\n2. Record attendance, timesheets, and expense claims accurately.\n3. Zero tolerance for bribery, fraud, or conflicts of interest.\n4. Protect company devices, accounts, and credentials.`,
+          isMandatory: true,
+        },
+        {
+          type: 'HSE_SAFETY',
+          title: 'Health, Safety & Environment (HSE) Policy',
+          version: '1.0',
+          summary: 'Workplace safety rules, PPE adherence, and incident reporting procedures.',
+          content: `# Health, Safety & Environment (HSE) Policy\n\nEmployees must follow all safety instructions, wear assigned protective equipment on client sites, and immediately report workplace hazards or accidents to HR / Site Supervisor.`,
+          isMandatory: true,
+        },
+        {
+          type: 'ANTI_HARASSMENT',
+          title: 'Anti-Harassment & Grievance Redressal Policy',
+          version: '1.0',
+          summary: 'Zero tolerance for workplace harassment with confidential reporting channels.',
+          content: `# Anti-Harassment & Grievance Policy\n\nThe company maintains a respectful, safe, and inclusive workplace. Any complaint of harassment, bullying, or misconduct may be reported confidentially to HR Management without fear of retaliation.`,
+          isMandatory: true,
+        },
+      ],
+      IN: [
+        {
+          type: 'POSH_POLICY',
+          title: 'POSH (Prevention of Sexual Harassment) Policy',
+          version: '1.0',
+          summary: 'Mandatory workplace safety & Internal Complaints Committee policy under the POSH Act 2013.',
+          content: `# POSH Policy (v1.0)\n\nZero tolerance for sexual harassment at the workplace. Complaints may be submitted confidentially to the Internal Complaints Committee (ICC) within prescribed statutory timelines.`,
+          isMandatory: true,
+        },
+        {
+          type: 'DPDP_NOTICE',
+          title: 'DPDP Act 2023 Data Privacy Notice',
+          version: '1.0',
+          summary: 'Consent notice for processing Aadhaar, PAN, bank, and attendance records.',
+          content: `# Digital Personal Data Protection Notice\n\nPersonal data collected for HR, payroll, and statutory filings (PF/ESI/TDS) is protected under encryption and role-based access controls.`,
+          isMandatory: true,
+        },
+        {
+          type: 'CODE_OF_CONDUCT',
+          title: 'Employee Code of Conduct',
+          version: '1.0',
+          summary: 'Professional standards, ethics, IT acceptable use, and conflict-of-interest policy.',
+          content: `# Employee Code of Conduct\n\nAll employees agree to act with integrity, protect confidential information, and comply with company policies.`,
+          isMandatory: true,
+        },
+        {
+          type: 'NDA_CONFIDENTIALITY',
+          title: 'Confidentiality & IP Assignment Policy',
+          version: '1.0',
+          summary: 'Protection of proprietary code, client data, and intellectual property.',
+          content: `# Confidentiality & IP Policy\n\nWork product created during employment remains company property, and confidential data must remain protected during and after tenure.`,
+          isMandatory: true,
+        },
+      ],
+    };
+
+    const list = packDocs[key];
+    if (!list) throw new Error(`Unknown compliance pack "${key}"`);
+
+    let added = 0;
+    const docs = [];
+    for (const item of list) {
+      const existing = await prisma.complianceDocument.findUnique({
+        where: { tenantId_type_version: { tenantId, type: item.type, version: item.version || '1.0' } },
+      });
+      if (existing) {
+        docs.push(existing);
+        continue;
+      }
+      const created = await this.createDocument(tenantId, item, publishedByUserId);
+      docs.push(created);
+      added++;
+    }
+
+    return { pack: key, added, documents: docs };
   }
 
   /**

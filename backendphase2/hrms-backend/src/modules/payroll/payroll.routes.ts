@@ -81,6 +81,16 @@ router.post('/loans', authorize(['ADMIN', 'HR']), PayrollController.createLoan);
 router.get('/ot-config', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.getOtConfig);
 router.put('/ot-config', authorize(['ADMIN', 'HR']), PayrollController.upsertOtConfig);
 
+// Payroll Clients (per-client billing, margin, VAT & employee assignment)
+router.get('/clients', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.listClients);
+router.get('/clients/import-sources', authorize(['ADMIN', 'HR']), PayrollController.listClientImportSources);
+router.post('/clients', authorize(['ADMIN', 'HR']), PayrollController.createClient);
+router.post('/clients/import-crm', authorize(['ADMIN', 'HR']), PayrollController.importCrmClients);
+router.post('/clients/bulk-delete', authorize(['ADMIN', 'HR']), PayrollController.bulkDeleteClients);
+router.put('/clients/:id', authorize(['ADMIN', 'HR']), PayrollController.updateClient);
+router.delete('/clients/:id', authorize(['ADMIN', 'HR']), PayrollController.deleteClient);
+router.post('/clients/:id/assign-employees', authorize(['ADMIN', 'HR']), PayrollController.assignClientEmployees);
+
 // PAY-06 checklist + PAY-07 / PAY-13 runs
 router.get('/checklist', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.checklist);
 router.get('/runs', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.listRuns);
@@ -104,6 +114,8 @@ router.get('/audit', authorize(['ADMIN', 'HR']), PayrollController.listAudit);
 // PAY-16 / 17 payslip + template
 router.get('/payslip-template', authorize(['ADMIN', 'HR']), PayrollController.getTemplate);
 router.put('/payslip-template', authorize(['ADMIN', 'HR']), PayrollController.upsertTemplate);
+router.get('/runs/:id/payslips/combined-html', authorize(['ADMIN', 'HR']), PayrollController.combinedPayslipsHtml);
+router.post('/runs/:id/payslips/generate-all', authorize(['ADMIN', 'HR']), PayrollController.generateAllPayslips);
 router.post('/payslips/:id/generate', authorize(['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE']), PayrollController.generatePayslip);
 router.post('/payslips/:id/email', authorize(['ADMIN', 'HR']), PayrollController.emailPayslip);
 
@@ -132,6 +144,7 @@ router.post(
   PayrollController.createCountryPackFromUpload
 );
 router.delete('/country-packs/:id', authorize(['ADMIN', 'HR']), PayrollController.deleteCountryPack);
+router.post('/country-packs/:code/auto-sync', authorize(['ADMIN', 'HR']), PayrollController.autoSyncCountryPack);
 router.get('/country-packs/:code', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.getCountryPack);
 router.get('/documents', authorize(['ADMIN', 'HR', 'MANAGER']), PayrollController.listPayrollDocuments);
 router.post('/documents', authorize(['ADMIN', 'HR']), PayrollController.upsertPayrollDocument);

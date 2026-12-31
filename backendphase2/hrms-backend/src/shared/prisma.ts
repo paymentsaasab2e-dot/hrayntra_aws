@@ -34,11 +34,43 @@ function normalizeMongoDatabaseUrl(rawUrl: string): string {
   const value = String(rawUrl || '').trim();
   if (!value) return value;
   if (!/^mongodb(\+srv)?:\/\//i.test(value)) return value;
-  return withMongoQueryParam(
-    withMongoQueryParam(value, 'serverSelectionTimeoutMS', '20000'),
-    'connectTimeoutMS',
-    '20000',
+  let out = withMongoQueryParam(value, 'serverSelectionTimeoutMS', '20000');
+  out = withMongoQueryParam(out, 'connectTimeoutMS', '20000');
+  out = withMongoQueryParam(out, 'socketTimeoutMS', '45000');
+  out = withMongoQueryParam(out, 'maxIdleTimeMS', '30000');
+  out = withMongoQueryParam(out, 'retryWrites', 'true');
+  return out;
+}
+
+const clientsWithTransientRetry = new WeakSet<PrismaClient>();
+
+function isTransientMongoError(error: any): boolean {
+  const code = String(error?.code || '');
+  const msg = String(error?.message || error || '');
+  return (
+    code === 'P2028' ||
+    /Server selection timeout/i.test(msg) ||
+    /No available servers/i.test(msg) ||
+    /os error 10054|forcibly closed by the remote host/i.test(msg) ||
+    /Connection pool .* cleared/i.test(msg) ||
+    /RetryableWriteError|TransientTransactionError/i.test(msg) ||
+    /Transaction with .* has been aborted/i.test(msg) ||
+    /ETIMEDOUT|ECONNRESET|ReplicaSetNoPrimary/i.test(msg)
   );
+}
+
+function installTransientMongoRetry(client: PrismaClient) {
+  if (clientsWithTransientRetry.has(client) || typeof (client as any).$use !== 'function') return;
+  clientsWithTransientRetry.add(client);
+  (client as any).$use(async (params: any, next: any) => {
+    try {
+      return await next(params);
+    } catch (error: any) {
+      if (!isTransientMongoError(error)) throw error;
+      await new Promise((r) => setTimeout(r, 300));
+      return next(params);
+    }
+  });
 }
 
 function withMongoDatabase(mongoUrl: string, dbName: string): string {
@@ -67,6 +99,7 @@ function getClientForUrl(url: string): PrismaClient {
     client = new PrismaClient({
       datasources: { db: { url: normalizedUrl } },
     });
+    installTransientMongoRetry(client);
     clientsByUrl.set(normalizedUrl, client);
   }
   return client;
