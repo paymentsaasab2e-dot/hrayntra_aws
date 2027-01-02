@@ -15,6 +15,7 @@ export function CreateJobDetailsStep(props: any) {
     crmClients,
     dropdownsOpen,
     formData,
+    handleJobDescriptionChange,
     handleJobDescriptionPaste,
     handleSmartJobFilePick,
     isOpen,
@@ -148,7 +149,7 @@ export function CreateJobDetailsStep(props: any) {
                         <div onPasteCapture={handleJobDescriptionPaste}>
                           <RichTextEditor
                             value={formData.jobDescriptionHtml}
-                            onChange={(html: any) => setFormData((prev: any) => ({ ...prev, jobDescriptionHtml: html }))}
+                            onChange={handleJobDescriptionChange}
                             placeholder="Paste or enter the full job description…"
                             minHeight={360}
                           />

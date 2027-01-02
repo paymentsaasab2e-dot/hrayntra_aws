@@ -184,4 +184,57 @@ export class PolicyController {
       res.status(400).json({ message: error.message });
     }
   }
+
+  static async listMine(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      if (!tenantId) return res.status(400).json({ message: 'Tenant not found' });
+      const data = await PolicyService.listForEmployee(tenantId, user?.id);
+      res.status(200).json({ data });
+    } catch (error: any) {
+      res.status(500).json({ message: error.message });
+    }
+  }
+
+  static async duplicate(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      if (!tenantId) return res.status(400).json({ message: 'Tenant not found' });
+      const targetCountry = String(req.body?.targetCountry || '').trim();
+      if (!targetCountry) return res.status(400).json({ message: 'targetCountry is required' });
+      const data = await PolicyService.duplicateDocument(String(req.params.id), tenantId, user.id, {
+        targetCountry,
+        title: req.body?.title,
+      });
+      res.status(201).json({ success: true, message: `Duplicated policy to ${data.region}`, data });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
+
+  static async assign(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      if (!tenantId) return res.status(400).json({ message: 'Tenant not found' });
+      const data = await PolicyService.assignDocument(String(req.params.id), tenantId, req.body || {});
+      res.status(200).json({ success: true, message: `Updated assignment for "${data.title}"`, data });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
+
+  static async remove(req: Request, res: Response) {
+    try {
+      const user = (req as any).user;
+      const tenantId = await resolveTenantId(user);
+      if (!tenantId) return res.status(400).json({ message: 'Tenant not found' });
+      const data = await PolicyService.deleteDocument(String(req.params.id), tenantId);
+      res.status(200).json({ success: true, message: 'Policy deleted', data });
+    } catch (error: any) {
+      res.status(400).json({ message: error.message });
+    }
+  }
 }

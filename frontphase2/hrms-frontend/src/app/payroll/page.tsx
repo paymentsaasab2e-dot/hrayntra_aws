@@ -172,7 +172,14 @@ function PayrollPageInner() {
     })
   }, [isAnnualView])
 
-  const [period, setPeriod] = React.useState(() => new Date().toISOString().slice(0, 7))
+  const initialClientParam = searchParams.get('client') || ''
+  const initialPeriodParam = searchParams.get('period') || ''
+  const initialRunIdParam = searchParams.get('runId') || ''
+  const initialOpenSheet = searchParams.get('openSheet') === '1'
+  const deepLinkOpenedRef = React.useRef(false)
+  const [period, setPeriod] = React.useState(
+    () => initialPeriodParam || new Date().toISOString().slice(0, 7)
+  )
   const [checklist, setChecklist] = React.useState<any>(null)
   const [runs, setRuns] = React.useState<any[]>([])
   const [selectedRun, setSelectedRun] = React.useState<any>(null)
@@ -354,6 +361,19 @@ function PayrollPageInner() {
   React.useEffect(() => {
     load()
   }, [load])
+
+  React.useEffect(() => {
+    if (!initialOpenSheet || deepLinkOpenedRef.current || runs.length === 0) return
+    const target =
+      (initialRunIdParam && runs.find((r: any) => r.id === initialRunIdParam)) ||
+      (initialPeriodParam && runs.find((r: any) => r.period === initialPeriodParam)) ||
+      runs[0]
+    if (target?.id) {
+      deepLinkOpenedRef.current = true
+      void openRun(target.id)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runs, initialOpenSheet, initialRunIdParam, initialPeriodParam])
 
   React.useEffect(() => {
     if (!msg) return
@@ -782,6 +802,7 @@ function PayrollPageInner() {
                   sheet={selectedRun.masterSheet}
                   runCode={selectedRun.code}
                   viewMode={payPeriodMode}
+                  initialClientFilter={initialClientParam || undefined}
                   onOpenPayslip={(payslipId) => {
                     const base =
                       typeof window !== 'undefined' && window.location.pathname.startsWith('/hrms-app')

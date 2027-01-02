@@ -40,7 +40,7 @@ export class PolicyService {
 
   static async listDocuments(tenantId: string, region?: string) {
     const where: any = { tenantId };
-    if (region && region !== 'ALL') where.region = region;
+    if (region && region !== 'ALL') where.region = String(region).toUpperCase();
     const docs = await prisma.policyDocument.findMany({
       where,
       orderBy: { createdAt: 'desc' },
@@ -50,6 +50,110 @@ export class PolicyService {
       },
     });
     return docs;
+  }
+
+  static async listForEmployee(tenantId: string, userId?: string | null) {
+    let empId: string | null = null;
+    let empCountry: string | null = null;
+    if (userId && OBJECT_ID_RE.test(userId)) {
+      const emp = await prisma.employee.findFirst({
+        where: { tenantId, userId },
+        select: { id: true },
+      });
+      if (emp) {
+        empId = emp.id;
+        const prof = await prisma.employeePayrollProfile.findFirst({
+          where: { tenantId, employeeId: emp.id },
+          select: { countryCode: true },
+        });
+        empCountry = prof?.countryCode ? String(prof.countryCode).toUpperCase() : null;
+      }
+    }
+    const docs = await prisma.policyDocument.findMany({
+      where: { tenantId, status: 'PUBLISHED' },
+      orderBy: { updatedAt: 'desc' },
+      include: {
+        versions: { orderBy: { version: 'desc' }, take: 1 },
+        regulations: { include: { regulation: true } },
+      },
+    });
+    return docs.filter((d: any) => {
+      const mode = String(d.assignmentMode || 'ALL').toUpperCase();
+      const docRegion = String(d.region || 'GLOBAL').toUpperCase();
+      if (mode === 'SELECTED') {
+        const ids: string[] = Array.isArray(d.assignedEmployeeIds) ? d.assignedEmployeeIds : [];
+        return Boolean(empId && ids.includes(empId));
+      }
+      if (mode === 'COUNTRY') {
+        if (docRegion === 'GLOBAL') return true;
+        return Boolean(empCountry && docRegion === empCountry);
+      }
+      if (docRegion === 'GLOBAL' || !empCountry) return true;
+      return docRegion === empCountry;
+    });
+  }
+
+  static async duplicateDocument(
+    id: string,
+    tenantId: string,
+    userId: string,
+    input: { targetCountry: string; title?: string }
+  ) {
+    const source = await this.getDocument(id, tenantId);
+    const targetRegion = String(input.targetCountry || source.region || 'GLOBAL').trim().toUpperCase();
+    const title = String(input.title || `${source.title} (${targetRegion})`).trim();
+    const rules = mergeRules((source.draftRules as TenantHrRules) || DEFAULT_HR_RULES);
+
+    const created = await prisma.policyDocument.create({
+      data: {
+        tenantId,
+        title,
+        category: source.category || 'LEAVE_ATTENDANCE',
+        region: targetRegion,
+        assignmentMode: targetRegion === 'GLOBAL' ? 'ALL' : 'COUNTRY',
+        assignedEmployeeIds: [],
+        source: 'MANUAL',
+        summary: source.summary || `Duplicated from ${source.title} (${source.region})`,
+        extractedText: source.extractedText || null,
+        draftRules: rules as any,
+        status: 'DRAFT',
+        uploadedByUserId: toOptionalObjectId(userId),
+      },
+    });
+
+    const regIds = (source.regulations || []).map((r: any) => r.regulationId).filter(Boolean);
+    if (regIds.length > 0) {
+      await this.linkRegulations(created.id, regIds);
+    }
+
+    return this.getDocument(created.id, tenantId);
+  }
+
+  static async assignDocument(
+    id: string,
+    tenantId: string,
+    input: { country?: string; assignmentMode?: string; assignedEmployeeIds?: string[] }
+  ) {
+    await this.getDocument(id, tenantId);
+    const modeRaw = String(input.assignmentMode || 'ALL').toUpperCase();
+    const assignmentMode = modeRaw === 'COUNTRY' || modeRaw === 'SELECTED' ? modeRaw : 'ALL';
+    const data: any = {
+      assignmentMode,
+      assignedEmployeeIds: Array.isArray(input.assignedEmployeeIds)
+        ? input.assignedEmployeeIds.filter((x) => OBJECT_ID_RE.test(String(x)))
+        : [],
+    };
+    if (input.country) data.region = String(input.country).trim().toUpperCase();
+    await prisma.policyDocument.update({ where: { id }, data });
+    return this.getDocument(id, tenantId);
+  }
+
+  static async deleteDocument(id: string, tenantId: string) {
+    await this.getDocument(id, tenantId);
+    await prisma.policyRegulation.deleteMany({ where: { policyDocumentId: id } });
+    await prisma.policyVersion.deleteMany({ where: { policyDocumentId: id } });
+    await prisma.policyDocument.delete({ where: { id } });
+    return { success: true, id };
   }
 
   static async getDocument(id: string, tenantId: string) {
@@ -206,6 +310,8 @@ export class PolicyService {
     input: {
       title: string;
       region?: string;
+      assignmentMode?: string;
+      assignedEmployeeIds?: string[];
       summary?: string;
       regulationIds?: string[];
       regulationCodes?: string[];
@@ -229,6 +335,15 @@ export class PolicyService {
         title: String(input.title || 'Regional HR Policy').trim(),
         category: 'LEAVE_ATTENDANCE',
         region,
+        assignmentMode:
+          input.assignmentMode === 'COUNTRY' || input.assignmentMode === 'SELECTED'
+            ? input.assignmentMode
+            : region === 'GLOBAL'
+              ? 'ALL'
+              : 'COUNTRY',
+        assignedEmployeeIds: Array.isArray(input.assignedEmployeeIds)
+          ? input.assignedEmployeeIds.filter((x) => OBJECT_ID_RE.test(String(x)))
+          : [],
         source: 'MANUAL',
         summary: input.summary ? String(input.summary).trim() : null,
         draftRules: rules as any,

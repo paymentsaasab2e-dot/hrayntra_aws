@@ -31,6 +31,8 @@ import { api } from '@/shared/api'
 import { useDataSync } from '@/shared/events'
 import { withEmbedQuery } from '@/shared/embedNav'
 import { formatShortTimeZoneBadge } from '@/shared/timezones'
+import { HRMS_COUNTRY_OPTIONS, getCountryMeta } from '@/shared/countries'
+import { ArrowLeft, ArrowRight, Check, FileText, Globe2, Wallet } from 'lucide-react'
 
 type RosterShiftInfo = {
   code: string
@@ -173,13 +175,24 @@ export function EmployeeListPage() {
     status: 'ACTIVE',
     locationId: '',
     allowWebPunch: true,
+    country: 'CM',
   })
+  const [addStep, setAddStep] = React.useState<1 | 2 | 3>(1)
+  const [creatingEmp, setCreatingEmp] = React.useState(false)
+  const [wizardPolicies, setWizardPolicies] = React.useState<any[]>([])
+  const [wizardCompliances, setWizardCompliances] = React.useState<any[]>([])
+  const [wizardProfiles, setWizardProfiles] = React.useState<any[]>([])
+  const [selectedPolicyIds, setSelectedPolicyIds] = React.useState<Set<string>>(new Set())
+  const [selectedComplianceIds, setSelectedComplianceIds] = React.useState<Set<string>>(new Set())
+  const [selectedSalaryProfileId, setSelectedSalaryProfileId] = React.useState('')
+  const [monthlyGrossInput, setMonthlyGrossInput] = React.useState('')
   const [workLocations, setWorkLocations] = React.useState<{ id: string; name: string }[]>([])
   const [masterDepartments, setMasterDepartments] = React.useState<{ id: string; name: string; code: string }[]>([])
   const [masterDesignations, setMasterDesignations] = React.useState<{ id: string; title: string; code: string; departmentName?: string }[]>([])
 
   React.useEffect(() => {
     if (!isAddModalOpen) return
+    setAddStep(1)
     api.locations.getAll(true)
       .then((res) => {
         const rows = Array.isArray(res?.data) ? res.data : []
@@ -195,7 +208,50 @@ export function EmployeeListPage() {
         }
       })
       .catch(() => {})
+
+    Promise.all([
+      api.policies.list('ALL').catch(() => ({ data: [] })),
+      api.compliance.listDocuments().catch(() => ({ data: [] })),
+      api.compensation.listProfiles().catch(() => ({ data: [] })),
+    ]).then(([polRes, compRes, profRes]) => {
+      const pols = Array.isArray(polRes?.data) ? polRes.data : []
+      const comps = Array.isArray(compRes?.data) ? compRes.data : []
+      const profs = Array.isArray(profRes?.data) ? profRes.data : []
+      setWizardPolicies(pols)
+      setWizardCompliances(comps)
+      setWizardProfiles(profs)
+    })
   }, [isAddModalOpen])
+
+  // Auto-preselect matching country & global policies/compliances and salary profile
+  React.useEffect(() => {
+    if (!isAddModalOpen) return
+    const cc = String(formData.country || 'CM').toUpperCase()
+    setSelectedPolicyIds(
+      new Set(
+        wizardPolicies
+          .filter((p) => {
+            const r = String(p.region || 'GLOBAL').toUpperCase()
+            return r === cc || r === 'GLOBAL'
+          })
+          .map((p) => p.id)
+      )
+    )
+    setSelectedComplianceIds(
+      new Set(
+        wizardCompliances
+          .filter((c) => {
+            const r = String(c.country || 'GLOBAL').toUpperCase()
+            return c.isActive !== false && (r === cc || r === 'GLOBAL')
+          })
+          .map((c) => c.id)
+      )
+    )
+    const matchProf =
+      wizardProfiles.find((p) => String(p.countryCode || '').toUpperCase() === cc && p.isDefault) ||
+      wizardProfiles.find((p) => String(p.countryCode || '').toUpperCase() === cc)
+    setSelectedSalaryProfileId(matchProf?.id || '')
+  }, [isAddModalOpen, formData.country, wizardPolicies, wizardCompliances, wizardProfiles])
 
   // Sync tab from URL
   React.useEffect(() => {
@@ -231,18 +287,85 @@ export function EmployeeListPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (addStep < 3) {
+      if (addStep === 1) {
+        if (!formData.employeeId.trim() || !formData.firstName.trim() || !formData.lastName.trim() || !formData.email.trim() || !formData.department.trim() || !formData.designation.trim()) {
+          hrmsAlert('Please fill Employee ID, Name, Email, Department, and Designation first.')
+          return
+        }
+      }
+      setAddStep((s) => (s === 1 ? 2 : 3))
+      return
+    }
+    setCreatingEmp(true)
     try {
-      await addEmployee({
-        ...formData,
+      const created = await api.employees.create({
+        employeeId: formData.employeeId,
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        email: formData.email,
+        phone: formData.phone,
+        designation: formData.designation,
+        department: formData.department,
+        joiningDate: formData.joiningDate,
+        status: formData.status,
         locationId: formData.locationId || null,
       })
+      const newRecordId = created?.id || created?.data?.id || ''
       if (formData.allowWebPunch !== undefined && formData.employeeId) {
         await api.attendance.setWebPunchPermission({
           employeeId: formData.employeeId,
           allowed: formData.allowWebPunch,
         }).catch(() => {})
       }
+      if (newRecordId) {
+        // Assign selected policies
+        for (const polId of selectedPolicyIds) {
+          const pol = wizardPolicies.find((p) => p.id === polId)
+          if (!pol) continue
+          const existing: string[] = Array.isArray(pol.assignedEmployeeIds) ? pol.assignedEmployeeIds : []
+          if (!existing.includes(newRecordId)) {
+            await api.policies
+              .assign(polId, {
+                country: pol.region || formData.country || 'GLOBAL',
+                assignmentMode: pol.assignmentMode === 'ALL' ? 'ALL' : 'SELECTED',
+                assignedEmployeeIds: [...existing, newRecordId],
+              })
+              .catch(() => {})
+          }
+        }
+        // Assign selected compliances
+        for (const compId of selectedComplianceIds) {
+          const doc = wizardCompliances.find((c) => c.id === compId)
+          if (!doc) continue
+          const existing: string[] = Array.isArray(doc.assignedEmployeeIds) ? doc.assignedEmployeeIds : []
+          if (!existing.includes(newRecordId)) {
+            await api.compliance
+              .assignDocument(compId, {
+                country: doc.country || formData.country || 'GLOBAL',
+                assignmentMode: doc.assignmentMode === 'ALL' ? 'ALL' : 'SELECTED',
+                assignedEmployeeIds: [...existing, newRecordId],
+              })
+              .catch(() => {})
+          }
+        }
+        // Assign salary structure if chosen
+        const monthlyGross = Number(monthlyGrossInput)
+        if (selectedSalaryProfileId && Number.isFinite(monthlyGross) && monthlyGross > 0) {
+          const prof = wizardProfiles.find((p) => p.id === selectedSalaryProfileId)
+          await api.compensation
+            .updateEmployee(newRecordId, {
+              complianceProfileId: selectedSalaryProfileId,
+              anchorValue: monthlyGross,
+              currencyCode: prof?.currencyCode || (formData.country === 'CM' ? 'XAF' : 'INR'),
+            })
+            .catch(() => {})
+        }
+      }
+      await refreshEmployees()
       setIsAddModalOpen(false)
+      setAddStep(1)
+      setMonthlyGrossInput('')
       setFormData({
         employeeId: '',
         firstName: '',
@@ -255,9 +378,12 @@ export function EmployeeListPage() {
         status: 'ACTIVE',
         locationId: '',
         allowWebPunch: true,
+        country: 'CM',
       })
     } catch (err) {
       hrmsAlert(err instanceof Error ? err.message : 'Failed to add employee')
+    } finally {
+      setCreatingEmp(false)
     }
   }
 
@@ -696,46 +822,7 @@ export function EmployeeListPage() {
       {activeViewTab === 'celebrations' && <CelebrationsDirectory />}
 
       {activeViewTab === 'clients' && (
-        <div className="space-y-4">
-          {/* End-to-End Client Flow Strip */}
-          <div className="rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 via-white to-emerald-50/50 p-4 shadow-2xs">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Client Workforce &amp; Billing Flow</h3>
-                <p className="text-xs text-slate-500">
-                  Synced with <strong>Payroll → Setup → Clients</strong> — manage all client companies and assigned employees from one place.
-                </p>
-              </div>
-              <Link
-                href="/payroll"
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Open Payroll Master Sheet
-                <ChevronRight className="size-3.5" />
-              </Link>
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-              {[
-                { step: '1', title: 'Add / Import Client', desc: 'Create manually or click Import from CRM' },
-                { step: '2', title: 'Set Billing Terms', desc: 'Margin %, VAT %, Insurance & CNPS Risk Class' },
-                { step: '3', title: 'Assign Employees', desc: 'Map staff to each client company & site' },
-                { step: '4', title: 'Run & Filter Payroll', desc: 'Filter Master Sheet & total payable per client' },
-              ].map((item) => (
-                <div key={item.step} className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2.5">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-bold text-white">
-                    {item.step}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-900">{item.title}</div>
-                    <div className="text-[11px] text-slate-500">{item.desc}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <PayrollClientsManager />
-        </div>
+        <PayrollClientsManager />
       )}
 
       {activeViewTab === 'directory' && (
@@ -910,11 +997,73 @@ export function EmployeeListPage() {
         open={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         title="Add Employee"
-        subtitle="Create a roster record and optional portal access."
+        subtitle="Step-by-step setup: Details → Policies & Compliances → Salary Structure"
         icon={UserPlus}
-        size="lg"
+        size="xl"
       >
+            {/* 3-Step Wizard Bar */}
+            <div className="mb-4 grid grid-cols-3 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1.5">
+              {[
+                { id: 1 as const, label: '1. Employee Details', icon: UserPlus },
+                { id: 2 as const, label: '2. Policies & Compliances', icon: ShieldCheck },
+                { id: 3 as const, label: '3. Salary Structure', icon: Wallet },
+              ].map((s) => {
+                const Icon = s.icon
+                const active = addStep === s.id
+                const done = addStep > s.id
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setAddStep(s.id)}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                        : done
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {done ? <Check className="size-3.5" /> : <Icon className="size-3.5" />}
+                    <span className="truncate">{s.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+
             <form onSubmit={handleSubmit} className="space-y-4">
+              {addStep === 1 && (
+                <>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-muted-foreground">Country *</label>
+                  <select
+                    className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground"
+                    value={formData.country}
+                    onChange={(e) => setFormData({ ...formData, country: e.target.value })}
+                  >
+                    {HRMS_COUNTRY_OPTIONS.filter((c) => c.code !== 'GLOBAL').map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.label} ({c.code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-muted-foreground">Assigned location (auto-punch)</label>
+                  <select
+                    className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground"
+                    value={formData.locationId}
+                    onChange={(e) => setFormData({ ...formData, locationId: e.target.value })}
+                  >
+                    <option value="">None</option>
+                    {workLocations.map((loc) => (
+                      <option key={loc.id} value={loc.id}>{loc.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-muted-foreground">Employee ID</label>
@@ -951,20 +1100,6 @@ export function EmployeeListPage() {
                     ))}
                   </datalist>
                 </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-muted-foreground">Assigned location (auto-punch)</label>
-                <select
-                  className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground"
-                  value={formData.locationId}
-                  onChange={(e) => setFormData({ ...formData, locationId: e.target.value })}
-                >
-                  <option value="">None</option>
-                  {workLocations.map((loc) => (
-                    <option key={loc.id} value={loc.id}>{loc.name}</option>
-                  ))}
-                </select>
               </div>
 
               <div className="grid grid-cols-2 gap-4">
@@ -1008,7 +1143,7 @@ export function EmployeeListPage() {
                   <label className="text-xs font-semibold text-muted-foreground">Phone</label>
                   <input
                     type="tel"
-                    placeholder="+91 98765 43210"
+                    placeholder="+237 6XX XXX XXX"
                     className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
@@ -1078,21 +1213,225 @@ export function EmployeeListPage() {
                   <div className="w-11 h-6 bg-muted peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-background after:border-border after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                 </label>
               </div>
+                </>
+              )}
 
-              <div className="pt-4 flex justify-end gap-3 border-t border-border">
-                <Button 
-                  type="button" 
-                  variant="outline" 
-                  onClick={() => setIsAddModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button 
-                  type="submit" 
-                  variant="default"
-                >
-                  Save Employee
-                </Button>
+              {addStep === 2 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/60 px-3.5 py-2.5 text-xs">
+                    <span className="flex items-center gap-1.5 font-semibold text-indigo-900">
+                      <Globe2 className="size-4 text-indigo-600" />
+                      Showing items for {getCountryMeta(formData.country).flag} {getCountryMeta(formData.country).label} &amp; Global
+                    </span>
+                    <span className="font-bold text-indigo-700">
+                      {selectedPolicyIds.size} policies · {selectedComplianceIds.size} compliances
+                    </span>
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <FileText className="size-3.5 text-indigo-600" /> Assign HR Policies
+                    </h4>
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-2">
+                      {wizardPolicies.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-400">No policies yet — create them under Policy Centre.</p>
+                      ) : (
+                        wizardPolicies.map((p) => {
+                          const pm = getCountryMeta(p.region)
+                          const checked = selectedPolicyIds.has(p.id)
+                          return (
+                            <label
+                              key={p.id}
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                                checked ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-100 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedPolicyIds((prev) => {
+                                      const next = new Set(prev)
+                                      if (next.has(p.id)) next.delete(p.id)
+                                      else next.add(p.id)
+                                      return next
+                                    })
+                                  }
+                                  className="accent-indigo-600"
+                                />
+                                <span className="font-semibold text-slate-900">{p.title}</span>
+                              </div>
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                {pm.flag} {pm.code}
+                              </span>
+                            </label>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                      <ShieldCheck className="size-3.5 text-emerald-600" /> Assign Compliances
+                    </h4>
+                    <div className="max-h-44 space-y-1.5 overflow-y-auto rounded-xl border border-slate-200 p-2">
+                      {wizardCompliances.length === 0 ? (
+                        <p className="py-4 text-center text-xs text-slate-400">No compliances yet — create them under Compliance.</p>
+                      ) : (
+                        wizardCompliances.map((c) => {
+                          const cm = getCountryMeta(c.country)
+                          const checked = selectedComplianceIds.has(c.id)
+                          return (
+                            <label
+                              key={c.id}
+                              className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                                checked ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-100 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedComplianceIds((prev) => {
+                                      const next = new Set(prev)
+                                      if (next.has(c.id)) next.delete(c.id)
+                                      else next.add(c.id)
+                                      return next
+                                    })
+                                  }
+                                  className="accent-emerald-600"
+                                />
+                                <div>
+                                  <span className="font-semibold text-slate-900">{c.title}</span>
+                                  {c.isMandatory && (
+                                    <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-700 border border-amber-200">
+                                      Mandatory
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                {cm.flag} {cm.code}
+                              </span>
+                            </label>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {addStep === 3 && (() => {
+                const selectedProf = wizardProfiles.find((p) => p.id === selectedSalaryProfileId)
+                const cur = selectedProf?.currencyCode || (formData.country === 'CM' ? 'XAF' : 'INR')
+                const mo = Number(monthlyGrossInput) || 0
+                const yr = mo * 12
+                const day = mo / 30
+                return (
+                  <div className="space-y-4">
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-muted-foreground">
+                        Salary Structure / Template (optional)
+                      </label>
+                      <select
+                        className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm text-foreground"
+                        value={selectedSalaryProfileId}
+                        onChange={(e) => setSelectedSalaryProfileId(e.target.value)}
+                      >
+                        <option value="">Skip for now — assign later</option>
+                        {wizardProfiles.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.countryCode} · {p.currencyCode})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {selectedSalaryProfileId && (
+                      <>
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-muted-foreground">
+                            Monthly Gross Salary ({cur})
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder={cur === 'XAF' ? 'e.g. 680000' : 'e.g. 85000'}
+                            className="w-full px-3 py-2 bg-background border border-border rounded-md text-sm font-semibold text-foreground"
+                            value={monthlyGrossInput}
+                            onChange={(e) => setMonthlyGrossInput(e.target.value)}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-3">
+                          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                            <p className="text-[10px] font-bold uppercase text-emerald-700">Monthly Gross</p>
+                            <p className="mt-1 text-base font-extrabold text-slate-900">
+                              {new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(mo)} {cur}
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+                            <p className="text-[10px] font-bold uppercase text-indigo-700">Annual Gross</p>
+                            <p className="mt-1 text-base font-extrabold text-slate-900">
+                              {new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(yr)} {cur}
+                            </p>
+                          </div>
+                          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                            <p className="text-[10px] font-bold uppercase text-slate-600">Daily Cost (÷ 30)</p>
+                            <p className="mt-1 text-base font-extrabold text-slate-900">
+                              {new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(day)} {cur}
+                            </p>
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-600">
+                      <p className="font-bold text-slate-900">Ready to create {formData.firstName} {formData.lastName}</p>
+                      <p className="mt-1">
+                        Country: <strong>{getCountryMeta(formData.country).flag} {getCountryMeta(formData.country).label}</strong> ·{' '}
+                        Policies: <strong>{selectedPolicyIds.size}</strong> ·{' '}
+                        Compliances: <strong>{selectedComplianceIds.size}</strong> ·{' '}
+                        Salary: <strong>{selectedSalaryProfileId && mo > 0 ? `${new Intl.NumberFormat('en-US').format(mo)} ${cur}/mo` : 'Assign later'}</strong>
+                      </p>
+                    </div>
+                  </div>
+                )
+              })()}
+
+              <div className="pt-4 flex items-center justify-between gap-3 border-t border-border">
+                <div>
+                  {addStep > 1 ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setAddStep((s) => (s === 3 ? 2 : 1))}
+                    >
+                      <ArrowLeft className="mr-1.5 size-3.5" /> Back
+                    </Button>
+                  ) : (
+                    <Button type="button" variant="outline" onClick={() => setIsAddModalOpen(false)}>
+                      Cancel
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {addStep < 3 ? (
+                    <Button type="submit">
+                      Next: {addStep === 1 ? 'Policies & Compliances' : 'Salary Structure'}
+                      <ArrowRight className="ml-1.5 size-3.5" />
+                    </Button>
+                  ) : (
+                    <Button type="submit" disabled={creatingEmp}>
+                      {creatingEmp ? 'Creating…' : 'Create Employee'}
+                    </Button>
+                  )}
+                </div>
               </div>
             </form>
       </HrmsPopupShell>

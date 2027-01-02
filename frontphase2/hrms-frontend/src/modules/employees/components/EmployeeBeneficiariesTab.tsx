@@ -28,6 +28,8 @@ import {
   Copy,
 } from 'lucide-react'
 import { api } from '@/shared/api'
+import { getCountryMeta } from '@/shared/countries'
+import Link from 'next/link'
 import { useStore } from '@/store/StoreProvider'
 import {
   Employee,
@@ -57,7 +59,7 @@ const RELATIONSHIP_LABELS: Record<FamilyRelationship, string> = {
   OTHER: 'Other',
 }
 
-const SCHEME_DISPLAY: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> = {
+const SCHEME_DISPLAY_IN: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> = {
   GRATUITY: {
     label: 'Gratuity Nomination',
     statutoryRef: 'Form F (Payment of Gratuity Act, 1972)',
@@ -90,6 +92,125 @@ const SCHEME_DISPLAY: Record<NomineeBenefitScheme, { label: string; statutoryRef
   },
 }
 
+const SCHEME_DISPLAY_CM: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> = {
+  GRATUITY: {
+    label: 'End-of-Service / Severance Benefit',
+    statutoryRef: 'Cameroon Labour Code (Law No. 92/007)',
+    color: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  PF_EPF: {
+    label: 'CNPS Family Benefits',
+    statutoryRef: 'Caisse Nationale de Prévoyance Sociale (CNPS)',
+    color: 'bg-blue-50 text-blue-800 border-blue-200',
+  },
+  PF_EPS: {
+    label: 'CNPS Old-Age & Survivor Pension',
+    statutoryRef: 'CNPS Social Security Pension Scheme',
+    color: 'bg-purple-50 text-purple-800 border-purple-200',
+  },
+  INSURANCE_GTLI: {
+    label: 'Group Life Insurance',
+    statutoryRef: 'Corporate Life Cover Policy',
+    color: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  INSURANCE_GPA: {
+    label: 'CNPS Work Accident Cover',
+    statutoryRef: 'Occupational Risk Indemnity (Classes A/B/C)',
+    color: 'bg-rose-50 text-rose-800 border-rose-200',
+  },
+  GENERAL: {
+    label: 'General Corporate Beneficiary',
+    statutoryRef: 'Company Standard Nomination',
+    color: 'bg-slate-100 text-slate-700 border-slate-200',
+  },
+}
+
+const SCHEME_DISPLAY_GLOBAL: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> = {
+  GRATUITY: {
+    label: 'End-of-Service / Severance',
+    statutoryRef: 'Statutory Separation Benefit',
+    color: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  },
+  PF_EPF: {
+    label: 'Social Security / Family Benefits',
+    statutoryRef: 'Employer & Employee Contribution Plan',
+    color: 'bg-blue-50 text-blue-800 border-blue-200',
+  },
+  PF_EPS: {
+    label: 'Pension / Retirement Scheme',
+    statutoryRef: 'Statutory Survivor Pension',
+    color: 'bg-purple-50 text-purple-800 border-purple-200',
+  },
+  INSURANCE_GTLI: {
+    label: 'Group Term Life Insurance',
+    statutoryRef: 'Corporate Life Cover Scheme',
+    color: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  INSURANCE_GPA: {
+    label: 'Group Personal Accident / Work Risk',
+    statutoryRef: 'Accidental Demise & Disability Cover',
+    color: 'bg-rose-50 text-rose-800 border-rose-200',
+  },
+  GENERAL: {
+    label: 'General Corporate Beneficiary',
+    statutoryRef: 'Company Standard Nomination',
+    color: 'bg-slate-100 text-slate-700 border-slate-200',
+  },
+}
+
+// Keep module-level default map pointing to neutral global labels so existing JSX lookups never fail
+const SCHEME_DISPLAY: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> =
+  SCHEME_DISPLAY_GLOBAL
+
+function resolveSchemeKeyFromComplianceType(type: string): NomineeBenefitScheme | null {
+  const upper = String(type || '').toUpperCase()
+  if (!upper.startsWith('NOMINEE_SCHEME_')) return null
+  if (upper.includes('GRATUITY') || upper.includes('SEVERANCE')) return 'GRATUITY'
+  if (upper.includes('PF_EPS') || upper.includes('PENSION')) return 'PF_EPS'
+  if (upper.includes('PF_EPF') || upper.includes('FAMILY')) return 'PF_EPF'
+  if (upper.includes('GTLI') || upper.includes('LIFE')) return 'INSURANCE_GTLI'
+  if (upper.includes('GPA') || upper.includes('ACCIDENT') || upper.includes('RISK')) return 'INSURANCE_GPA'
+  return 'GENERAL'
+}
+
+function getIdFieldMeta(countryCode: string | null) {
+  const cc = String(countryCode || 'GLOBAL').toUpperCase()
+  if (cc === 'CM') {
+    return {
+      label: 'CNI / Passport Number',
+      short: 'CNI / ID',
+      placeholder: 'e.g. 102938475 (or Passport)',
+      subtitle: 'Compliant with Cameroon Labour Code & CNPS Social Security.',
+      addressPlaceholder: 'City, Quarter, Region (e.g. Douala, Bonanjo)',
+    }
+  }
+  if (cc === 'IN') {
+    return {
+      label: 'Aadhaar / National ID',
+      short: 'Aadhaar/ID',
+      placeholder: 'xxxx xxxx xxxx',
+      subtitle: 'Compliant with EPFO Form 2 & Payment of Gratuity Act Form F.',
+      addressPlaceholder: 'City, State, Pin Code...',
+    }
+  }
+  if (cc === 'AE') {
+    return {
+      label: 'Emirates ID / Passport',
+      short: 'Emirates ID',
+      placeholder: '784-XXXX-XXXXXXX-X',
+      subtitle: 'Compliant with UAE Labour Law & Corporate Benefit Policy.',
+      addressPlaceholder: 'Emirate, Area, PO Box...',
+    }
+  }
+  return {
+    label: 'National ID / Passport',
+    short: 'ID',
+    placeholder: 'National ID or Passport number',
+    subtitle: 'Managed by country under Compliance → Statutory Benefit Schemes.',
+    addressPlaceholder: 'City, State / Region, Postal Code...',
+  }
+}
+
 function calculateAge(dobStr: string): number {
   if (!dobStr) return 0
   const dob = new Date(dobStr)
@@ -117,6 +238,48 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
   const [loading, setLoading] = React.useState(true)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
   const [successMsg, setSuccessMsg] = React.useState<string | null>(null)
+  const [empCountryCode, setEmpCountryCode] = React.useState<string | null>(null)
+  const [complianceSchemes, setComplianceSchemes] = React.useState<any[]>([])
+
+  React.useEffect(() => {
+    const recId = employee.recordId || employee.id
+    if (!recId) return
+    Promise.all([
+      api.compensation.getEmployee(recId).catch(() => ({ data: null })),
+      api.compliance.listDocuments().catch(() => ({ data: [] })),
+    ]).then(([compRes, docRes]) => {
+      const cc = compRes?.data?.complianceProfile?.countryCode || compRes?.data?.countryCode || null
+      setEmpCountryCode(cc ? String(cc).toUpperCase() : null)
+      const docs = Array.isArray(docRes?.data) ? docRes.data : []
+      setComplianceSchemes(docs.filter((d: any) => String(d.type || '').toUpperCase().startsWith('NOMINEE_SCHEME_') && d.isActive !== false))
+    })
+  }, [employee.recordId, employee.id])
+
+  const activeSchemeMap = React.useMemo(() => {
+    const cc = String(empCountryCode || 'GLOBAL').toUpperCase()
+    const base: Record<NomineeBenefitScheme, { label: string; statutoryRef: string; color: string }> =
+      cc === 'CM'
+        ? { ...SCHEME_DISPLAY_CM }
+        : cc === 'IN'
+          ? { ...SCHEME_DISPLAY_IN }
+          : { ...SCHEME_DISPLAY_GLOBAL }
+
+    // Override with any tenant-configured Compliance Statutory Benefit Schemes matching this country (or GLOBAL)
+    for (const doc of complianceSchemes) {
+      const docCountry = String(doc.country || 'GLOBAL').toUpperCase()
+      if (docCountry !== cc && docCountry !== 'GLOBAL') continue
+      const key = resolveSchemeKeyFromComplianceType(doc.type)
+      if (!key) continue
+      base[key] = {
+        ...base[key],
+        label: doc.title || base[key].label,
+        statutoryRef: doc.summary || `${getCountryMeta(docCountry).label} Compliance Scheme`,
+      }
+    }
+    return base
+  }, [empCountryCode, complianceSchemes])
+
+  const idMeta = React.useMemo(() => getIdFieldMeta(empCountryCode), [empCountryCode])
 
   // Active Nominee Filter
   const [nomineeFilter, setNomineeFilter] = React.useState<string>('ALL')
@@ -478,7 +641,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
               Statutory Nomination & Compliance Health (PF, Gratuity & Insurance)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Labor compliance status for <strong>EPFO Form 2</strong>, <strong>Gratuity Act Form F</strong>, and Corporate Insurance coverage.
+              {idMeta.subtitle}
             </p>
           </div>
 
@@ -801,7 +964,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
               Statutory Beneficiary Nominations (PF, Gratuity & Term Insurance)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Legally binding benefit share allocations governed under EPFO Form 2 and the Payment of Gratuity Act, 1972.
+              {idMeta.subtitle}
             </p>
           </div>
 
@@ -880,7 +1043,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                       </span>
                       {n.nationalIdNumber && (
                         <span>
-                          Aadhaar/ID: <strong className="font-mono">{n.nationalIdNumber}</strong>
+                          {idMeta.short}: <strong className="font-mono">{n.nationalIdNumber}</strong>
                         </span>
                       )}
                       {n.address && (
@@ -1149,7 +1312,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
               </div>
 
               <div>
-                <label className="block font-bold text-slate-800 mb-1">National ID / Aadhaar Number</label>
+                <label className="block font-bold text-slate-800 mb-1">{idMeta.label}</label>
                 <input
                   type="text"
                   value={depNationalId}
@@ -1222,7 +1385,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                   {editingNominee ? 'Edit Statutory Nominee' : 'Add Statutory Nominee'}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Compliant with EPFO Form 2 & Payment of Gratuity Act Form F.
+                  {idMeta.subtitle}
                 </p>
               </div>
               <button
@@ -1264,9 +1427,14 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
               {/* Target Scheme */}
               <div>
-                <label className="block font-bold text-slate-800 mb-1">
-                  Statutory Benefit Scheme <span className="text-rose-600">*</span>
-                </label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block font-bold text-slate-800">
+                    Statutory Benefit Scheme <span className="text-rose-600">*</span>
+                  </label>
+                  <Link href="/compliance" className="text-[10px] font-semibold text-indigo-600 hover:underline">
+                    Manage schemes in Compliance →
+                  </Link>
+                </div>
                 <select
                   disabled={Boolean(editingNominee)}
                   value={nomScheme}
@@ -1279,7 +1447,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                   }}
                   className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500 disabled:bg-slate-100"
                 >
-                  {Object.entries(SCHEME_DISPLAY).map(([k, meta]) => (
+                  {Object.entries(activeSchemeMap).map(([k, meta]) => (
                     <option key={k} value={k}>
                       {meta.label} — {meta.statutoryRef}
                     </option>
@@ -1357,12 +1525,12 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-bold text-slate-800 mb-1">Aadhaar / National ID</label>
+                  <label className="block font-bold text-slate-800 mb-1">{idMeta.label}</label>
                   <input
                     type="text"
                     value={nomNationalId}
                     onChange={(e) => setNomNationalId(e.target.value)}
-                    placeholder="xxxx xxxx xxxx"
+                    placeholder={idMeta.placeholder}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -1373,7 +1541,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                     type="text"
                     value={nomAddress}
                     onChange={(e) => setNomAddress(e.target.value)}
-                    placeholder="City, State, Pin Code..."
+                    placeholder={idMeta.addressPlaceholder}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-purple-500"
                   />
                 </div>
@@ -1384,7 +1552,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                 <div className="rounded-xl border border-rose-200 bg-rose-50/30 p-4 space-y-3">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800">
                     <ShieldAlert className="size-4 text-rose-600" />
-                    Minor Guardian Details (Statutory Requirement under EPFO & Gratuity Act)
+                    Minor Guardian Details (Required when nominee is under 18)
                   </div>
                   <p className="text-[11px] text-rose-700">
                     Because this nominee is under 18 years old, benefits in the event of demise are legally held in trust by an appointed adult Guardian until majority.
@@ -1560,7 +1728,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
               {/* EPFO Form 2 Table */}
               <div>
                 <h4 className="font-bold text-slate-900 text-sm mb-2 flex items-center justify-between">
-                  <span>2. EPFO Form 2 (Provident Fund & Pension Scheme)</span>
+                  <span>2. {activeSchemeMap.PF_EPF.label} &amp; {activeSchemeMap.PF_EPS.label}</span>
                   <span className="text-xs text-purple-700 font-semibold">Statutory Compliance</span>
                 </h4>
                 <table className="w-full text-left text-xs border border-slate-200 rounded-lg overflow-hidden">
@@ -1592,7 +1760,7 @@ export function EmployeeBeneficiariesTab({ employee }: EmployeeBeneficiariesTabP
                     {(snapshot?.nominees || []).filter((n) => n.scheme === 'PF_EPF' || n.scheme === 'PF_EPS').length === 0 && (
                       <tr>
                         <td colSpan={5} className="py-3 px-3 text-center text-slate-400 italic">
-                          No EPFO Form 2 nominees registered.
+                          No pension / social security nominees registered.
                         </td>
                       </tr>
                     )}

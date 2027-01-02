@@ -152,16 +152,21 @@ export function PayrollMasterSheet({
   runCode,
   onOpenPayslip,
   viewMode = 'monthly',
+  initialClientFilter,
 }: {
   sheet: MasterSheetData
   runCode?: string
   onOpenPayslip?: (payslipId: string) => void
   viewMode?: 'monthly' | 'annual'
+  initialClientFilter?: string
 }) {
   const isAnnual = viewMode === 'annual'
   const mult = isAnnual ? 12 : 1
   const modeLabel = isAnnual ? 'Annual' : 'Monthly'
-  const [clientFilter, setClientFilter] = React.useState('ALL')
+  const [clientFilter, setClientFilter] = React.useState(initialClientFilter || 'ALL')
+  React.useEffect(() => {
+    if (initialClientFilter) setClientFilter(initialClientFilter)
+  }, [initialClientFilter])
   const [sheetMode, setSheetMode] = React.useState<'summary' | 'detailed'>('summary')
 
   const availableClients = React.useMemo(() => {

@@ -2276,6 +2276,8 @@ export interface CreateJobData {
   supportingRecruiters?: string[];
   /** When false, client name is hidden on Phase 1 listings and social posts. Default true. */
   showClientNamePublicly?: boolean;
+  /** When true, backend preserves `description` HTML verbatim instead of recomposing from structured JD fields. */
+  preserveDescriptionHtml?: boolean;
   /** Per-field visibility for public apply page, Phase 1, and social posts. */
   publicFieldVisibility?: Record<string, boolean>;
   aboutCompany?: string | null;

@@ -25,6 +25,8 @@ import {
 } from 'lucide-react'
 import { api } from '@/shared/api'
 import { CtcCalculator } from '@/modules/compensation/components/CtcCalculator'
+import { getCountryMeta } from '@/shared/countries'
+import { FileText, Globe2, ShieldCheck } from 'lucide-react'
 import { HrmsCountryPicker } from '@/shared/HrmsCountryPicker'
 
 type Hire = {
@@ -67,7 +69,11 @@ const SOURCE_OPTIONS = [
 ]
 
 export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClose, onSaved, onCompleted, onGraduated }: Props) {
-  const [activeTab, setActiveTab] = React.useState<'details' | 'compensation' | 'checklist'>('details')
+  const [activeTab, setActiveTab] = React.useState<'details' | 'policies' | 'compensation' | 'checklist'>('details')
+  const [obPolicies, setObPolicies] = React.useState<any[]>([])
+  const [obCompliances, setObCompliances] = React.useState<any[]>([])
+  const [obSelectedPolicyIds, setObSelectedPolicyIds] = React.useState<Set<string>>(new Set())
+  const [obSelectedComplianceIds, setObSelectedComplianceIds] = React.useState<Set<string>>(new Set())
   const [selectedPreboardingId, setSelectedPreboardingId] = React.useState<string>('')
   const [form, setForm] = React.useState<Hire>({
     name: '',
@@ -89,6 +95,12 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
   const [saving, setSaving] = React.useState(false)
   const [completing, setCompleting] = React.useState(false)
   const [error, setError] = React.useState('')
+  const [localTasks, setLocalTasks] = React.useState<{ label: string; done: boolean }[]>([])
+  const [togglingLabel, setTogglingLabel] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    setLocalTasks(Array.isArray(hire?.tasks) ? hire!.tasks.map((t) => ({ label: t.label, done: Boolean(t.done) })) : [])
+  }, [hire?.id, hire?.tasks])
 
   React.useEffect(() => {
     if (!open) return
@@ -97,7 +109,54 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
       const list = res?.data || []
       setProfiles(list)
     }).catch(() => setProfiles([]))
+    Promise.all([
+      api.policies.list('ALL').catch(() => ({ data: [] })),
+      api.compliance.listDocuments().catch(() => ({ data: [] })),
+    ]).then(([polRes, compRes]) => {
+      const pols = Array.isArray(polRes?.data) ? polRes.data : []
+      const comps = Array.isArray(compRes?.data) ? compRes.data : []
+      setObPolicies(pols)
+      setObCompliances(comps)
+    })
   }, [open])
+
+  const resolveCountryCodeFromName = (name?: string | null) => {
+    const raw = String(name || '').trim().toLowerCase()
+    if (!raw) return 'CM'
+    if (raw.includes('cameroon') || raw === 'cm') return 'CM'
+    if (raw.includes('india') || raw === 'in') return 'IN'
+    if (raw.includes('uae') || raw.includes('emirates') || raw === 'ae') return 'AE'
+    if (raw.includes('united states') || raw === 'usa' || raw === 'us') return 'US'
+    if (raw.includes('singapore') || raw === 'sg') return 'SG'
+    if (raw.includes('chad') || raw === 'td') return 'TD'
+    if (raw.includes('france') || raw === 'fr') return 'FR'
+    return raw.length === 2 ? raw.toUpperCase() : 'GLOBAL'
+  }
+
+  React.useEffect(() => {
+    if (!open) return
+    const cc = resolveCountryCodeFromName(form.country)
+    setObSelectedPolicyIds(
+      new Set(
+        obPolicies
+          .filter((p) => {
+            const r = String(p.region || 'GLOBAL').toUpperCase()
+            return r === cc || r === 'GLOBAL'
+          })
+          .map((p) => p.id)
+      )
+    )
+    setObSelectedComplianceIds(
+      new Set(
+        obCompliances
+          .filter((c) => {
+            const r = String(c.country || 'GLOBAL').toUpperCase()
+            return c.isActive !== false && (r === cc || r === 'GLOBAL')
+          })
+          .map((c) => c.id)
+      )
+    )
+  }, [open, form.country, obPolicies, obCompliances])
 
   React.useEffect(() => {
     if (!open) return
@@ -245,6 +304,38 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
     try {
       await api.onboarding.update(hire.id, buildPayload())
       const res = await api.onboarding.complete(hire.id, customOptions || { createLogin: true, sendWelcomeEmail: true })
+      const newEmpId = res?.graduation?.employee?.id || res?.data?.employeeRecordId || ''
+      if (newEmpId && /^[a-fA-F0-9]{24}$/.test(String(newEmpId))) {
+        const cc = resolveCountryCodeFromName(form.country)
+        for (const polId of obSelectedPolicyIds) {
+          const pol = obPolicies.find((p) => p.id === polId)
+          if (!pol) continue
+          const existing: string[] = Array.isArray(pol.assignedEmployeeIds) ? pol.assignedEmployeeIds : []
+          if (!existing.includes(newEmpId)) {
+            await api.policies
+              .assign(polId, {
+                country: pol.region || cc,
+                assignmentMode: pol.assignmentMode === 'ALL' ? 'ALL' : 'SELECTED',
+                assignedEmployeeIds: [...existing, newEmpId],
+              })
+              .catch(() => {})
+          }
+        }
+        for (const compId of obSelectedComplianceIds) {
+          const doc = obCompliances.find((c) => c.id === compId)
+          if (!doc) continue
+          const existing: string[] = Array.isArray(doc.assignedEmployeeIds) ? doc.assignedEmployeeIds : []
+          if (!existing.includes(newEmpId)) {
+            await api.compliance
+              .assignDocument(compId, {
+                country: doc.country || cc,
+                assignmentMode: doc.assignmentMode === 'ALL' ? 'ALL' : 'SELECTED',
+                assignedEmployeeIds: [...existing, newEmpId],
+              })
+              .catch(() => {})
+          }
+        }
+      }
       await onSaved()
       onClose()
       if (res?.graduation && onGraduated) {
@@ -261,8 +352,32 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
 
   const toggleTask = async (label: string, done: boolean) => {
     if (!hire?.id) return
-    await api.onboarding.updateTask(hire.id, label, done)
-    onSaved()
+    setError('')
+    setTogglingLabel(label)
+    // Optimistically update local state so the checkbox reacts immediately even before parent reloads.
+    setLocalTasks((prev) => prev.map((t) => (t.label === label ? { ...t, done } : t)))
+    try {
+      const res = await api.onboarding.updateTask(hire.id, label, done)
+      if (Array.isArray(res?.data?.tasks)) {
+        setLocalTasks(res.data.tasks.map((t: any) => ({ label: t.label, done: Boolean(t.done) })))
+      }
+      await onSaved()
+    } catch (e: any) {
+      // Roll back on API failure and surface error message clearly.
+      setLocalTasks((prev) => prev.map((t) => (t.label === label ? { ...t, done: !done } : t)))
+      setError(e?.message || `Could not update milestone "${label}".`)
+    } finally {
+      setTogglingLabel(null)
+    }
+  }
+
+  const handleNextToPolicies = () => {
+    if (!form.name || !form.role || !form.department) {
+      setError('Full Name, Designation/Role, and Department are required before proceeding.')
+      return
+    }
+    setError('')
+    setActiveTab('policies')
   }
 
   const handleNextToCompensation = () => {
@@ -279,8 +394,8 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
     setActiveTab('checklist')
   }
 
-  const tasksCount = hire?.tasks?.length || 0
-  const tasksDone = hire?.tasks?.filter(t => t.done).length || 0
+  const tasksCount = localTasks.length
+  const tasksDone = localTasks.filter((t) => t.done).length
 
   return (
     <DrawerWrapper
@@ -314,6 +429,18 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
           </button>
           <button
             type="button"
+            onClick={handleNextToPolicies}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+              activeTab === 'policies'
+                ? 'bg-white text-slate-900 shadow-xs font-bold'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <span className="flex size-4 items-center justify-center rounded-full bg-sky-100 text-[10px] font-bold text-sky-700">2</span>
+            <span>Policies &amp; Compliances</span>
+          </button>
+          <button
+            type="button"
             onClick={handleNextToCompensation}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
               activeTab === 'compensation'
@@ -321,8 +448,8 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span className="flex size-4 items-center justify-center rounded-full bg-amber-100 text-[10px] font-bold text-amber-700">2</span>
-            <span>Salary & CTC Structure</span>
+            <span className="flex size-4 items-center justify-center rounded-full bg-amber-100 text-[10px] font-bold text-amber-700">3</span>
+            <span>Salary Structure</span>
           </button>
           <button
             type="button"
@@ -333,8 +460,8 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span className="flex size-4 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700">3</span>
-            <span>Checklist & Tasks</span>
+            <span className="flex size-4 items-center justify-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700">4</span>
+            <span>Checklist &amp; Tasks</span>
             {tasksCount > 0 && (
               <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 text-emerald-800 font-bold font-mono">
                 {tasksDone}/{tasksCount}
@@ -622,7 +749,117 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
           </div>
         )}
 
-        {/* Tab 2: Salary & CTC Structure */}
+        {/* Tab 2: Policies & Compliances */}
+        {activeTab === 'policies' && (() => {
+          const cc = resolveCountryCodeFromName(form.country)
+          const cm = getCountryMeta(cc)
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-xs">
+                <span className="flex items-center gap-2 font-semibold text-indigo-900">
+                  <Globe2 className="size-4 text-indigo-600" />
+                  Auto-selected for <strong>{cm.flag} {cm.label}</strong> &amp; Global
+                </span>
+                <span className="font-bold text-indigo-700">
+                  {obSelectedPolicyIds.size} policies · {obSelectedComplianceIds.size} compliances
+                </span>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <FileText className="size-3.5 text-indigo-600" /> HR Policies
+                </h4>
+                <div className="max-h-48 space-y-1.5 overflow-y-auto">
+                  {obPolicies.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-slate-400">No policies created yet.</p>
+                  ) : (
+                    obPolicies.map((p) => {
+                      const pm = getCountryMeta(p.region)
+                      const checked = obSelectedPolicyIds.has(p.id)
+                      return (
+                        <label
+                          key={p.id}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            checked ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-100 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setObSelectedPolicyIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(p.id)) next.delete(p.id)
+                                  else next.add(p.id)
+                                  return next
+                                })
+                              }
+                              className="accent-indigo-600"
+                            />
+                            <span className="font-semibold text-slate-900">{p.title}</span>
+                          </div>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            {pm.flag} {pm.code}
+                          </span>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4">
+                <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  <ShieldCheck className="size-3.5 text-emerald-600" /> Compliances
+                </h4>
+                <div className="max-h-56 space-y-1.5 overflow-y-auto">
+                  {obCompliances.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-slate-400">No compliances added yet.</p>
+                  ) : (
+                    obCompliances.map((c) => {
+                      const docMeta = getCountryMeta(c.country)
+                      const checked = obSelectedComplianceIds.has(c.id)
+                      return (
+                        <label
+                          key={c.id}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            checked ? 'border-emerald-300 bg-emerald-50/40' : 'border-slate-100 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setObSelectedComplianceIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(c.id)) next.delete(c.id)
+                                  else next.add(c.id)
+                                  return next
+                                })
+                              }
+                              className="accent-emerald-600"
+                            />
+                            <span className="font-semibold text-slate-900">{c.title}</span>
+                          </div>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            {docMeta.flag} {docMeta.code}
+                          </span>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Selected policies &amp; compliances are automatically assigned when this candidate graduates to an employee.
+              </p>
+            </div>
+          )
+        })()}
+
+        {/* Tab 3: Salary & CTC Structure */}
         {activeTab === 'compensation' && (
           <div className="space-y-4">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
@@ -674,28 +911,39 @@ export function OnboardingDrawer({ open, hire, preboardingCandidates = [], onClo
               </span>
             </div>
 
-            {hire?.tasks && hire.tasks.length > 0 ? (
+            {localTasks.length > 0 ? (
               <div className="space-y-2">
-                {hire.tasks.map((task) => (
-                  <label
-                    key={task.label}
-                    className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
-                      task.done
-                        ? 'border-emerald-200 bg-emerald-50/50 text-emerald-900'
-                        : 'border-slate-200/80 bg-slate-50/30 hover:bg-slate-50 text-slate-800'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={task.done}
-                      onChange={(e) => toggleTask(task.label, e.target.checked)}
-                      className="size-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                    />
-                    <span className={`text-xs font-semibold ${task.done ? 'line-through text-emerald-700' : 'text-slate-800'}`}>
-                      {task.label}
-                    </span>
-                  </label>
-                ))}
+                {localTasks.map((task) => {
+                  const busy = togglingLabel === task.label
+                  return (
+                    <label
+                      key={task.label}
+                      className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                        task.done
+                          ? 'border-emerald-200 bg-emerald-50/50 text-emerald-900'
+                          : 'border-slate-200/80 bg-slate-50/30 hover:bg-slate-50 text-slate-800'
+                      } ${busy ? 'opacity-70' : ''}`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={task.done}
+                          disabled={busy}
+                          onChange={(e) => void toggleTask(task.label, e.target.checked)}
+                          className="size-4 rounded border-slate-300 accent-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        />
+                        <span className={`text-xs font-semibold ${task.done ? 'line-through text-emerald-700' : 'text-slate-800'}`}>
+                          {task.label}
+                        </span>
+                      </span>
+                      {busy ? (
+                        <span className="text-[10px] font-medium text-slate-400">Saving…</span>
+                      ) : task.done ? (
+                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Done</span>
+                      ) : null}
+                    </label>
+                  )
+                })}
               </div>
             ) : (
               <div className="text-center py-8 text-xs text-slate-400">

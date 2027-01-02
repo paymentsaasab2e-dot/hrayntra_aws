@@ -44,6 +44,7 @@ const upload = multer({
 router.use(authMiddleware);
 
 router.get('/active', PolicyController.getActive);
+router.get('/my', PolicyController.listMine);
 router.patch('/active', authorize(['ADMIN', 'HR']), PolicyController.updateActive);
 router.get('/regions', authorize(['ADMIN', 'HR']), PolicyController.listRegions);
 router.get('/packs', authorize(['ADMIN', 'HR']), PolicyController.listPacks);
@@ -56,6 +57,9 @@ router.post('/', authorize(['ADMIN', 'HR']), PolicyController.createManual);
 router.get('/:id', authorize(['ADMIN', 'HR']), PolicyController.getById);
 router.patch('/:id/rules', authorize(['ADMIN', 'HR']), PolicyController.updateRules);
 router.post('/:id/publish', authorize(['ADMIN', 'HR']), PolicyController.publish);
+router.post('/:id/duplicate', authorize(['ADMIN', 'HR']), PolicyController.duplicate);
+router.post('/:id/assign', authorize(['ADMIN', 'HR']), PolicyController.assign);
+router.delete('/:id', authorize(['ADMIN', 'HR']), PolicyController.remove);
 router.post('/versions/:versionId/acknowledge', PolicyController.acknowledge);
 
 export default router;

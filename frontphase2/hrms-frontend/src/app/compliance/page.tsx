@@ -13,9 +13,15 @@ import {
 import { useClientPagination } from '@/shared/useClientPagination'
 import { hrmsConfirm } from '@/shared/HrmsDialogHost'
 import { api } from '@/shared/api'
+import { useStore } from '@/store/StoreProvider'
+import { HRMS_COUNTRY_OPTIONS, formatAssignmentLabel, getCountryMeta } from '@/shared/countries'
+import { DuplicateToCountryModal } from '@/shared/DuplicateToCountryModal'
+import { AssignCountryEmployeesModal, type AssignmentMode } from '@/shared/AssignCountryEmployeesModal'
 import {
   CheckCircle2,
   AlertCircle,
+  Copy,
+  Globe2,
   Plus,
   RefreshCw,
   Search,
@@ -25,29 +31,26 @@ import {
   Trash2,
   Sparkles,
   Power,
+  Users,
 } from 'lucide-react'
 
-const COMPLIANCE_TYPE_PRESETS = [
-  { code: 'TOS', label: 'Terms of Service (ToS)' },
-  { code: 'PRIVACY_POLICY', label: 'Privacy Policy' },
-  { code: 'DPA', label: 'Data Processing Agreement (DPA)' },
-  { code: 'SLA', label: 'Service Level Agreement (SLA)' },
-  { code: 'CM_LABOUR_CODE', label: 'Cameroon Labour Code' },
-  { code: 'CNPS_TAX_NOTICE', label: 'CNPS & Tax Declaration Notice' },
-  { code: 'CODE_OF_CONDUCT', label: 'Code of Conduct & Ethics' },
-  { code: 'NDA_CONFIDENTIALITY', label: 'Confidentiality & NDA' },
-  { code: 'HSE_SAFETY', label: 'Health, Safety & Environment (HSE)' },
-  { code: 'ANTI_HARASSMENT', label: 'Anti-Harassment & Grievance' },
-  { code: 'POSH_POLICY', label: 'POSH Policy (India)' },
-  { code: 'IT_SECURITY', label: 'IT & Data Security Policy' },
-  { code: 'CUSTOM', label: 'Custom Compliance Type…' },
+const NOMINEE_SCHEME_SLOTS = [
+  { code: 'NOMINEE_SCHEME_GRATUITY', label: 'End-of-Service / Severance / Gratuity' },
+  { code: 'NOMINEE_SCHEME_PF_EPF', label: 'Family Benefits / Provident Fund' },
+  { code: 'NOMINEE_SCHEME_PF_EPS', label: 'Survivor Pension / Retirement' },
+  { code: 'NOMINEE_SCHEME_INSURANCE_GTLI', label: 'Group Life Insurance (GTLI)' },
+  { code: 'NOMINEE_SCHEME_INSURANCE_GPA', label: 'Work Accident / Disability Cover' },
+  { code: 'NOMINEE_SCHEME_GENERAL', label: 'General Beneficiary' },
 ]
 
 const EMPTY_FORM = {
-  presetType: 'CODE_OF_CONDUCT',
+  category: 'POLICY' as 'POLICY' | 'BENEFIT_SCHEME',
+  schemeSlot: 'NOMINEE_SCHEME_GENERAL',
   customType: '',
   title: '',
   version: '1.0',
+  country: 'CM',
+  assignmentMode: 'COUNTRY' as AssignmentMode,
   effectiveDate: new Date().toISOString().slice(0, 10),
   summary: '',
   content: '',
@@ -56,6 +59,13 @@ const EMPTY_FORM = {
 }
 
 export default function CompliancePage() {
+  const { currentUserRole, hasTab, employees } = useStore()
+  const canManage =
+    currentUserRole === 'HR' ||
+    currentUserRole === 'Superadmin' ||
+    currentUserRole === 'Admin' ||
+    hasTab('settings')
+
   const [loading, setLoading] = React.useState(true)
   const [overview, setOverview] = React.useState<any>(null)
   const [documents, setDocuments] = React.useState<any[]>([])
@@ -63,11 +73,22 @@ export default function CompliancePage() {
   const [auditTotal, setAuditTotal] = React.useState(0)
   const [selectedDoc, setSelectedDoc] = React.useState<any>(null)
   const [viewModalOpen, setViewModalOpen] = React.useState(false)
+  const [activeTab, setActiveTab] = React.useState<'register' | 'audit'>('register')
+  const [countryFilter, setCountryFilter] = React.useState<string>('ALL')
+
+  // Duplicate & Assign modals
+  const [dupDoc, setDupDoc] = React.useState<any>(null)
+  const [duplicating, setDuplicating] = React.useState(false)
+  const [assignDoc, setAssignDoc] = React.useState<any>(null)
+  const [assigning, setAssigning] = React.useState(false)
+  const [acceptingId, setAcceptingId] = React.useState<string | null>(null)
 
   // Add / Edit compliance modal
   const [editorOpen, setEditorOpen] = React.useState(false)
   const [editingDoc, setEditingDoc] = React.useState<any>(null)
   const [form, setForm] = React.useState(EMPTY_FORM)
+  const [formEmpIds, setFormEmpIds] = React.useState<Set<string>>(new Set())
+  const [formEmpSearch, setFormEmpSearch] = React.useState('')
   const [saving, setSaving] = React.useState(false)
   const [seedingPack, setSeedingPack] = React.useState<string | null>(null)
 
@@ -120,42 +141,75 @@ export default function CompliancePage() {
   }, [overview])
 
   const allDocTypes = React.useMemo(() => {
-    const set = new Set<string>(['TOS', 'PRIVACY_POLICY', 'DPA', 'SLA'])
-    for (const d of documents) if (d.type) set.add(String(d.type))
-    for (const a of auditTrail) if (a.documentType) set.add(String(a.documentType))
-    return Array.from(set).sort()
-  }, [documents, auditTrail])
+    const map = new Map<string, string>()
+    for (const d of documents) {
+      if (!d.type) continue
+      const dc = String(d.country || 'GLOBAL').toUpperCase()
+      if (countryFilter !== 'ALL' && dc !== countryFilter) continue
+      map.set(String(d.type), String(d.title || d.type))
+    }
+    for (const a of auditTrail) {
+      if (!a.documentType) continue
+      if (countryFilter !== 'ALL') {
+        const matched = documents.find((d) => d.id === a.documentId)
+        const dc = String(matched?.country || 'GLOBAL').toUpperCase()
+        if (dc !== countryFilter) continue
+      }
+      if (!map.has(String(a.documentType))) {
+        map.set(String(a.documentType), String(a.document?.title || a.documentType))
+      }
+    }
+    return Array.from(map.entries())
+      .map(([code, label]) => ({ code, label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [documents, auditTrail, countryFilter])
 
   const openAddModal = () => {
     setEditingDoc(null)
-    setForm(EMPTY_FORM)
+    const defaultCountry = countryFilter !== 'ALL' ? countryFilter : 'CM'
+    setForm({
+      ...EMPTY_FORM,
+      country: defaultCountry,
+      assignmentMode: defaultCountry === 'GLOBAL' ? 'ALL' : 'COUNTRY',
+    })
+    setFormEmpIds(new Set())
+    setFormEmpSearch('')
     setActionMsg(null)
     setEditorOpen(true)
   }
 
   const openEditModal = (doc: any) => {
     setEditingDoc(doc)
-    const known = COMPLIANCE_TYPE_PRESETS.some((p) => p.code === doc.type)
+    const isScheme = String(doc.type || '').toUpperCase().startsWith('NOMINEE_SCHEME_')
+    const knownSlot = NOMINEE_SCHEME_SLOTS.some((s) => s.code === doc.type)
+    const docCountry = String(doc.country || 'GLOBAL').toUpperCase()
     setForm({
-      presetType: known ? doc.type : 'CUSTOM',
-      customType: known ? '' : doc.type,
+      category: isScheme ? 'BENEFIT_SCHEME' : 'POLICY',
+      schemeSlot: knownSlot ? doc.type : 'NOMINEE_SCHEME_GENERAL',
+      customType: isScheme ? '' : doc.type,
       title: doc.title || '',
       version: doc.version || '1.0',
+      country: docCountry,
+      assignmentMode: (doc.assignmentMode as AssignmentMode) || (docCountry === 'GLOBAL' ? 'ALL' : 'COUNTRY'),
       effectiveDate: doc.effectiveDate ? String(doc.effectiveDate).slice(0, 10) : new Date().toISOString().slice(0, 10),
       summary: doc.summary || '',
       content: doc.content || '',
       isMandatory: doc.isMandatory !== false,
       isActive: doc.isActive !== false,
     })
+    setFormEmpIds(new Set(Array.isArray(doc.assignedEmployeeIds) ? doc.assignedEmployeeIds : []))
+    setFormEmpSearch('')
     setActionMsg(null)
     setEditorOpen(true)
   }
 
   const handleSaveCompliance = async () => {
     const resolvedType =
-      form.presetType === 'CUSTOM' ? form.customType.trim() : form.presetType
+      form.category === 'BENEFIT_SCHEME'
+        ? form.schemeSlot
+        : form.customType.trim()
     if (!editingDoc && !resolvedType) {
-      setActionMsg({ text: 'Please select or enter a compliance type code.', type: 'error' })
+      setActionMsg({ text: 'Please enter a compliance code.', type: 'error' })
       return
     }
     if (!form.title.trim()) {
@@ -166,14 +220,22 @@ export default function CompliancePage() {
       setActionMsg({ text: 'Compliance policy content is required.', type: 'error' })
       return
     }
+    if (form.assignmentMode === 'SELECTED' && formEmpIds.size === 0) {
+      setActionMsg({ text: 'Please select at least one employee (or switch Applies To to All / Country).', type: 'error' })
+      return
+    }
     setSaving(true)
     setActionMsg(null)
+    const assignedEmployeeIds = form.assignmentMode === 'SELECTED' ? Array.from(formEmpIds) : []
     try {
       if (editingDoc) {
         await api.compliance.updateDocument(editingDoc.id, {
           title: form.title.trim(),
           summary: form.summary.trim(),
           content: form.content.trim(),
+          country: form.country,
+          assignmentMode: form.assignmentMode,
+          assignedEmployeeIds,
           effectiveDate: form.effectiveDate,
           isMandatory: form.isMandatory,
           isActive: form.isActive,
@@ -184,6 +246,9 @@ export default function CompliancePage() {
           type: resolvedType,
           title: form.title.trim(),
           version: form.version.trim() || '1.0',
+          country: form.country,
+          assignmentMode: form.assignmentMode,
+          assignedEmployeeIds,
           summary: form.summary.trim(),
           content: form.content.trim(),
           effectiveDate: form.effectiveDate,
@@ -191,7 +256,7 @@ export default function CompliancePage() {
           isActive: form.isActive,
         })
         setActionMsg({
-          text: `Added compliance "${form.title.trim()}"${form.isMandatory && form.isActive ? ' — active employees will be prompted to review & accept.' : '.'}`,
+          text: `Added compliance "${form.title.trim()}" (${form.country})${form.isMandatory && form.isActive ? ' — matching employees will be prompted to review & accept.' : '.'}`,
           type: 'success',
         })
       }
@@ -281,18 +346,96 @@ export default function CompliancePage() {
     }
   }
 
+  const handleDuplicateConfirm = async (payload: { targetCountry: string; title: string; version?: string }) => {
+    if (!dupDoc) return
+    setDuplicating(true)
+    setActionMsg(null)
+    try {
+      const res = await api.compliance.duplicateDocument(dupDoc.id, payload)
+      setActionMsg({
+        text: res?.message || `Duplicated to ${payload.targetCountry} as a draft.`,
+        type: 'success',
+      })
+      setDupDoc(null)
+      setCountryFilter(payload.targetCountry)
+      await loadData()
+    } catch (err: any) {
+      setActionMsg({ text: err.message || 'Could not duplicate compliance', type: 'error' })
+    } finally {
+      setDuplicating(false)
+    }
+  }
+
+  const handleAssignConfirm = async (payload: {
+    country: string
+    assignmentMode: AssignmentMode
+    assignedEmployeeIds: string[]
+  }) => {
+    if (!assignDoc) return
+    setAssigning(true)
+    setActionMsg(null)
+    try {
+      const res = await api.compliance.assignDocument(assignDoc.id, payload)
+      setActionMsg({ text: res?.message || 'Assignment updated.', type: 'success' })
+      setAssignDoc(null)
+      await loadData()
+    } catch (err: any) {
+      setActionMsg({ text: err.message || 'Could not save assignment', type: 'error' })
+    } finally {
+      setAssigning(false)
+    }
+  }
+
+  const handleAcceptDoc = async (doc: any) => {
+    setAcceptingId(doc.id)
+    setActionMsg(null)
+    try {
+      await api.compliance.accept(doc.id)
+      setActionMsg({ text: `Accepted "${doc.title}" (v${doc.version}).`, type: 'success' })
+      await loadData()
+    } catch (err: any) {
+      setActionMsg({ text: err.message || 'Could not accept document', type: 'error' })
+    } finally {
+      setAcceptingId(null)
+    }
+  }
+
+  const countryCounts = React.useMemo(() => {
+    const map = new Map<string, number>()
+    for (const d of documents) {
+      const code = String(d.country || 'GLOBAL').toUpperCase()
+      map.set(code, (map.get(code) || 0) + 1)
+    }
+    return map
+  }, [documents])
+
+  const filterCountryCodes = React.useMemo(() => {
+    const set = new Set<string>(['GLOBAL', 'CM', 'IN'])
+    for (const code of countryCounts.keys()) set.add(code)
+    return Array.from(set)
+  }, [countryCounts])
+
   const filteredDocs = React.useMemo(() => {
     const q = docSearch.trim().toLowerCase()
-    if (!q) return documents
-    return documents.filter(
-      (d) =>
+    return documents.filter((d) => {
+      const dc = String(d.country || 'GLOBAL').toUpperCase()
+      if (countryFilter !== 'ALL' && dc !== countryFilter) return false
+      if (!q) return true
+      return (
         String(d.title || '').toLowerCase().includes(q) ||
         String(d.type || '').toLowerCase().includes(q) ||
-        String(d.summary || '').toLowerCase().includes(q)
-    )
-  }, [documents, docSearch])
+        String(d.summary || '').toLowerCase().includes(q) ||
+        dc.toLowerCase().includes(q)
+      )
+    })
+  }, [documents, docSearch, countryFilter])
 
   const filteredAuditAll = auditTrail.filter((item) => {
+    if (countryFilter !== 'ALL') {
+      const matched = documents.find((d) => d.id === item.documentId)
+      const dc = String(matched?.country || 'GLOBAL').toUpperCase()
+      if (dc !== countryFilter) return false
+    }
     if (typeFilter !== 'ALL' && item.documentType !== typeFilter) return false
     if (searchTerm) {
       const term = searchTerm.toLowerCase()
@@ -403,9 +546,71 @@ export default function CompliancePage() {
         </div>
       </div>
 
+      {/* Country Filter Bar + Tab Switch */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-2xs">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <Globe2 className="size-3.5 text-indigo-600" /> Country:
+          </span>
+          <button
+            type="button"
+            onClick={() => setCountryFilter('ALL')}
+            className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+              countryFilter === 'ALL'
+                ? 'bg-slate-900 text-white'
+                : 'border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            All ({documents.length})
+          </button>
+          {filterCountryCodes.map((code) => {
+            const meta = getCountryMeta(code)
+            const count = countryCounts.get(code) || 0
+            return (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setCountryFilter(code)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  countryFilter === code
+                    ? 'bg-indigo-600 text-white'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:border-indigo-300'
+                }`}
+              >
+                {meta.flag} {meta.label === 'Global (All Countries)' ? 'Global' : meta.label} ({count})
+              </button>
+            )
+          })}
+        </div>
+
+        {canManage && (
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('register')}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                activeTab === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Compliances ({filteredDocs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                activeTab === 'audit' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Audit Log ({auditTotal})
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Document Catalog */}
+      {(!canManage || activeTab === 'register') && (
       <SectionCard
-        title="Tenant Compliance & Policy Register"
+        title={canManage ? 'Tenant Compliance & Policy Register' : 'My Assigned Compliances'}
         titleAction={
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-56">
@@ -417,9 +622,11 @@ export default function CompliancePage() {
                 className="h-8 pl-8 text-xs"
               />
             </div>
-            <Button size="sm" onClick={openAddModal} className="h-8 text-xs">
-              <Plus className="size-3.5" /> Add
-            </Button>
+            {canManage && (
+              <Button size="sm" onClick={openAddModal} className="h-8 text-xs">
+                <Plus className="size-3.5" /> Add
+              </Button>
+            )}
           </div>
         }
       >
@@ -427,11 +634,11 @@ export default function CompliancePage() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold text-slate-600">
               <tr>
-                <th className="py-3 px-4">Type</th>
+                <th className="py-3 px-4">Country</th>
                 <th className="py-3 px-4">Compliance Title</th>
+                <th className="py-3 px-4">Assigned To</th>
                 <th className="py-3 px-4">Version</th>
-                <th className="py-3 px-4">Acceptance</th>
-                <th className="py-3 px-4">Mandatory</th>
+                <th className="py-3 px-4">{canManage ? 'Acceptance' : 'My Status'}</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
@@ -440,23 +647,41 @@ export default function CompliancePage() {
               {filteredDocs.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-xs text-slate-500">
-                    No compliance documents added yet. Click <strong>Add Compliance</strong> or load the{' '}
-                    <strong>Cameroon Pack (6)</strong> / <strong>Core Legal (4)</strong> above.
+                    {countryFilter !== 'ALL'
+                      ? `No compliance documents for ${getCountryMeta(countryFilter).label} yet. Click Add Compliance or duplicate one from another country.`
+                      : 'No compliance documents added yet. Click Add Compliance or load a country pack above.'}
                   </td>
                 </tr>
               ) : (
                 pagedDocuments.map((doc) => {
                   const stat = docStatsMap.get(doc.id)
+                  const cMeta = getCountryMeta(doc.country)
+                  const assignLabel = formatAssignmentLabel(doc.assignmentMode, doc.country, doc.assignedEmployeeIds)
                   return (
                     <tr key={doc.id} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="py-3 px-4">
-                        <span className="font-mono text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-1 rounded-md border border-purple-200">
-                          {doc.type}
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                          {cMeta.flag} {cMeta.code}
                         </span>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-900">{doc.title}</div>
-                        <div className="text-xs text-slate-500 max-w-md truncate">{doc.summary || '—'}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900">{doc.title}</span>
+                          {doc.isMandatory && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-700 border border-amber-200">
+                              Mandatory
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 max-w-md truncate">
+                          <span className="font-mono text-[10px] text-purple-700 mr-1.5">{doc.type}</span>
+                          {doc.summary || '—'}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                          <Users className="size-3 text-slate-400" /> {assignLabel}
+                        </span>
                       </td>
                       <td className="py-3 px-4">
                         <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
@@ -464,28 +689,27 @@ export default function CompliancePage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs">
-                        {stat ? (
-                          <div className="w-28">
-                            <div className="flex justify-between text-[10px] font-semibold text-slate-600">
-                              <span>{stat.acceptedCount}/{stat.totalUsers}</span>
-                              <span>{stat.complianceRatePercent}%</span>
+                        {canManage ? (
+                          stat ? (
+                            <div className="w-28">
+                              <div className="flex justify-between text-[10px] font-semibold text-slate-600">
+                                <span>{stat.acceptedCount}/{stat.totalUsers}</span>
+                                <span>{stat.complianceRatePercent}%</span>
+                              </div>
+                              <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500"
+                                  style={{ width: `${stat.complianceRatePercent}%` }}
+                                />
+                              </div>
                             </div>
-                            <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                              <div
-                                className="h-full rounded-full bg-emerald-500"
-                                style={{ width: `${stat.complianceRatePercent}%` }}
-                              />
-                            </div>
-                          </div>
+                          ) : (
+                            <span className="text-slate-400">Optional</span>
+                          )
+                        ) : doc.isAccepted ? (
+                          <StatusBadge status="Approved" />
                         ) : (
-                          <span className="text-slate-400">Optional</span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        {doc.isMandatory ? (
-                          <StatusBadge status="Action Required" />
-                        ) : (
-                          <StatusBadge status="Draft" />
+                          <StatusBadge status="Pending" />
                         )}
                       </td>
                       <td className="py-3 px-4">
@@ -508,40 +732,73 @@ export default function CompliancePage() {
                           >
                             <Eye className="size-3.5" />
                           </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => openEditModal(doc)}
-                            title="Edit"
-                          >
-                            <Pencil className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleOpenBump(doc)}
-                            title="Bump Version"
-                          >
-                            <ArrowUpRight className="size-3.5" />
-                            <span>v+1</span>
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleToggleActive(doc)}
-                            title={doc.isActive ? 'Deactivate' : 'Activate'}
-                          >
-                            <Power className={`size-3.5 ${doc.isActive ? 'text-emerald-600' : 'text-slate-400'}`} />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleDelete(doc)}
-                            title="Delete"
-                            className="text-rose-600 hover:bg-rose-50"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </Button>
+                          {!canManage && !doc.isAccepted && doc.isActive && (
+                            <Button
+                              size="sm"
+                              disabled={acceptingId === doc.id}
+                              onClick={() => handleAcceptDoc(doc)}
+                              className="h-7 px-2.5 text-xs"
+                            >
+                              {acceptingId === doc.id ? 'Saving…' : 'Accept'}
+                            </Button>
+                          )}
+                          {canManage && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => openEditModal(doc)}
+                                title="Edit"
+                              >
+                                <Pencil className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setDupDoc(doc)}
+                                title="Duplicate to another country"
+                                className="h-7 px-2 text-xs"
+                              >
+                                <Copy className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setAssignDoc(doc)}
+                                title="Assign to country or employees"
+                                className="h-7 px-2 text-xs"
+                              >
+                                <Users className="size-3.5" />
+                              </Button>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleOpenBump(doc)}
+                                title="Bump Version"
+                                className="h-7 px-2 text-xs"
+                              >
+                                <ArrowUpRight className="size-3.5" />
+                                <span>v+1</span>
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleToggleActive(doc)}
+                                title={doc.isActive ? 'Deactivate' : 'Activate'}
+                              >
+                                <Power className={`size-3.5 ${doc.isActive ? 'text-emerald-600' : 'text-slate-400'}`} />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDelete(doc)}
+                                title="Delete"
+                                className="text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -553,8 +810,10 @@ export default function CompliancePage() {
         </div>
         <Pagination {...docsPagination} itemLabel="compliances" />
       </SectionCard>
+      )}
 
       {/* Audit Trail Log */}
+      {canManage && activeTab === 'audit' && (
       <SectionCard title="Compliance Acceptance Audit Ledger">
         <div className="p-4 border-b border-slate-100 text-xs text-slate-500">
           Immutable log of employee/user acceptances with captured IP address, device agent, timestamp, and signed version.
@@ -575,10 +834,10 @@ export default function CompliancePage() {
               onChange={(e) => setTypeFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 shadow-sm focus:border-indigo-600 focus:ring-1 focus:ring-indigo-600 focus:outline-none"
             >
-              <option value="ALL">All Compliance Types</option>
+              <option value="ALL">All Compliances</option>
               {allDocTypes.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+                <option key={t.code} value={t.code}>
+                  {t.label}
                 </option>
               ))}
             </select>
@@ -650,17 +909,39 @@ export default function CompliancePage() {
         </div>
         <Pagination {...auditPagination} />
       </SectionCard>
+      )}
+
+      {/* Duplicate to Country Modal */}
+      <DuplicateToCountryModal
+        open={Boolean(dupDoc)}
+        onClose={() => setDupDoc(null)}
+        entityLabel="Compliance"
+        sourceTitle={dupDoc?.title || ''}
+        sourceCountry={dupDoc?.country}
+        showVersion
+        defaultVersion={dupDoc?.version || '1.0'}
+        saving={duplicating}
+        onConfirm={handleDuplicateConfirm}
+      />
+
+      {/* Assign Employees / Country Modal */}
+      <AssignCountryEmployeesModal
+        open={Boolean(assignDoc)}
+        onClose={() => setAssignDoc(null)}
+        entityLabel="Compliance"
+        title={assignDoc?.title || ''}
+        initialCountry={assignDoc?.country}
+        initialMode={assignDoc?.assignmentMode}
+        initialEmployeeIds={assignDoc?.assignedEmployeeIds}
+        saving={assigning}
+        onConfirm={handleAssignConfirm}
+      />
 
       {/* Add / Edit Compliance Modal */}
       <ModalWrapper
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
-        title={editingDoc ? `Edit Compliance — ${editingDoc.title}` : 'Add Tenant Compliance'}
-        subtitle={
-          <span className="text-xs text-slate-500">
-            Stored strictly for your tenant and tracked across HRMS users
-          </span>
-        }
+        title={editingDoc ? `Edit Compliance` : 'Add Tenant Compliance'}
         size="lg"
         footer={
           <div className="flex items-center justify-end gap-2">
@@ -674,44 +955,70 @@ export default function CompliancePage() {
         }
       >
         <div className="space-y-4">
-          {!editingDoc && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                Compliance Type
-                <select
-                  value={form.presetType}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    const preset = COMPLIANCE_TYPE_PRESETS.find((p) => p.code === val)
-                    setForm((prev) => ({
-                      ...prev,
-                      presetType: val,
-                      title: !prev.title && preset && val !== 'CUSTOM' ? preset.label : prev.title,
-                    }))
-                  }}
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                >
-                  {COMPLIANCE_TYPE_PRESETS.map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <p className="-mt-1 text-xs text-slate-500">
+            Create your own compliance document or statutory benefit scheme strictly for your tenant.
+          </p>
 
-              {form.presetType === 'CUSTOM' ? (
-                <label className="block text-xs font-semibold text-slate-700">
-                  Custom Code *
-                  <Input
-                    className="mt-1 font-mono"
-                    value={form.customType}
-                    onChange={(e) =>
-                      setForm({ ...form, customType: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })
-                    }
-                    placeholder="e.g. REMOTE_WORK_POLICY"
-                  />
-                </label>
-              ) : (
+          {!editingDoc && (
+            <>
+              <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, category: 'POLICY' }))}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    form.category === 'POLICY'
+                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Compliance / Policy Document
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm((prev) => ({ ...prev, category: 'BENEFIT_SCHEME', isMandatory: false }))}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    form.category === 'BENEFIT_SCHEME'
+                      ? 'bg-white text-emerald-700 shadow-xs ring-1 ring-emerald-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Statutory Benefit / Nominee Scheme
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+                {form.category === 'POLICY' ? (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Compliance Code *
+                    <Input
+                      className="mt-1 font-mono"
+                      value={form.customType}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          customType: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_'),
+                        })
+                      }
+                      placeholder="e.g. WORKPLACE_POLICY"
+                    />
+                  </label>
+                ) : (
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nominee Benefit Slot *
+                    <select
+                      value={form.schemeSlot}
+                      onChange={(e) => setForm((prev) => ({ ...prev, schemeSlot: e.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+                    >
+                      {NOMINEE_SCHEME_SLOTS.map((s) => (
+                        <option key={s.code} value={s.code}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 <label className="block text-xs font-semibold text-slate-700">
                   Version *
                   <Input
@@ -721,9 +1028,143 @@ export default function CompliancePage() {
                     placeholder="1.0"
                   />
                 </label>
-              )}
-            </div>
+              </div>
+            </>
           )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Country
+              <select
+                value={form.country}
+                onChange={(e) => {
+                  const code = e.target.value
+                  setForm((prev) => ({
+                    ...prev,
+                    country: code,
+                    assignmentMode:
+                      prev.assignmentMode === 'SELECTED'
+                        ? 'SELECTED'
+                        : code === 'GLOBAL'
+                          ? 'ALL'
+                          : 'COUNTRY',
+                  }))
+                }}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+              >
+                {HRMS_COUNTRY_OPTIONS.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.flag} {c.label} ({c.code})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block text-xs font-semibold text-slate-700">
+              Applies To
+              <select
+                value={form.assignmentMode}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, assignmentMode: e.target.value as AssignmentMode }))
+                }
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium"
+              >
+                <option value="ALL">All Employees</option>
+                <option value="COUNTRY">Only {getCountryMeta(form.country).label} Employees</option>
+                <option value="SELECTED">Selected Employees</option>
+              </select>
+            </label>
+          </div>
+
+          {form.assignmentMode === 'SELECTED' && (() => {
+            const validEmps = employees.filter((e) => Boolean(e.recordId))
+            const q = formEmpSearch.trim().toLowerCase()
+            const filtered = q
+              ? validEmps.filter(
+                  (e) =>
+                    e.name.toLowerCase().includes(q) ||
+                    e.id.toLowerCase().includes(q) ||
+                    e.department.toLowerCase().includes(q)
+                )
+              : validEmps
+            const allChecked = filtered.length > 0 && filtered.every((e) => e.recordId && formEmpIds.has(e.recordId))
+            return (
+              <div className="overflow-hidden rounded-xl border border-indigo-200 bg-indigo-50/20">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 bg-indigo-50/60 px-3 py-2">
+                  <div className="relative min-w-[180px] flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-2 size-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={formEmpSearch}
+                      onChange={(e) => setFormEmpSearch(e.target.value)}
+                      placeholder="Search employees…"
+                      className="h-7 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-2.5 text-xs focus:border-indigo-400 focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormEmpIds((prev) => {
+                          const next = new Set(prev)
+                          if (allChecked) {
+                            for (const e of filtered) if (e.recordId) next.delete(e.recordId)
+                          } else {
+                            for (const e of filtered) if (e.recordId) next.add(e.recordId)
+                          }
+                          return next
+                        })
+                      }
+                      className="rounded-md border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      {allChecked ? 'Clear All' : `Select All (${filtered.length})`}
+                    </button>
+                    <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      {formEmpIds.size} selected
+                    </span>
+                  </div>
+                </div>
+                <div className="max-h-40 divide-y divide-slate-100 overflow-y-auto bg-white">
+                  {filtered.length === 0 ? (
+                    <p className="py-5 text-center text-xs text-slate-400">No employees found.</p>
+                  ) : (
+                    filtered.map((emp) => {
+                      const id = emp.recordId!
+                      const checked = formEmpIds.has(id)
+                      return (
+                        <label
+                          key={id}
+                          className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-xs ${
+                            checked ? 'bg-indigo-50/40' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setFormEmpIds((prev) => {
+                                  const next = new Set(prev)
+                                  if (next.has(id)) next.delete(id)
+                                  else next.add(id)
+                                  return next
+                                })
+                              }
+                              className="accent-indigo-600"
+                            />
+                            <span className="font-semibold text-slate-900">{emp.name}</span>
+                            <span className="text-[11px] text-slate-500">
+                              {emp.id} · {emp.department}
+                            </span>
+                          </span>
+                        </label>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )
+          })()}
 
           <div className="grid gap-3 sm:grid-cols-[1fr_160px]">
             <label className="block text-xs font-semibold text-slate-700">

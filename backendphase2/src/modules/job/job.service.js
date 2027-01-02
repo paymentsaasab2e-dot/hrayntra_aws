@@ -2699,6 +2699,23 @@ export const jobService = {
       );
     };
 
+    const nextPublicVisibility =
+      data.publicFieldVisibility && typeof data.publicFieldVisibility === 'object'
+        ? normalizePublicFieldVisibility(
+            data.publicFieldVisibility,
+            currentJob.publicFieldVisibility,
+          )
+        : currentJob.publicFieldVisibility;
+    const useRawJdHtml = Boolean(
+      nextPublicVisibility &&
+        typeof nextPublicVisibility === 'object' &&
+        nextPublicVisibility.useRawJdHtml === true,
+    );
+    const hasIncomingDescription =
+      data.description !== undefined && String(data.description || '').trim().length > 0;
+    const preserveIncomingDescription =
+      hasIncomingDescription && (useRawJdHtml || data.preserveDescriptionHtml === true);
+
     const nextTitle = data.title !== undefined ? data.title : currentJob.title;
     const nextOverview = data.overview !== undefined ? data.overview : currentJob.overview;
     const nextResponsibilities =
@@ -2728,14 +2745,15 @@ export const jobService = {
 
     const updateData = removeUndefined({
       title: data.title,
-      description:
-        data.description !== undefined ||
-        data.keyResponsibilities !== undefined ||
-        data.requirements !== undefined ||
-        data.candidateRequirements !== undefined ||
-        data.benefits !== undefined ||
-        data.skills !== undefined ||
-        data.overview !== undefined
+      description: preserveIncomingDescription
+        ? String(data.description).trim()
+        : data.description !== undefined ||
+            data.keyResponsibilities !== undefined ||
+            data.requirements !== undefined ||
+            data.candidateRequirements !== undefined ||
+            data.benefits !== undefined ||
+            data.skills !== undefined ||
+            data.overview !== undefined
           ? composedDescription
           : undefined,
       overview: data.overview,
@@ -2781,10 +2799,7 @@ export const jobService = {
           : data.showClientNamePublicly !== false,
       publicFieldVisibility:
         data.publicFieldVisibility && typeof data.publicFieldVisibility === 'object'
-          ? normalizePublicFieldVisibility(
-              data.publicFieldVisibility,
-              currentJob.publicFieldVisibility,
-            )
+          ? nextPublicVisibility
           : undefined,
       distributionPlatforms: data.distributionPlatforms,
       supportingRecruiters: data.supportingRecruiters,

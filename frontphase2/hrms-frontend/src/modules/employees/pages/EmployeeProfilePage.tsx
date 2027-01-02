@@ -29,6 +29,7 @@ import {
   CheckCircle2,
   AlertCircle,
   X,
+  ShieldCheck,
   Sparkles,
   Mail,
   MapPin,
@@ -46,6 +47,7 @@ import { EmployeeAssetsTab } from '../components/EmployeeAssetsTab'
 import { EmployeeCompensationTab } from '../components/EmployeeCompensationTab'
 import { EmployeeLeavesTab } from '../components/EmployeeLeavesTab'
 import { EmployeeSalaryTab } from '../components/EmployeeSalaryTab'
+import { EmployeePoliciesComplianceTab } from '../components/EmployeePoliciesComplianceTab'
 import { GenerateOfferLetterModal } from '../components/GenerateOfferLetterModal'
 import { TaskFormDrawer } from '../../tasks/components/TaskFormDrawer'
 import { useStore } from '@/store/StoreProvider'
@@ -54,7 +56,7 @@ import { notifyDataChanged, useDataSync } from '@/shared/events'
 import { withEmbedQuery } from '@/shared/embedNav'
 import type { Employee } from '../types'
 
-type TabType = 'overview' | 'history' | 'salary' | 'compensation' | 'beneficiaries' | 'tasks' | 'attendance' | 'leaves' | 'assets' | 'documents' | 'performance'
+type TabType = 'overview' | 'history' | 'salary' | 'compensation' | 'beneficiaries' | 'tasks' | 'attendance' | 'leaves' | 'assets' | 'documents' | 'policies' | 'performance'
 
 const TAB_CONFIG: { key: TabType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'overview', label: 'Overview', icon: UserRound },
@@ -67,6 +69,7 @@ const TAB_CONFIG: { key: TabType; label: string; icon: React.ComponentType<{ cla
   { key: 'leaves', label: 'Leaves', icon: CalendarDays },
   { key: 'assets', label: 'Assets', icon: FolderOpen },
   { key: 'documents', label: 'Documents', icon: FileText },
+  { key: 'policies', label: 'Policies & Compliances', icon: ShieldCheck },
   { key: 'performance', label: 'Performance', icon: Target },
 ]
 
@@ -679,6 +682,9 @@ export function EmployeeProfilePage() {
         {activeTab === 'leaves' && <EmployeeLeavesTab employee={employee} canEdit={canEdit} />}
         {activeTab === 'assets' && <EmployeeAssetsTab />}
         {activeTab === 'documents' && <EmployeeDocumentsTab employeeId={employee.id} />}
+        {activeTab === 'policies' && (
+          <EmployeePoliciesComplianceTab employee={employee} canEdit={canEdit} />
+        )}
         {activeTab === 'performance' && <EmployeePerformanceTab />}
       </div>
 

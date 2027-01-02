@@ -6,8 +6,14 @@ export class ComplianceController {
     try {
       const tenantId = req.orgScope?.tenantId;
       if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
-      const userId = (req as any).user?.id;
-      const documents = await ComplianceService.listDocuments(tenantId, userId);
+      const user = (req as any).user;
+      const role = String(user?.role || '').toUpperCase();
+      const isAdminOrHr = ['ADMIN', 'HR', 'SUPERADMIN', 'PLATFORM_OWNER'].includes(role);
+      const country = req.query.country ? String(req.query.country) : undefined;
+      const documents = await ComplianceService.listDocuments(tenantId, user?.id, {
+        country,
+        isAdminOrHr,
+      });
       res.json({ success: true, data: documents });
     } catch (error: any) {
       res.status(500).json({ success: false, message: error.message });
@@ -136,6 +142,54 @@ export class ComplianceController {
       if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
       const result = await ComplianceService.deleteDocument(tenantId, String(req.params.id));
       res.json({ success: true, message: 'Compliance removed', data: result });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async duplicateDocument(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const userId = (req as any).user?.id;
+      const targetCountry = String(req.body?.targetCountry || '').trim();
+      if (!targetCountry) {
+        return res.status(400).json({ success: false, message: 'targetCountry is required' });
+      }
+      const doc = await ComplianceService.duplicateDocument(
+        tenantId,
+        String(req.params.id),
+        {
+          targetCountry,
+          title: req.body?.title,
+          version: req.body?.version,
+        },
+        userId
+      );
+      res.status(201).json({
+        success: true,
+        message: `Duplicated to ${doc.country} as "${doc.title}" (inactive draft — activate when ready).`,
+        data: doc,
+      });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
+  static async assignDocument(req: Request, res: Response) {
+    try {
+      const tenantId = req.orgScope?.tenantId;
+      if (!tenantId) return res.status(400).json({ success: false, message: 'Tenant context required' });
+      const doc = await ComplianceService.assignDocument(tenantId, String(req.params.id), {
+        country: req.body?.country,
+        assignmentMode: req.body?.assignmentMode || 'ALL',
+        assignedEmployeeIds: req.body?.assignedEmployeeIds || [],
+      });
+      res.json({
+        success: true,
+        message: `Updated assignment for "${doc.title}"`,
+        data: doc,
+      });
     } catch (error: any) {
       res.status(400).json({ success: false, message: error.message });
     }

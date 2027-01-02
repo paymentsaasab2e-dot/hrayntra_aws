@@ -102,6 +102,7 @@ const [smartFillPanelHeight, setSmartFillPanelHeight] = useState(148);
 const smartJobPromptBoundsRef = useRef<HTMLDivElement>(null);
 const smartJobPromptBoxRef = useRef<HTMLDivElement>(null);
 const smartFillResizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
+const lastJdEditSourceRef = useRef<'editor' | 'structured' | null>(null);
 const SMART_FILL_MIN_HEIGHT = 120;
 const SMART_FILL_MAX_HEIGHT = 520;
 const beginSmartFillResize = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
@@ -398,6 +399,7 @@ useEffect(() => {
 useEffect(() => {
     if (!isOpen) {
       // Reset form when drawer closes
+      lastJdEditSourceRef.current = null;
       setFormData({
         nationality: '',
         jobTitle: '',
@@ -1325,6 +1327,7 @@ const loadJobData = async (sourceJobId?: string) => {
         }
       }
 
+      lastJdEditSourceRef.current = null;
       setFormData((prev: any) => {
         const patch = {
         nationality: jobExtras.nationality || '',
@@ -1933,6 +1936,13 @@ const handleAiAssist = async (
       setAiGenerating(false);
     }
   };
+const handleJobDescriptionChange = useCallback((html: string) => {
+    setFormData((prev: any) => {
+      if (prev.jobDescriptionHtml === html) return prev;
+      lastJdEditSourceRef.current = 'editor';
+      return { ...prev, jobDescriptionHtml: html };
+    });
+  }, []);
 const handleJobDescriptionPaste = useCallback(
     (event: React.ClipboardEvent<HTMLDivElement>) => {
       const pastedText = readJdPlainFromClipboard(event.clipboardData);
@@ -1940,6 +1950,7 @@ const handleJobDescriptionPaste = useCallback(
       event.preventDefault();
       setPastedJobDescriptionText(pastedText);
       setSmartJobError('');
+      lastJdEditSourceRef.current = 'editor';
       setFormData((prev: any) => ({
         ...prev,
         jobDescriptionHtml: plainTextToJobDescriptionHtml(pastedText),
@@ -2548,14 +2559,25 @@ const handleSaveJob = async () => {
         candidateRequirements.length > 0 ||
         benefits.length > 0 ||
         filledCustomJdSections(formData.customJdSections).length > 0;
-      const descriptionWithCustomSections = hasStructuredJdLists
-        ? composedDescription
-        : formData.jobDescriptionHtml.trim()
-          ? mergeDescriptionWithCustomJdSections(
-              formData.jobDescriptionHtml.trim(),
-              formData.customJdSections,
-            )
-          : composedDescription;
+      // Preserve the rich-text Job Description HTML when the user explicitly edited
+      // or pasted into the editor, when JD-only mode is active, or when editing an
+      // existing job without modifying structured JD list/summary fields.
+      const isRawJdMode = formData.publicFieldVisibility?.useRawJdHtml === true;
+      const editedHtml = formData.jobDescriptionHtml.trim();
+      const preserveEditorHtml =
+        Boolean(editedHtml) &&
+        (isRawJdMode ||
+          lastJdEditSourceRef.current === 'editor' ||
+          (isEditMode && lastJdEditSourceRef.current !== 'structured'));
+      const descriptionWithCustomSections = preserveEditorHtml
+        ? isRawJdMode || lastJdEditSourceRef.current === 'editor'
+          ? editedHtml
+          : mergeDescriptionWithCustomJdSections(editedHtml, formData.customJdSections)
+        : hasStructuredJdLists
+          ? composedDescription
+          : editedHtml
+            ? mergeDescriptionWithCustomJdSections(editedHtml, formData.customJdSections)
+            : composedDescription;
 
       const applicationFormLogoStored =
         formData.logoOption === 'custom' && formData.applicationLogoUrl.trim()
@@ -2569,6 +2591,7 @@ const handleSaveJob = async () => {
       const jobData: CreateJobData = {
         title: formData.jobTitle,
         description: descriptionWithCustomSections,
+        preserveDescriptionHtml: preserveEditorHtml || undefined,
         overview: formData.jobSummary || undefined,
         clientId: resolvedCompanyId,
         openings: parseInt(formData.numberOfOpenings) || 1,
@@ -3057,6 +3080,20 @@ const patchJobDetailsForm = useCallback(
           aboutCompany: prev.aboutCompany,
         };
         const nextPatch = typeof patch === 'function' ? patch(current) : patch;
+        if (
+          nextPatch &&
+          typeof nextPatch === 'object' &&
+          (
+            'jobSummary' in nextPatch ||
+            'keyResponsibilitiesText' in nextPatch ||
+            'qualificationsExperienceText' in nextPatch ||
+            'candidateRequirementsText' in nextPatch ||
+            'compensationBenefitsText' in nextPatch ||
+            'customJdSections' in nextPatch
+          )
+        ) {
+          lastJdEditSourceRef.current = 'structured';
+        }
         const merged = { ...prev, ...nextPatch };
         if (
           'payRangeMin' in nextPatch ||
@@ -3174,5 +3211,5 @@ const jobDetailsFormData: CreateJobDetailsFormData = {
     aboutCompany: formData.aboutCompany,
   };
 
-  return { addSkill, aiGenerating, applicationApplyUrlLoading, applyLinkedInTemplate, beginSmartFillResize, clearSmartJobAttachment, clients, connectingLinkedIn, connectingSocialProvider, contacts, createJobPanelRef, crmClients, disconnectingLinkedInId, disconnectingTwitterId, dropdownsOpen, effectiveApplyUrl, formData, generatedLinkedInPost, generatedTwitterPost, goWizardBack, goWizardNext, handleApplicationLogoFileChange, handleConnectLinkedIn, handleConnectSocialAccount, handleDisconnectLinkedInAccount, handleDisconnectTwitterAccount, handleJobDescriptionPaste, handleLinkedInImageFileChange, handleSaveJob, handleSmartJobFilePick, handleSmartJobProcess, isEditMode, isStandaloneMode, jobDetailsFormData, lineManagers, linkedIn, linkedInImageUploadFeedback, linkedInImageUrl, linkedInPostSections, linkedInPostText, linkedInPostUrl, linkedinAccounts, loading, loadingClients, loadingContacts, loadingLineManagers, loadingUsers, logoUploadFeedback, ownCompanyClient, ownCompanyDisplayName, patchJobDetailsForm, postingChooser, removeSkill, requestCreateJobClose, selectedLinkedInPreviewAccount, selectedLinkedInTargets, selectedLinkedInTemplateId, selectedLinkedInTemplateName, selectedTwitterPreviewAccount, selectedTwitterTargets, setDropdownsOpen, setExistingOtherDocName, setFacebookCaptionTouched, setFormData, setLinkedInImageUrl, setLinkedInPostSections, setLinkedInPostText, setLinkedInPostTextTouched, setSelectedLinkedInTargets, setSelectedLinkedInTemplateId, setSelectedLinkedInTemplateName, setSelectedTwitterTargets, setShowFormBuilder, setShowLinkedInTemplateModal, setSkillInput, setSmartJobPrompt, setSmartJobPromptVisible, setTwitterPostTextTouched, setUploadedFile, setWizardStep, showFormBuilder, showLinkedInSuccess, showLinkedInTemplateModal, skillInput, smartFillPanelHeight, smartJobAttachment, smartJobError, smartJobFileInputRef, smartJobPrompt, smartJobPromptBoundsRef, smartJobPromptBoxRef, smartJobPromptVisible, socialStatusLoading, twitterAccounts, uploadingApplicationLogo, uploadingLinkedInImage, useLineManagerPicker, users, wizardStep, wizardStepIndex, wizardSteps, workspaceOwnerHeading };
+  return { addSkill, aiGenerating, applicationApplyUrlLoading, applyLinkedInTemplate, beginSmartFillResize, clearSmartJobAttachment, clients, connectingLinkedIn, connectingSocialProvider, contacts, createJobPanelRef, crmClients, disconnectingLinkedInId, disconnectingTwitterId, dropdownsOpen, effectiveApplyUrl, formData, generatedLinkedInPost, generatedTwitterPost, goWizardBack, goWizardNext, handleApplicationLogoFileChange, handleConnectLinkedIn, handleConnectSocialAccount, handleDisconnectLinkedInAccount, handleDisconnectTwitterAccount, handleJobDescriptionChange, handleJobDescriptionPaste, handleLinkedInImageFileChange, handleSaveJob, handleSmartJobFilePick, handleSmartJobProcess, isEditMode, isStandaloneMode, jobDetailsFormData, lineManagers, linkedIn, linkedInImageUploadFeedback, linkedInImageUrl, linkedInPostSections, linkedInPostText, linkedInPostUrl, linkedinAccounts, loading, loadingClients, loadingContacts, loadingLineManagers, loadingUsers, logoUploadFeedback, ownCompanyClient, ownCompanyDisplayName, patchJobDetailsForm, postingChooser, removeSkill, requestCreateJobClose, selectedLinkedInPreviewAccount, selectedLinkedInTargets, selectedLinkedInTemplateId, selectedLinkedInTemplateName, selectedTwitterPreviewAccount, selectedTwitterTargets, setDropdownsOpen, setExistingOtherDocName, setFacebookCaptionTouched, setFormData, setLinkedInImageUrl, setLinkedInPostSections, setLinkedInPostText, setLinkedInPostTextTouched, setSelectedLinkedInTargets, setSelectedLinkedInTemplateId, setSelectedLinkedInTemplateName, setSelectedTwitterTargets, setShowFormBuilder, setShowLinkedInTemplateModal, setSkillInput, setSmartJobPrompt, setSmartJobPromptVisible, setTwitterPostTextTouched, setUploadedFile, setWizardStep, showFormBuilder, showLinkedInSuccess, showLinkedInTemplateModal, skillInput, smartFillPanelHeight, smartJobAttachment, smartJobError, smartJobFileInputRef, smartJobPrompt, smartJobPromptBoundsRef, smartJobPromptBoxRef, smartJobPromptVisible, socialStatusLoading, twitterAccounts, uploadingApplicationLogo, uploadingLinkedInImage, useLineManagerPicker, users, wizardStep, wizardStepIndex, wizardSteps, workspaceOwnerHeading };
 }

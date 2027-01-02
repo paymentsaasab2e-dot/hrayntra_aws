@@ -986,7 +986,9 @@ model PolicyDocument {
   title            String
   category         PolicyCategory       @default(LEAVE_ATTENDANCE)
   /// Region code customers operate in: IN | AE | US | EU | SG | GLOBAL
-  region           String               @default("IN")
+  region              String               @default("IN")
+  assignmentMode      String               @default("ALL") // ALL | COUNTRY | SELECTED
+  assignedEmployeeIds String[]             @default([])
   /// DEMO_PACK | UPLOADED | MANUAL
   source           String               @default("MANUAL")
   /// e.g. IN-LEAVE-2026 when created from a demo pack
@@ -1499,8 +1501,11 @@ model ComplianceDocument {
   version           String // e.g. "1.0", "2.0"
   content           String // Full text/markdown
   summary           String? // Brief summary of terms/changes
-  effectiveDate     DateTime               @default(now())
-  isMandatory       Boolean                @default(true)
+  effectiveDate       DateTime               @default(now())
+  country             String                 @default("GLOBAL") // GLOBAL | CM | IN | AE | US | SG | TD | ...
+  assignmentMode      String                 @default("ALL")    // ALL | COUNTRY | SELECTED
+  assignedEmployeeIds String[]               @default([])
+  isMandatory         Boolean                @default(true)
   isActive          Boolean                @default(true)
   publishedByUserId String?                @db.ObjectId
   createdAt         DateTime               @default(now())

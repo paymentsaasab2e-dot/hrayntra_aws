@@ -277,6 +277,7 @@ export const api = {
 
   policies: {
     getActive: () => apiFetch('/policies/active'),
+    listMine: () => apiFetch('/policies/my'),
     updateActive: (rules: Record<string, unknown>) =>
       apiFetch('/policies/active', { method: 'PATCH', body: JSON.stringify({ rules }) }),
     list: (region?: string) =>
@@ -294,11 +295,18 @@ export const api = {
     createIntentional: (data: {
       title: string
       region?: string
+      assignmentMode?: string
+      assignedEmployeeIds?: string[]
       summary?: string
       regulationIds?: string[]
       regulationCodes?: string[]
       publish?: boolean
     }) => apiFetch('/policies/intentional', { method: 'POST', body: JSON.stringify(data) }),
+    duplicate: (id: string, data: { targetCountry: string; title?: string }) =>
+      apiFetch(`/policies/${id}/duplicate`, { method: 'POST', body: JSON.stringify(data) }),
+    assign: (id: string, data: { country?: string; assignmentMode: string; assignedEmployeeIds: string[] }) =>
+      apiFetch(`/policies/${id}/assign`, { method: 'POST', body: JSON.stringify(data) }),
+    remove: (id: string) => apiFetch(`/policies/${id}`, { method: 'DELETE' }),
     getById: (id: string) => apiFetch(`/policies/${id}`),
     createManual: (title: string, region?: string) =>
       apiFetch('/policies', { method: 'POST', body: JSON.stringify({ title, region }) }),
@@ -1020,7 +1028,8 @@ export const api = {
 
   // ── Compliance & Terms/Privacy Acceptance ──
   compliance: {
-    listDocuments: () => apiFetch('/compliance/documents'),
+    listDocuments: (country?: string) =>
+      apiFetch(`/compliance/documents${country && country !== 'ALL' ? `?country=${encodeURIComponent(country)}` : ''}`),
     getPending: () => apiFetch('/compliance/pending'),
     accept: (documentId: string, metadata?: any) =>
       apiFetch('/compliance/accept', { method: 'POST', body: JSON.stringify({ documentId, metadata }) }),
@@ -1033,6 +1042,9 @@ export const api = {
       content: string
       summary?: string
       effectiveDate?: string
+      country?: string
+      assignmentMode?: string
+      assignedEmployeeIds?: string[]
       isMandatory?: boolean
       isActive?: boolean
     }) => apiFetch('/compliance/documents', { method: 'POST', body: JSON.stringify(data) }),
@@ -1041,9 +1053,16 @@ export const api = {
       content?: string
       summary?: string
       effectiveDate?: string
+      country?: string
+      assignmentMode?: string
+      assignedEmployeeIds?: string[]
       isMandatory?: boolean
       isActive?: boolean
     }) => apiFetch(`/compliance/documents/${documentId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    duplicateDocument: (documentId: string, data: { targetCountry: string; title?: string; version?: string }) =>
+      apiFetch(`/compliance/documents/${documentId}/duplicate`, { method: 'POST', body: JSON.stringify(data) }),
+    assignDocument: (documentId: string, data: { country?: string; assignmentMode: string; assignedEmployeeIds: string[] }) =>
+      apiFetch(`/compliance/documents/${documentId}/assign`, { method: 'POST', body: JSON.stringify(data) }),
     deleteDocument: (documentId: string) =>
       apiFetch(`/compliance/documents/${documentId}`, { method: 'DELETE' }),
     seedPack: (pack: 'STANDARD' | 'CM' | 'IN') =>

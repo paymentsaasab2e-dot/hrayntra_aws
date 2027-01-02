@@ -9,6 +9,9 @@ export interface CreateComplianceDocumentInput {
   content: string;
   summary?: string;
   effectiveDate?: Date | string;
+  country?: string;
+  assignmentMode?: 'ALL' | 'COUNTRY' | 'SELECTED';
+  assignedEmployeeIds?: string[];
   isMandatory?: boolean;
   isActive?: boolean;
 }
@@ -18,8 +21,42 @@ export interface UpdateComplianceDocumentInput {
   content?: string;
   summary?: string;
   effectiveDate?: Date | string;
+  country?: string;
+  assignmentMode?: 'ALL' | 'COUNTRY' | 'SELECTED';
+  assignedEmployeeIds?: string[];
   isMandatory?: boolean;
   isActive?: boolean;
+}
+
+function normalizeCountryCode(raw?: string | null): string {
+  const clean = String(raw || 'GLOBAL').trim().toUpperCase();
+  return clean || 'GLOBAL';
+}
+
+function normalizeAssignmentMode(raw?: string | null): 'ALL' | 'COUNTRY' | 'SELECTED' {
+  const clean = String(raw || 'ALL').trim().toUpperCase();
+  if (clean === 'COUNTRY' || clean === 'SELECTED') return clean;
+  return 'ALL';
+}
+
+function docVisibleToEmployee(
+  doc: any,
+  empId?: string | null,
+  empCountry?: string | null
+): boolean {
+  const mode = normalizeAssignmentMode(doc?.assignmentMode);
+  const docCountry = normalizeCountryCode(doc?.country);
+  if (mode === 'SELECTED') {
+    const ids: string[] = Array.isArray(doc?.assignedEmployeeIds) ? doc.assignedEmployeeIds : [];
+    return Boolean(empId && ids.includes(empId));
+  }
+  if (mode === 'COUNTRY') {
+    if (docCountry === 'GLOBAL') return true;
+    return Boolean(empCountry && docCountry === empCountry);
+  }
+  // ALL: show global docs + matching country docs (or all if employee has no country set yet)
+  if (docCountry === 'GLOBAL' || !empCountry) return true;
+  return docCountry === empCountry;
 }
 
 function normalizeComplianceType(raw: string): string {
@@ -201,6 +238,11 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
         content,
         summary: input.summary ? String(input.summary).trim() : null,
         effectiveDate: input.effectiveDate ? new Date(input.effectiveDate) : new Date(),
+        country: normalizeCountryCode(input.country),
+        assignmentMode: normalizeAssignmentMode(input.assignmentMode),
+        assignedEmployeeIds: Array.isArray(input.assignedEmployeeIds)
+          ? input.assignedEmployeeIds.filter((id) => /^[a-fA-F0-9]{24}$/.test(String(id)))
+          : [],
         isMandatory: input.isMandatory !== false,
         isActive: input.isActive !== false,
         publishedByUserId: publishedByUserId && /^[a-fA-F0-9]{24}$/.test(publishedByUserId) ? publishedByUserId : undefined,
@@ -237,6 +279,13 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
     if (input.summary !== undefined) data.summary = input.summary ? String(input.summary).trim() : null;
     if (input.content !== undefined) data.content = String(input.content).trim();
     if (input.effectiveDate) data.effectiveDate = new Date(input.effectiveDate);
+    if (input.country !== undefined) data.country = normalizeCountryCode(input.country);
+    if (input.assignmentMode !== undefined) data.assignmentMode = normalizeAssignmentMode(input.assignmentMode);
+    if (input.assignedEmployeeIds !== undefined) {
+      data.assignedEmployeeIds = Array.isArray(input.assignedEmployeeIds)
+        ? input.assignedEmployeeIds.filter((id) => /^[a-fA-F0-9]{24}$/.test(String(id)))
+        : [];
+    }
     if (input.isMandatory !== undefined) data.isMandatory = Boolean(input.isMandatory);
     if (input.isActive !== undefined) data.isActive = Boolean(input.isActive);
 
@@ -244,6 +293,81 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
       where: { id: existing.id },
       data,
     });
+  }
+
+  static async duplicateDocument(
+    tenantId: string,
+    documentId: string,
+    input: { targetCountry: string; title?: string; version?: string },
+    publishedByUserId?: string
+  ) {
+    const source = await prisma.complianceDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+    if (!source) throw new Error('Compliance document not found');
+
+    const targetCountry = normalizeCountryCode(input.targetCountry);
+    const version = String(input.version || source.version || '1.0').trim();
+    const baseType = String(source.type || 'CUSTOM').replace(/_(GLOBAL|CM|IN|AE|US|SG|EU|TD|FR|GB|NG|CI|SN|GA|CG|KE|GH|ZA)$/i, '');
+    let candidateType = normalizeComplianceType(`${baseType}_${targetCountry}`);
+    let suffix = 1;
+    while (
+      await prisma.complianceDocument.findUnique({
+        where: { tenantId_type_version: { tenantId, type: candidateType, version } },
+        select: { id: true },
+      })
+    ) {
+      suffix += 1;
+      candidateType = normalizeComplianceType(`${baseType}_${targetCountry}_${suffix}`);
+    }
+
+    const title = String(input.title || `${source.title} (${targetCountry})`).trim();
+    return this.createDocument(
+      tenantId,
+      {
+        type: candidateType,
+        title,
+        version,
+        content: source.content,
+        summary: source.summary || `Duplicated from ${source.title} (${source.country || 'GLOBAL'})`,
+        effectiveDate: source.effectiveDate,
+        country: targetCountry,
+        assignmentMode: targetCountry === 'GLOBAL' ? 'ALL' : 'COUNTRY',
+        assignedEmployeeIds: [],
+        isMandatory: source.isMandatory,
+        isActive: false, // Create as inactive draft so HR reviews before activating
+      },
+      publishedByUserId
+    );
+  }
+
+  static async assignDocument(
+    tenantId: string,
+    documentId: string,
+    input: { country?: string; assignmentMode: 'ALL' | 'COUNTRY' | 'SELECTED'; assignedEmployeeIds?: string[] }
+  ) {
+    return this.updateDocument(tenantId, documentId, {
+      ...(input.country ? { country: input.country } : {}),
+      assignmentMode: input.assignmentMode,
+      assignedEmployeeIds: input.assignedEmployeeIds || [],
+    });
+  }
+
+  private static async resolveUserEmployeeCountry(tenantId: string, userId?: string | null) {
+    if (!userId || !/^[a-fA-F0-9]{24}$/.test(userId)) return { employeeId: null as string | null, countryCode: null as string | null };
+    const emp = await prisma.employee.findFirst({
+      where: { tenantId, userId },
+      select: { id: true },
+    });
+    if (!emp) return { employeeId: null, countryCode: null };
+    const profile = await prisma.employeePayrollProfile.findFirst({
+      where: { tenantId, employeeId: emp.id },
+      select: { countryCode: true },
+    });
+    return {
+      employeeId: emp.id,
+      countryCode: profile?.countryCode ? String(profile.countryCode).toUpperCase() : null,
+    };
   }
 
   static async deleteDocument(tenantId: string, documentId: string) {
@@ -320,6 +444,38 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
           content: `# Anti-Harassment & Grievance Policy\n\nThe company maintains a respectful, safe, and inclusive workplace. Any complaint of harassment, bullying, or misconduct may be reported confidentially to HR Management without fear of retaliation.`,
           isMandatory: true,
         },
+        {
+          type: 'NOMINEE_SCHEME_PF_EPS',
+          title: 'CNPS Old-Age & Survivor Pension',
+          version: '1.0',
+          summary: 'Social security survivor pension nomination under CNPS Cameroon.',
+          content: `# CNPS Old-Age & Survivor Pension Nomination\n\nNominee benefit allocation for CNPS statutory survivor pension benefits.`,
+          isMandatory: false,
+        },
+        {
+          type: 'NOMINEE_SCHEME_PF_EPF',
+          title: 'CNPS Family Benefits Allocation',
+          version: '1.0',
+          summary: 'Dependent & family benefit registration under CNPS Cameroon.',
+          content: `# CNPS Family Benefits\n\nStatutory family allowances and eligible beneficiary declarations registered with CNPS.`,
+          isMandatory: false,
+        },
+        {
+          type: 'NOMINEE_SCHEME_GRATUITY',
+          title: 'End-of-Service / Severance Benefit',
+          version: '1.0',
+          summary: 'Nominee designation for end-of-service & severance benefits under Cameroon Labour Code.',
+          content: `# End-of-Service / Severance Nomination\n\nBeneficiary allocation for accrued severance and statutory separation payouts.`,
+          isMandatory: false,
+        },
+        {
+          type: 'NOMINEE_SCHEME_INSURANCE_GPA',
+          title: 'CNPS Work Accident & Occupational Risk',
+          version: '1.0',
+          summary: 'Work-related accident & disability indemnity cover (Classes A/B/C).',
+          content: `# CNPS Work Accident Cover\n\nDesignated beneficiary for statutory occupational injury and disability indemnities.`,
+          isMandatory: false,
+        },
       ],
       IN: [
         {
@@ -354,6 +510,30 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
           content: `# Confidentiality & IP Policy\n\nWork product created during employment remains company property, and confidential data must remain protected during and after tenure.`,
           isMandatory: true,
         },
+        {
+          type: 'NOMINEE_SCHEME_GRATUITY',
+          title: 'Gratuity Nomination — Form F',
+          version: '1.0',
+          summary: 'Form F (Payment of Gratuity Act, 1972)',
+          content: `# Gratuity Nomination (Form F)\n\nStatutory nomination under the Payment of Gratuity Act, 1972.`,
+          isMandatory: false,
+        },
+        {
+          type: 'NOMINEE_SCHEME_PF_EPF',
+          title: 'Provident Fund (EPF) — EPFO Form 2 Part A',
+          version: '1.0',
+          summary: 'EPFO Form 2 Part A (EPF Scheme, 1952)',
+          content: `# Provident Fund Nomination (EPF)\n\nStatutory nomination under EPFO Form 2 Part A.`,
+          isMandatory: false,
+        },
+        {
+          type: 'NOMINEE_SCHEME_PF_EPS',
+          title: 'Family Pension (EPS) — EPFO Form 2 Part B',
+          version: '1.0',
+          summary: 'EPFO Form 2 Part B (Pension Scheme, 1995)',
+          content: `# Family Pension Nomination (EPS)\n\nStatutory nomination under EPFO Form 2 Part B.`,
+          isMandatory: false,
+        },
       ],
     };
 
@@ -370,7 +550,15 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
         docs.push(existing);
         continue;
       }
-      const created = await this.createDocument(tenantId, item, publishedByUserId);
+      const created = await this.createDocument(
+        tenantId,
+        {
+          ...item,
+          country: key === 'CM' ? 'CM' : key === 'IN' ? 'IN' : 'GLOBAL',
+          assignmentMode: key === 'CM' || key === 'IN' ? 'COUNTRY' : 'ALL',
+        },
+        publishedByUserId
+      );
       docs.push(created);
       added++;
     }
@@ -381,11 +569,25 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
   /**
    * List all documents for tenant with acceptance status for the querying user
    */
-  static async listDocuments(tenantId: string, currentUserId?: string) {
-    const docs = await prisma.complianceDocument.findMany({
-      where: { tenantId },
+  static async listDocuments(
+    tenantId: string,
+    currentUserId?: string,
+    opts?: { country?: string; isAdminOrHr?: boolean }
+  ) {
+    const where: any = { tenantId };
+    if (opts?.country && opts.country !== 'ALL') {
+      where.country = normalizeCountryCode(opts.country);
+    }
+    const rawDocs = await prisma.complianceDocument.findMany({
+      where,
       orderBy: [{ type: 'asc' }, { createdAt: 'desc' }],
     });
+
+    let docs = rawDocs;
+    if (!opts?.isAdminOrHr && currentUserId) {
+      const ctx = await this.resolveUserEmployeeCountry(tenantId, currentUserId);
+      docs = rawDocs.filter((d: any) => d.isActive && docVisibleToEmployee(d, ctx.employeeId, ctx.countryCode));
+    }
 
     if (!currentUserId) {
       return docs;
@@ -421,8 +623,10 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
    * Get pending mandatory agreements that the user must sign
    */
   static async getPendingAcceptances(tenantId: string, userId: string) {
-    // 1. Get all active mandatory documents
-    const mandatoryDocs = await prisma.complianceDocument.findMany({
+    const ctx = await this.resolveUserEmployeeCountry(tenantId, userId);
+
+    // 1. Get all active mandatory documents applicable to this employee's country / assignment
+    const allMandatoryDocs = await prisma.complianceDocument.findMany({
       where: {
         tenantId,
         isActive: true,
@@ -430,6 +634,10 @@ Automated database snapshots occur every 6 hours with a Recovery Point Objective
       },
       orderBy: { createdAt: 'asc' },
     });
+
+    const mandatoryDocs = allMandatoryDocs.filter((d: any) =>
+      docVisibleToEmployee(d, ctx.employeeId, ctx.countryCode)
+    );
 
     if (mandatoryDocs.length === 0) {
       return [];

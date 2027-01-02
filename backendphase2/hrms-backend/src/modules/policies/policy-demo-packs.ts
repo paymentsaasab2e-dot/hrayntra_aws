@@ -1,8 +1,9 @@
 import { DEFAULT_HR_RULES, TenantHrRules } from './policy-rules';
 
-export type PolicyRegion = 'IN' | 'AE' | 'US' | 'EU' | 'SG' | 'GLOBAL';
+export type PolicyRegion = 'CM' | 'IN' | 'AE' | 'US' | 'EU' | 'SG' | 'GLOBAL' | string;
 
 export const POLICY_REGIONS: { code: PolicyRegion; label: string; hint: string }[] = [
+  { code: 'CM', label: 'Cameroon', hint: 'Law No. 92/007 — 40h/wk, 24 annual days, CNPS' },
   { code: 'IN', label: 'India', hint: 'Shops Act / Factories Act flavoured leave & attendance' },
   { code: 'AE', label: 'UAE', hint: 'Labour Law leave, Friday–Saturday weekend norms' },
   { code: 'US', label: 'United States', hint: 'PTO-style accrual, FLSA-oriented hours' },
@@ -31,6 +32,24 @@ export type DemoPolicyPack = {
 };
 
 export const DEMO_REGULATIONS: DemoRegulation[] = [
+  {
+    code: 'CM-LABOUR-92-007',
+    title: 'Cameroon Labour Code (Law No. 92/007)',
+    region: 'CM',
+    authority: 'Ministry of Labour and Social Security (MINTSS)',
+    summary: '40h/week baseline, 24 paid annual leave days/year, rest periods, and notice rules.',
+    content:
+      'Summary: Standard working week is 40 hours (or sector equivalent). Paid annual leave accrues at 2 working days/month (24 working days/year), with statutory CNPS social security registration.',
+  },
+  {
+    code: 'CM-CNPS',
+    title: 'CNPS Social Security Obligations',
+    region: 'CM',
+    authority: 'Caisse Nationale de Prévoyance Sociale (CNPS)',
+    summary: 'Employer and employee pension, family benefits, and work-accident coverage.',
+    content:
+      'Summary: Employees must provide valid CNPS numbers and NIU for monthly statutory declarations and benefits coverage.',
+  },
   {
     code: 'IN-SHOPS-ACT',
     title: 'Shops and Establishments Act (state model)',
@@ -123,6 +142,34 @@ function leaveAttendanceExit(
 }
 
 export const DEMO_POLICY_PACKS: DemoPolicyPack[] = [
+  {
+    key: 'CM-LEAVE-2026',
+    region: 'CM',
+    title: 'Cameroon — Leave & Attendance 2026',
+    summary: 'Cameroon Labour Code baseline: 24 annual leave days, 40h/week WAT schedule, and 30-day notice.',
+    regulationCodes: ['CM-LABOUR-92-007', 'CM-CNPS'],
+    rules: leaveAttendanceExit(
+      {
+        annualCasualLeave: 6,
+        annualSickLeave: 10,
+        annualEarnedLeave: 24,
+        leaveAdvanceNoticeDays: 5,
+        maxConsecutiveLeaveDays: 24,
+      },
+      {
+        workStartTime: '08:00',
+        workEndTime: '17:00',
+        gracePeriodMinutes: 15,
+        allowRemotePunch: false,
+      },
+      {
+        standardNoticeDays: 30,
+        probationNoticeDays: 15,
+        probationMonths: 3,
+        allowLeaveDuringNotice: false,
+      }
+    ),
+  },
   {
     key: 'IN-LEAVE-2026',
     region: 'IN',
